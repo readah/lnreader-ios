@@ -100,7 +100,7 @@ struct MangaReaderSettingsSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
     }
 
     private var tapZoneBinding: Binding<MangaTapZoneLayout> {
@@ -194,7 +194,7 @@ struct MangaReaderSettingsSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 2)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
     }
 
     // MARK: - Full Sheet
@@ -323,23 +323,34 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
             }
 
             tapZonesSection
+                .listRowBackground(sheetRowBackground)
 
             layoutScope()
+                .listRowBackground(sheetRowBackground)
 
             volumeButtonsSection
+                .listRowBackground(sheetRowBackground)
 
             if unconditional || readingMode == .webtoon {
                 stripSection
+                    .listRowBackground(sheetRowBackground)
                 autoScrollSection
+                    .listRowBackground(sheetRowBackground)
                 holdSection
+                    .listRowBackground(sheetRowBackground)
             }
 
             environmentSection
+                .listRowBackground(sheetRowBackground)
 
             bottomContent()
         }
         .scrollContentBackground(hidesBackground ? .hidden : .automatic)
         .transition(.opacity)
+    }
+
+    private var sheetRowBackground: some View {
+        unconditional ? nil : Rectangle().fill(.ultraThinMaterial)
     }
 
     // MARK: - Sections
@@ -423,7 +434,7 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(.ultraThinMaterial)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -683,9 +694,7 @@ struct ReadingModeCard: View {
             .frame(height: 70)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(
-                        Color(.secondarySystemGroupedBackground)
-                    )
+                    .fill(.ultraThinMaterial)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)

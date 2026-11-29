@@ -412,17 +412,27 @@ struct ReaderSettings: View {
     private var settingsForm: some View {
         AppForm {
             themesSection
+                .listRowBackground(sheetRowBackground)
             typographySection
+                .listRowBackground(sheetRowBackground)
             spacingSection
+                .listRowBackground(sheetRowBackground)
             lineFocusSection
+                .listRowBackground(sheetRowBackground)
             focusSection
+                .listRowBackground(sheetRowBackground)
             scrollingSection
+                .listRowBackground(sheetRowBackground)
             if isEmbedded {
                 resetSection
             }
         }
         .scrollContentBackground(.hidden)
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: localLineFocusEnabled)
+    }
+
+    private var sheetRowBackground: some View {
+        isEmbedded ? nil : Rectangle().fill(.ultraThinMaterial)
     }
 
     // MARK: - Sections
