@@ -210,16 +210,14 @@ struct MangaReaderView: View {
         }
         .environment(\.coverTint, coverTint)
         .appSheet(isPresented: $showChapterSheet) { chapterSheet }
-        .appSheet(isPresented: $showReaderSettings) {
+        .appSheet(isPresented: $showReaderSettings, systemBackground: true) {
             MangaReaderSettingsSheet(
                 series: seriesSettings,
                 controls: $inputSettings
             )
-            // One height: More settings opens its own sheet. Deliberately no
-            // cover tint here — the settings should not borrow the artwork.
+            // One height: More settings opens its own sheet.
             .appPresentationDetents([MangaReaderSettingsSheet.compactDetent])
             .presentationDragIndicator(.hidden)
-            .appPresentationCornerRadius(28)
         }
         .onAppear {
             setScreenAwake(true)

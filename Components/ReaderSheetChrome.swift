@@ -87,30 +87,47 @@ struct ReaderSheetHeader: View {
 
 /// One icon segment of a capsule that reads as on or off.
 ///
-/// `GlassIconGroup`'s segments have no state; these do, and they draw a filled
-/// pill behind the glyph when the setting is on, so two toggles sitting beside
-/// the font stepper show their state without a label.
+/// `GlassIconGroup`'s segments have no state; these do, and they draw a
+/// concentric capsule pill behind the glyph when the setting is on, so two
+/// toggles sitting beside the font stepper show their state without a label.
 struct GlassToggleSegment: View {
     let symbol: String
     let label: String
     var isOn = false
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isDark: Bool { colorScheme == .dark }
+
     var body: some View {
-        Button(action: action) {
-            AppIcon(systemName: symbol, size: 17)
+        Button {
+            Haptics.shared.selection()
+            action()
+        } label: {
+            AppIcon(systemName: symbol, size: 16)
                 .font(GlassMetrics.iconFont)
-                .foregroundStyle(isOn ? Color.black : Color.primary)
-                .frame(height: GlassMetrics.side)
-                .padding(.horizontal, GlassMetrics.segmentInset)
+                .foregroundStyle(isOn ? .primary : .secondary)
+                .frame(width: 48)
+                .frame(maxHeight: .infinity)
                 .background {
                     if isOn {
-                        Rectangle().fill(Color.white)
+                        Capsule(style: .continuous)
+                            .fill(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.11))
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        (isDark ? Color.white : Color.black).opacity(0.12),
+                                        lineWidth: 0.5
+                                    )
+                            }
                     }
                 }
-                .contentShape(.rect)
+                .contentShape(.capsule)
         }
         .buttonStyle(AppPlainButtonStyle())
+        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isOn)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -133,13 +150,13 @@ struct SheetActionButton: View {
                 Text(title)
                     .font(.system(size: 16, weight: .semibold))
             }
-            .foregroundStyle(Color.black)
+            .foregroundStyle(.primary)
             .frame(maxWidth: .infinity)
             .frame(height: GlassMetrics.side)
-            .background(Color.white, in: .capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(AppPlainButtonStyle())
+        .appGlassEffect(.regular.interactive(), in: .capsule)
     }
 }
 

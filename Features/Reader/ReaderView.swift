@@ -198,7 +198,7 @@ struct ReaderView: View {
                 dismiss()
             })
             .onChange(of: chrome) { _, state in ttsBridge.setControlsVisible(state.isControl) }
-            .appSheet(isPresented: $showSettings) { settingsSheet }
+            .appSheet(isPresented: $showSettings, systemBackground: true) { settingsSheet }
             .fullScreenCover(isPresented: $showChapterList) { chapterListSheet }
             .appSheet(isPresented: $showLoginSheet) { loginSheet }
             .appSheet(isPresented: $showCommentsSheet) { commentsSheet }

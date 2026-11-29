@@ -160,7 +160,7 @@ struct ReaderSettings: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onDisappear { commitChanges() }
-            .appSheet(isPresented: $showCustomize) { customizeSheet }
+            .appSheet(isPresented: $showCustomize, systemBackground: true) { customizeSheet }
         }
     }
 
@@ -214,42 +214,43 @@ struct ReaderSettings: View {
         .transition(.opacity)
     }
 
-    /// `A` small and `A` large either side of a hairline, in one glass capsule:
-    /// the same stepper the system reader puts above the themes.
+    /// `A` small and `A` large either side of a hairline, in one glass capsule,
+    /// paired with a glass toggle pill for justification and bionic reading.
     private var fontSizeRow: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 0) {
-                fontSizeStep(15, delta: -1)
-                Rectangle()
-                    .fill(.separator)
-                    .frame(width: 1, height: 22)
-                    .accessibilityHidden(true)
-                fontSizeStep(21, delta: 1)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: GlassMetrics.side)
-            .background(.ultraThinMaterial, in: .capsule)
+        AppGlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    fontSizeStep(15, delta: -1)
+                    Rectangle()
+                        .fill(.separator)
+                        .frame(width: 1, height: 22)
+                        .accessibilityHidden(true)
+                    fontSizeStep(21, delta: 1)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: GlassMetrics.side)
+                .appGlassEffect(.regular.interactive(), in: .capsule)
 
-            HStack(spacing: 0) {
-                GlassToggleSegment(symbol: "text.justify", label: "Justify text", isOn: justifyText) {
-                    justifyText.toggle()
+                HStack(spacing: 4) {
+                    GlassToggleSegment(symbol: "text.justify", label: "Justify text", isOn: justifyText) {
+                        justifyText.toggle()
+                    }
+                    GlassToggleSegment(symbol: "bold", label: "Bionic reading", isOn: localBionicReading) {
+                        localBionicReading.toggle()
+                        commitChanges()
+                    }
                 }
-                Rectangle()
-                    .fill(.separator)
-                    .frame(width: 1, height: 22)
-                    .accessibilityHidden(true)
-                GlassToggleSegment(symbol: "bold", label: "Bionic reading", isOn: localBionicReading) {
-                    localBionicReading.toggle()
-                    commitChanges()
-                }
+                .padding(4)
+                .frame(height: GlassMetrics.side)
+                .appGlassEffect(.regular.interactive(), in: .capsule)
             }
-            .background(.ultraThinMaterial, in: .capsule)
-            .clipShape(.capsule)
         }
     }
 
     private func fontSizeStep(_ size: CGFloat, delta: Double) -> some View {
-        Button {
+        let enabled = delta < 0 ? localFontSize > 12 : localFontSize < 32
+        return Button {
+            Haptics.shared.selection()
             localFontSize = min(max(localFontSize + delta, 12), 32)
             commitChanges()
         } label: {
@@ -261,6 +262,8 @@ struct ReaderSettings: View {
                 .contentShape(.rect)
         }
         .buttonStyle(AppPlainButtonStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
         .accessibilityLabel(delta > 0 ? "Larger text" : "Smaller text")
     }
 
@@ -336,13 +339,11 @@ struct ReaderSettings: View {
 
             settingsForm
         }
-        .background(settingsBackground)
         // Swiping the sheet away keeps what you changed, like the check does.
         // Only the ✕ puts it back.
         .onDisappear { commitChanges() }
         .appPresentationDetents([.large])
         .presentationDragIndicator(.hidden)
-        .appPresentationCornerRadius(28)
     }
 
     /// What the sheet looked like when Customize opened.
@@ -420,7 +421,7 @@ struct ReaderSettings: View {
                 resetSection
             }
         }
-        .scrollContentBackground(isEmbedded ? .hidden : .automatic)
+        .scrollContentBackground(.hidden)
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: localLineFocusEnabled)
     }
 
@@ -855,7 +856,6 @@ struct ReaderSettings: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 6)
-        .background(Color(uiColor: .systemGroupedBackground))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview of your reading text")
     }
@@ -897,10 +897,6 @@ struct ReaderSettings: View {
             }
             .allowsHitTesting(false)
         }
-    }
-
-    private var settingsBackground: Color {
-        Color(uiColor: .systemGroupedBackground)
     }
 
     private func isSelected(_ preset: PresetTheme) -> Bool {

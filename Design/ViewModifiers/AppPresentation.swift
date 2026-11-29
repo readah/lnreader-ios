@@ -21,11 +21,11 @@ enum AppPresentationDetent: Hashable {
     }
 }
 extension View {
-    func appSheet<Sheet: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Sheet) -> some View {
-        modifier(AppSheetModifier(isPresented: isPresented, onDismiss: onDismiss, sheet: content))
+    func appSheet<Sheet: View>(isPresented: Binding<Bool>, systemBackground: Bool = false, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Sheet) -> some View {
+        modifier(AppSheetModifier(isPresented: isPresented, systemBackground: systemBackground, onDismiss: onDismiss, sheet: content))
     }
-    func appSheet<Item: Identifiable, Sheet: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
-        modifier(AppItemSheetModifier(item: item, onDismiss: onDismiss, sheet: content))
+    func appSheet<Item: Identifiable, Sheet: View>(item: Binding<Item?>, systemBackground: Bool = false, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
+        modifier(AppItemSheetModifier(item: item, systemBackground: systemBackground, onDismiss: onDismiss, sheet: content))
     }
     func appPopover<Popup: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Popup) -> some View {
         modifier(AppPopoverModifier(isPresented: isPresented, popup: content))
@@ -142,12 +142,13 @@ struct ClassicSheetHeader<Leading: View, Trailing: View>: View {
 
 private struct AppItemSheetModifier<Item: Identifiable, Sheet: View>: ViewModifier {
     @Binding var item: Item?
+    var systemBackground: Bool = false
     var onDismiss: (() -> Void)?
     @ViewBuilder var sheet: (Item) -> Sheet
     @State private var retainedItem: Item?
 
     func body(content: Content) -> some View {
-        content.appSheet(isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }), onDismiss: {
+        content.appSheet(isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }), systemBackground: systemBackground, onDismiss: {
             retainedItem = nil
             onDismiss?()
         }) {
@@ -165,6 +166,7 @@ private struct AppItemSheetModifier<Item: Identifiable, Sheet: View>: ViewModifi
 /// actions still run only after the sheet is gone.
 private struct AppSheetModifier<Sheet: View>: ViewModifier {
     @Binding var isPresented: Bool
+    var systemBackground: Bool = false
     var onDismiss: (() -> Void)?
     @ViewBuilder var sheet: () -> Sheet
     @State private var deferredAction = DeferredPopupAction()
@@ -172,7 +174,7 @@ private struct AppSheetModifier<Sheet: View>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $isPresented, onDismiss: finished) {
-                SheetHost(deferred: deferredAction) { sheet() }
+                SheetHost(deferred: deferredAction, systemBackground: systemBackground) { sheet() }
             }
     }
 
@@ -187,12 +189,14 @@ private struct AppSheetModifier<Sheet: View>: ViewModifier {
 
 private struct SheetHost<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.noLiquidGlass) private var classic
     let deferred: DeferredPopupAction
+    let systemBackground: Bool
     @ViewBuilder var content: () -> Content
     @State private var dismissDisabled = false
 
     var body: some View {
-        content()
+        let base = content()
             .environment(\.appPressFeedbackHosted, false)
             .environment(\.classicTabBarHeight, 0)
             .environment(\.classicNavigation, nil)
@@ -204,8 +208,13 @@ private struct SheetHost<Content: View>: View {
             })
             .appNavigationScreen()
             .interactiveDismissDisabled(dismissDisabled)
-            .presentationBackground { AppSheetBackground() }
             .onPreferenceChange(AppDismissDisabledKey.self) { dismissDisabled = $0 }
+
+        if systemBackground && !classic {
+            base
+        } else {
+            base.presentationBackground { AppSheetBackground() }
+        }
     }
 }
 private struct AppPopoverModifier<Popup: View>: ViewModifier {

@@ -33,8 +33,7 @@ struct MangaReaderSettingsSheet: View {
             compactContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
-        .appSheet(isPresented: $showAllSettings) { allSettingsSheet }
+        .appSheet(isPresented: $showAllSettings, systemBackground: true) { allSettingsSheet }
     }
 
     /// The rest of the settings, on a sheet of their own rather than growing
@@ -48,10 +47,8 @@ struct MangaReaderSettingsSheet: View {
             expandedContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
         .appPresentationDetents([.large])
         .presentationDragIndicator(.hidden)
-        .appPresentationCornerRadius(28)
     }
 
     // MARK: - Half Sheet
@@ -238,6 +235,7 @@ struct MangaReaderSettingsSheet: View {
             ),
             controls: $controls,
             unconditional: false,
+            hidesBackground: true,
             layoutScope: {
                 scopeSection
             }

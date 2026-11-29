@@ -195,6 +195,7 @@ struct LiquidGlassOnboardingView: View {
                 metrics: lens, size: size, reduceTransparency: reduceTransparency,
                 titleSize: titleSize,
                 lensTitleOpacity: dragging ? (1 - titleVisibility) * OnboardingGeometry.smooth(0.04, 0.18, progress) : 0,
+                lensTitleScale: lensTitleScale,
                 isEnabled: !showingSetup,
                 canvas: background(in: size)
             )
@@ -214,6 +215,9 @@ struct LiquidGlassOnboardingView: View {
 
     private var introVisibility: Double { max(0, 1 - progress / 0.18) }
     private var titleVisibility: Double { OnboardingGeometry.titleVisibility(progress: progress) }
+    private var lensTitleScale: Double {
+        reduceMotion ? 1 : 0.60 + 0.50 * OnboardingGeometry.smooth(0.04, 0.50, progress)
+    }
 
     private func background(in size: CGSize) -> some View {
         ZStack {
@@ -234,6 +238,7 @@ struct LiquidGlassOnboardingView: View {
             // The lens-only lettering crossfades into this fixed destination
             // title before the rising sphere reaches the middle of the page.
             OnboardingTitle(size: titleSize)
+                .scaleEffect(reduceMotion ? 1 : 0.88 + 0.12 * titleVisibility)
                 .position(x: size.width / 2, y: size.height * 0.52)
                 .opacity(showingSetup ? 0 : titleVisibility)
                 .blur(radius: reduceMotion ? 0 : (1 - titleVisibility) * 8)
@@ -464,6 +469,7 @@ private struct RefractingOnboardingLens<Canvas: View>: View, Animatable {
     let reduceTransparency: Bool
     let titleSize: CGFloat
     let lensTitleOpacity: Double
+    let lensTitleScale: Double
     var isEnabled = true
     let canvas: Canvas
 
@@ -508,6 +514,7 @@ private struct RefractingOnboardingLens<Canvas: View>: View, Animatable {
         // The padded sampling region contains the full lettering. The shader
         // clips AFTER refraction and preserves alpha, leaving covers underneath.
         OnboardingTitle(size: titleSize)
+            .scaleEffect(lensTitleScale)
             .frame(width: max(metrics.rx * 2, 1) + 320,
                    height: max(metrics.ry * 2, 1) + 320)
             .compositingGroup()
