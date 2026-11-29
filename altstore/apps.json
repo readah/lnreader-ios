@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.2.8",
+          "buildVersion": "23",
+          "date": "2026-11-29",
+          "localizedDescription": "Use ultraThinMaterial for reader settings sheet cards and form rows",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.2.8/LNReader-2.2.8.ipa",
+          "size": 18741960,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.2.7",
           "buildVersion": "22",
           "date": "2026-11-29",
