@@ -249,7 +249,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             webView.backgroundColor = uiColor
             webView.scrollView.backgroundColor = uiColor
             webView.scrollView.showsHorizontalScrollIndicator = false
-            webView.scrollView.showsVerticalScrollIndicator = false
+            webView.scrollView.showsVerticalScrollIndicator = showControls
             webView.scrollView.contentInsetAdjustmentBehavior = .never
             webView.navigationDelegate = context.coordinator
             webView.uiDelegate = context.coordinator
@@ -274,6 +274,13 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             webView.backgroundColor = uiColor
             webView.scrollView.backgroundColor = uiColor
             webView.scrollView.isScrollEnabled = true
+            // The system scroll bar belongs to the chrome: shown while the
+            // controls are up, hidden again in focus mode. Toggling it also
+            // flashes it, so tapping the page reveals it alongside the toolbar.
+            if webView.scrollView.showsVerticalScrollIndicator != showControls {
+                webView.scrollView.showsVerticalScrollIndicator = showControls
+                if showControls { webView.scrollView.flashScrollIndicators() }
+            }
             #endif
             
             let contentChanged = context.coordinator.loadedHtmlContent != htmlContent ||
