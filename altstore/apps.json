@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.2.9",
+          "buildVersion": "24",
+          "date": "2026-12-02",
+          "localizedDescription": "The reader shows the system scroll bar while its controls are up and hides\nit again in focus mode.\n\nSigned-off-by: Diljot Singh <74096181+lqSky7@users.noreply.github.com>",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.2.9/LNReader-2.2.9.ipa",
+          "size": 18742197,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.2.8",
           "buildVersion": "23",
           "date": "2026-11-29",
