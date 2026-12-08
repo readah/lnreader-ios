@@ -6,53 +6,10 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-// Shared blur + spring reveal for buttons and selection controls.
-private struct BlurSpringReveal: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let visible: Bool
-    var scale: CGFloat = 0.86
-    var offsetY: CGFloat = 12
-    var blurRadius: CGFloat = 8
-    var delay: Double = 0
-
-    func body(content: Content) -> some View {
-        let animation: Animation = reduceMotion
-            ? .easeOut(duration: 0.16)
-            : .spring(duration: 0.36, bounce: 0.14).delay(visible ? delay : 0)
-
-        content
-            .opacity(visible ? 1 : 0)
-            .scaleEffect(visible || reduceMotion ? 1 : scale)
-            .offset(y: visible || reduceMotion ? 0 : offsetY)
-            .blur(radius: visible || reduceMotion ? 0 : blurRadius)
-            .animation(animation, value: visible)
-    }
-}
-
-extension View {
-    func blurSpringReveal(
-        _ visible: Bool,
-        scale: CGFloat = 0.86,
-        offsetY: CGFloat = 12,
-        blurRadius: CGFloat = 8,
-        delay: Double = 0
-    ) -> some View {
-        modifier(BlurSpringReveal(
-            visible: visible,
-            scale: scale,
-            offsetY: offsetY,
-            blurRadius: blurRadius,
-            delay: delay
-        ))
-    }
-}
-
 struct ChapterRow: View {
     @Environment(ReaderRouter.self) private var readerRouter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var chapterTransition
-    @ObservedObject private var audioLibrary = TTSOfflineLibrary.shared
-    @State private var showAudioDownloads = false
     let chapter: ChapterDisplay
     let entry: Entry?
     let sourceKey: String
@@ -66,6 +23,8 @@ struct ChapterRow: View {
     /// Novel chapter titles rarely carry their number, so the row prints its
     /// position. Off where the caller already shows one (the directory sheet).
     var showsNumber = false
+    /// Precomputed count of offline TTS voices for this chapter (0 for manga).
+    var audioCount: Int = 0
     private var isSelecting: Bool { selection?.isActive == true }
     private var isSelected: Bool { selection?.paths.contains(chapter.path) == true }
     /// Whether the metadata line under the title has anything to show. Rows are
@@ -76,9 +35,6 @@ struct ChapterRow: View {
         if chapter.unread, let progress = chapter.progress, progress > 0, progress < 100 { return true }
         return false
     }
-    private var bookPath: String { entry?.url ?? chapter.entryURL ?? chapter.path }
-    private var bookID: String { TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath) }
-    private var audioCount: Int { audioLibrary.downloads(bookId: bookID, chapterId: chapter.path).filter(\.isAvailable).count }
 
     private var selectionSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.14)
@@ -166,9 +122,6 @@ struct ChapterRow: View {
     }
 
     private var mainButton: some View {
-        // One hash and one scan for the row: `audioCount` used to be a computed
-        // property read three times in this body, each a SHA256 plus a walk of
-        // every download record.
         let audio = audioCount
         return Button {
             if selection?.consumeSuppressedTap() == true { return }

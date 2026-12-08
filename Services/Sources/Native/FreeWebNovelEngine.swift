@@ -136,14 +136,70 @@ struct FreeWebNovelEngine: Sendable {
 
     func chapterHTML(_ chapter: SourceChapter) async throws -> String {
         let doc = try await html(chapter.url)
+        try Self.restoreReaderOrder(in: doc)
         guard let container = try doc.select(".txt, #chr-content, #chapter-content").first() else {
             throw SourceError.parseFailed("chapter text container not found")
         }
-        for junk in try container.select("sub, iframe, div.ads, div[class*=ads], div[class*=unlock-buttons], script") {
+        for junk in try container.select(
+            "sub, iframe, div.ads, div[class*=ads], div[class*=unlock-buttons], script, .reader-ad-skip, .fnw-content-state, .pubadx-slot"
+        ) {
             try junk.remove()
         }
         try Self.stripWatermarks(in: container)
+        let text = (try? container.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasMedia = (try? container.select("img").isEmpty()) == false
+        guard !text.isEmpty || hasMedia else {
+            throw SourceError.emptyResponse("chapter text")
+        }
         return try container.outerHtml()
+    }
+
+    /// FreeWebNovel shuffles chapter paragraphs with `data-reader-order="pending"` and
+    /// `data-reader-order-index` (or CSS `order: N` on `p`/`h4`/`img`), reordering them in JS.
+    private static func restoreReaderOrder(in doc: Document) throws {
+        for article in try doc.select("#article[data-reader-order=pending]").array() {
+            let children = article.children().array()
+            var items: [(index: Int, element: Element)] = []
+            var slots: [Int] = []
+            for (position, child) in children.enumerated() {
+                if child.hasAttr("data-reader-order-anchor") { continue }
+                var raw = child.hasAttr("data-reader-order-index")
+                    ? (try? child.attr("data-reader-order-index"))
+                    : nil
+                if raw == nil, ["p", "h4", "img"].contains(child.tagName().lowercased()),
+                   let style = try? child.attr("style"),
+                   let range = style.range(of: #"(?:^|;)\s*order\s*:\s*(\d+)"#, options: [.regularExpression, .caseInsensitive]) {
+                    let digits = style[range].reversed().prefix(while: \.isNumber).reversed()
+                    raw = String(digits)
+                }
+                guard let raw, let orderIndex = Int(raw), raw.allSatisfy(\.isNumber) else { continue }
+                items.append((orderIndex, child))
+                slots.append(position)
+            }
+            guard !items.isEmpty else { continue }
+            items.sort { $0.index < $1.index }
+            var placeholders: [Element] = []
+            for (k, slot) in slots.enumerated() {
+                let marker = Element(Tag("i"), "")
+                try marker.attr("data-ro-slot", String(k))
+                try children[slot].replaceWith(marker)
+                placeholders.append(marker)
+            }
+            for (k, item) in items.enumerated() {
+                try item.element.removeAttr("data-reader-order-index")
+                if item.element.hasAttr("style"), let style = try? item.element.attr("style") {
+                    let cleaned = style.replacingOccurrences(
+                        of: #"(?:^|;)\s*order\s*:\s*\d+\s*(?:!important)?\s*;?"#,
+                        with: "",
+                        options: [.regularExpression, .caseInsensitive]
+                    ).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if cleaned.isEmpty { try item.element.removeAttr("style") }
+                    else { try item.element.attr("style", cleaned) }
+                }
+                try placeholders[k].replaceWith(item.element)
+            }
+            try article.removeAttr("data-reader-order")
+        }
     }
 
     // MARK: Parsing

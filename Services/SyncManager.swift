@@ -85,6 +85,13 @@ final class SyncManager {
 
     func loadSession() async {
         guard !isWorking else { return }
+        // No session cookie for this backend means the user has not signed in;
+        // skip the cold-start network round trip instead of hitting `/api/auth/get-session` on every launch.
+        if (HTTPCookieStorage.shared.cookies(for: baseURL) ?? []).isEmpty {
+            currentUser = nil
+            hasSynced = false
+            return
+        }
         do {
             try await refreshSession()
         } catch {

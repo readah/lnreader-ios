@@ -42,12 +42,28 @@ enum MangaFireVrf {
         ),
     ]
 
+    private static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var signCache: [String: String] = [:]
+
     static func sign(_ path: String) -> String {
+        cacheLock.lock()
+        if let cached = signCache[path] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
         let data = stages.reduce([UInt8](path.utf8)) { $1.encrypt($0) }
-        return Data(data).base64EncodedString()
+        let signed = Data(data).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
+
+        cacheLock.lock()
+        if signCache.count >= 512 { signCache.removeAll(keepingCapacity: true) }
+        signCache[path] = signed
+        cacheLock.unlock()
+        return signed
     }
 
     /// The query string for an `/api/<path>` request: the sorted params percent-encoded, then `vrf`.

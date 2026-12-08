@@ -544,9 +544,10 @@ final class LibraryManager {
                     )
                     do {
                         try Task.checkCancellation()
-                        let details = try await work.source.details(entry)
-                        try Task.checkCancellation()
-                        let chapters = try await work.source.chapters(entry)
+                        async let pendingDetails = work.source.details(entry)
+                        async let pendingChapters = work.source.chapters(entry)
+                        let details = try await pendingDetails
+                        let chapters = try await pendingChapters
                         return UpdateResult(job: work.job, details: details, chapters: chapters, error: nil)
                     } catch {
                         return UpdateResult(job: work.job, details: nil, chapters: [],
@@ -1157,13 +1158,19 @@ final class NetworkMonitor: @unchecked Sendable {
         started = true
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
+            let cellular = path.usesInterfaceType(.cellular)
+            let wifi = path.status == .satisfied && path.usesInterfaceType(.wifi)
+            let connected = path.status == .satisfied
             self.lock.lock()
-            self._isCellular = path.usesInterfaceType(.cellular)
-            self._isOnWiFi = path.status == .satisfied && path.usesInterfaceType(.wifi)
-            self._isConnected = path.status == .satisfied
+            let changed = !self._hasPath || self._isCellular != cellular || self._isOnWiFi != wifi || self._isConnected != connected
+            self._isCellular = cellular
+            self._isOnWiFi = wifi
+            self._isConnected = connected
             self._hasPath = true
             self.lock.unlock()
-            NotificationCenter.default.post(name: Notification.Name("LNReaderNetworkChanged"), object: nil)
+            if changed {
+                NotificationCenter.default.post(name: Notification.Name("LNReaderNetworkChanged"), object: nil)
+            }
         }
         monitor.start(queue: queue)
     }

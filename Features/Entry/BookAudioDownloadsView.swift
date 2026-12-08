@@ -106,10 +106,22 @@ struct NarrationComputePicker: View {
             Text(providers.first(where: { $0.id == "colab" })?.available == true ? "Google Colab" : "Google Colab · not connected").tag("colab")
         }
         .task {
+            var failures = 0
             while !Task.isCancelled {
-                do { providers = try await TTSAPIClient().providers(); error = nil }
-                catch { self.error = error.localizedDescription }
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                do {
+                    providers = try await TTSAPIClient().providers()
+                    error = nil
+                    failures = 0
+                    // Stop polling once providers loaded unless waiting for Colab to connect.
+                    if provider != "colab" || providers.first(where: { $0.id == "colab" })?.available == true {
+                        return
+                    }
+                } catch {
+                    self.error = error.localizedDescription
+                    failures = min(failures + 1, 4)
+                }
+                let delay = min(30.0 * pow(2.0, Double(failures)), 120.0)
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
         }
         .onChange(of: provider) { _, _ in Task { await TTSOfflineLibrary.shared.refresh() } }
@@ -419,14 +431,18 @@ struct BookAudioDownloadsView: View {
                     initialized = true
                 }
                 await library.refreshVoices()
+                await library.refresh(includeFailed: true)
+                // Only poll while something is actively waiting or preparing; idle sheets make zero requests.
                 while !Task.isCancelled {
+                    let delay: Double = (library.hasWaiting || preparing) ? 6 : 30
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    guard library.hasWaiting || preparing else { continue }
                     await library.refresh()
-                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 }
             }
             .appRefreshable {
-                await library.refreshVoices()
-                await library.refresh()
+                await library.refreshVoices(force: true)
+                await library.refresh(includeFailed: true)
             }
             .onChange(of: search) { _, _ in chapterPage = 0 }
             .onChange(of: stateFilter) { _, _ in chapterPage = 0 }

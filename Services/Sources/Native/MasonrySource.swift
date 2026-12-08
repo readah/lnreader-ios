@@ -39,37 +39,48 @@ final class MasonrySource: MangaSource {
 
     // MARK: Filters
 
-    private static let sortOptions = [
-        FilterOption(id: "sort/trending", name: "Trending"),
-        FilterOption(id: "sort/newest", name: "Newest"),
-        FilterOption(id: "sort/popular", name: "Popular"),
+    private static let orderOptions = [
+        FilterOption(id: "0", name: "Any Order"),
+        FilterOption(id: "popular", name: "Popular"),
+        FilterOption(id: "newest", name: "Newest"),
     ]
+
+    private static let qualityOptions = [
+        FilterOption(id: "0", name: "All Quality"),
+        FilterOption(id: "hd", name: "HD"),
+    ]
+
+    private static let gridPageSize = 20
 
     func filters() async throws -> [SourceFilter] {
         var result: [SourceFilter] = [
             .select(
-                id: "sort", name: "Sort by",
-                options: Self.sortOptions, defaultOption: "sort/trending"
+                id: "order", name: "Order",
+                options: Self.orderOptions, defaultOption: "0"
+            ),
+            .select(
+                id: "quality", name: "Quality",
+                options: Self.qualityOptions, defaultOption: "0"
             ),
         ]
-        // The tag list is site data. A failed fetch leaves the sort filter usable.
-        if let document = try? await site.html("/updates/sort/newest/"),
+        // The tag list is site data. A failed fetch leaves the order and quality filters usable.
+        if let document = try? await site.html("/sort/newest/"),
            let tags = Self.tagOptions(in: document) {
-            result.append(.select(
+            result.append(.multiSelect(
                 id: "tag", name: "Tags",
-                options: [FilterOption(id: "", name: "All")] + tags, defaultOption: ""
+                options: tags, defaultSelection: []
             ))
         }
         return result
     }
 
     private static func tagOptions(in document: Document) -> [FilterOption]? {
-        guard let elements = try? document.select("#filter-a span:has(> input)") else { return nil }
-        let options = elements.compactMap { element -> FilterOption? in
-            guard let value = try? element.select("input").attr("value"), !value.isEmpty else {
+        guard let labels = try? document.select("#filter-a section[data-slot=tags] label") else { return nil }
+        let options = labels.compactMap { label -> FilterOption? in
+            guard let value = try? label.select("input").attr("value"), !value.isEmpty else {
                 return nil
             }
-            let name = ((try? element.select("label").text()) ?? "")
+            let name = ((try? label.select(".txt").text()) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return FilterOption(id: value, name: name.isEmpty ? value : name)
         }
@@ -79,45 +90,45 @@ final class MasonrySource: MangaSource {
     // MARK: Browsing
 
     func popular(page: Int, filters: FilterState) async throws -> EntriesPage {
-        let path: String
-        switch page {
-        case 1: path = "/"
-        case 2: path = "/archive/"
-        default: path = "/archive/page/\(page - 1)/"
-        }
-        return try await listing(path)
+        try await gridPage(page: page, content: "updates", sort: "trending")
     }
 
     func latest(page: Int, filters: FilterState) async throws -> EntriesPage {
-        try await listing("/updates/sort/newest/mpage/\(page)/")
+        try await gridPage(page: page, content: "updates", sort: "newest")
     }
 
     func search(query: String, page: Int, filters: FilterState) async throws -> EntriesPage {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            return try await listing("/search/post/\(Self.pathSegment(trimmed))/mpage/\(page)/")
+            return try await searchListing("/search/post/\(Self.pathSegment(trimmed))/mpage/\(page)/")
         }
 
-        // Upstream omits the sort segment for the default of each page kind.
-        let sort = Self.sortID(filters)
-        let tag = Self.tagID(filters)
-        if tag.isEmpty {
-            guard sort != "sort/popular" else { return try await listing("/updates/page/\(page)/") }
-            return try await listing("/updates/\(sort)/mpage/\(page)/")
-        }
-        let base = "/tag/\(Self.pathSegment(tag))/"
-        guard sort != "sort/trending" else { return try await listing(base + "page/\(page)/") }
-        return try await listing(base + "\(sort)/mpage/\(page)/")
+        let order = Self.optionID("order", in: filters, fallback: "0")
+        let quality = Self.optionID("quality", in: filters, fallback: "0")
+        let tags = Self.selectedTags(in: filters)
+        let label = tags.isEmpty ? "0" : tags.joined(separator: "+")
+        // Same field order as the site's filter panel.
+        let payload = GridFilter(content: "pix", quality: quality, label: label, ord: order)
+        let encoded = (try? JSONEncoder().encode(payload)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return try await gridPage(page: page, content: encoded, sort: "filter")
     }
 
-    private static func sortID(_ filters: FilterState) -> String {
-        if case .option(let value)? = filters["sort"] { return value }
-        return "sort/trending"
+    private struct GridFilter: Encodable {
+        let content: String
+        let quality: String
+        let label: String
+        let ord: String
     }
 
-    private static func tagID(_ filters: FilterState) -> String {
-        if case .option(let value)? = filters["tag"] { return value }
-        return ""
+    private static func optionID(_ id: String, in filters: FilterState, fallback: String) -> String {
+        if case .option(let value)? = filters[id], !value.isEmpty { return value }
+        return fallback
+    }
+
+    private static func selectedTags(in filters: FilterState) -> [String] {
+        if case .options(let values)? = filters["tag"] { return values.sorted() }
+        if case .option(let value)? = filters["tag"], !value.isEmpty { return [value] }
+        return []
     }
 
     /// One path segment, so a tag or query containing `/` cannot add a level.
@@ -127,36 +138,52 @@ final class MasonrySource: MangaSource {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    private func listing(_ path: String) async throws -> EntriesPage {
-        let document = try await site.html(path)
-        let hasNext = ((try? document.select(".pagination-a li.next"))?.isEmpty == false)
-        return EntriesPage(
-            entries: Self.entries(in: document, sourceKey: key, kind: kind, site: site),
-            hasNextPage: hasNext
-        )
+    private func gridPage(page: Int, content: String, sort: String) async throws -> EntriesPage {
+        let query = [
+            ("content", content),
+            ("sort", sort),
+            ("mpage", String(page)),
+        ].map { "\($0.0)=\($0.1.queryEscaped)" }.joined(separator: "&")
+        let document = try await site.html("/gridapi/?" + query)
+        let figures = (try? document.select("figure")) ?? Elements()
+        let entries = figures.array().compactMap { figure -> SourceEntry? in
+            if (try? figure.select(".icon-play").isEmpty()) == false { return nil }
+            return Self.entry(from: figure, sourceKey: key, kind: kind, site: site)
+        }
+        return EntriesPage(entries: entries, hasNextPage: figures.size() >= Self.gridPageSize)
     }
 
-    private static func entries(
-        in document: Document, sourceKey: String, kind: ContentKind, site: SiteClient
-    ) -> [SourceEntry] {
+    private func searchListing(_ path: String) async throws -> EntriesPage {
+        let document = try await site.html(path)
+        let hasNext = ((try? document.select(".pagination-a li.next"))?.isEmpty == false)
         let selector = ".list-gallery:not(.static) figure:not(:has(a[href*=/video/]))"
-        guard let figures = try? document.select(selector) else { return [] }
-        return figures.compactMap { figure -> SourceEntry? in
-            guard let anchors = try? figure.select("a"), let anchor = anchors.first(),
-                  let href = try? anchor.absUrl("href"), !href.isEmpty else { return nil }
-            let title = ((try? anchor.attr("title")) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let relative = href.sourceRelative
-            var image: Element?
-            if let images = try? figure.select("img") { image = images.first() }
-            return SourceEntry(
-                sourceKey: sourceKey,
-                kind: kind,
-                url: relative,
-                title: title.isEmpty ? relative : title,
-                thumbnailURL: imageURL(image).map(site.absolute)
-            )
+        let figures = (try? document.select(selector)) ?? Elements()
+        let entries = figures.array().compactMap {
+            Self.entry(from: $0, sourceKey: key, kind: kind, site: site)
         }
+        return EntriesPage(entries: entries, hasNextPage: hasNext)
+    }
+
+    private static func entry(
+        from figure: Element, sourceKey: String, kind: ContentKind, site: SiteClient
+    ) -> SourceEntry? {
+        guard let anchors = try? figure.select("a"), let anchor = anchors.first(),
+              let href = try? anchor.absUrl("href"), !href.isEmpty else { return nil }
+        var title = ((try? anchor.attr("title")) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty {
+            title = Self.texts(figure, "a[href*=/model/]").joined(separator: ", ")
+        }
+        guard !title.isEmpty else { return nil }
+        var image: Element?
+        if let images = try? figure.select("img") { image = images.first() }
+        return SourceEntry(
+            sourceKey: sourceKey,
+            kind: kind,
+            url: href.sourceRelative,
+            title: title,
+            thumbnailURL: imageURL(image).map(site.absolute)
+        )
     }
 
     /// The first usable image url on an element, in upstream's preference order.

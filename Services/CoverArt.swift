@@ -72,21 +72,38 @@ enum CoverArt {
 
     // MARK: - Automatic choice
 
+    // Session-level cache so revisiting an entry that had no AniList match
+    // (or already resolved) does not re-query AniList on every navigation.
+    private static let cacheLock = NSLock()
+    private static var bestCoverCache: [String: String?] = [:]
+
     /// A cover AniList is confident is this book's, or nil.
     ///
     /// A bound tracker entry is trusted by id. Otherwise the first search hit
     /// whose title passes `CoverMatching.isSameBook` wins; a near miss returns
     /// nil so the source's own cover stays until the user picks one.
     static func bestCover(title: String, isNovel: Bool, mediaID: Int64?) async -> String? {
+        let cacheKey = "\(mediaID ?? 0)|\(isNovel ? 1 : 0)|\(title.lowercased())"
+        if let cached = cacheLock.withLock({ bestCoverCache[cacheKey] }) {
+            return cached
+        }
         // `remoteId` is 0 until a bind writes one; asking for media 0 would spend
         // a request to learn nothing.
-        if let mediaID, mediaID > 0, let direct = await cover(mediaID: mediaID) { return direct }
+        if let mediaID, mediaID > 0, let direct = await cover(mediaID: mediaID) {
+            cacheLock.withLock { bestCoverCache[cacheKey] = direct }
+            return direct
+        }
         guard let results = try? await candidates(for: title, isNovel: isNovel) else { return nil }
-        return results
+        let matched = results
             .first { candidate in
                 candidate.titles.contains { CoverMatching.isSameBook(title, $0) }
             }?
             .coverURL
+        cacheLock.withLock {
+            if bestCoverCache.count > 256 { bestCoverCache.removeAll(keepingCapacity: true) }
+            bestCoverCache[cacheKey] = .some(matched)
+        }
+        return matched
     }
 
     // MARK: - Opting out

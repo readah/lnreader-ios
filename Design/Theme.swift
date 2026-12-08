@@ -720,51 +720,6 @@ private struct BookZoomTransition<ID: Hashable>: ViewModifier {
 }
 
 
-// MARK: - Ambient Background
-
-/// Slow, touch-reactive light field for full-screen surfaces.
-///
-/// A blurred mesh gradient: soft, static in feel, and cheap enough to keep behind
-/// frosted cards without fighting the content for attention.
-struct AuroraBackdrop: View {
-    /// Finger position in this view's coordinate space.
-    var touch: CGPoint = .zero
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let px = Float(min(max(touch.x / 390, 0), 1)) - 0.5
-            let py = Float(min(max(touch.y / 800, 0), 1)) - 0.5
-            MeshGradient(
-                width: 3,
-                height: 3,
-                points: [
-                    SIMD2<Float>(0, 0),
-                    SIMD2<Float>(Float(0.5 + 0.03 * sin(t * 0.20)), 0),
-                    SIMD2<Float>(1, 0),
-                    SIMD2<Float>(0, Float(0.5 + 0.04 * cos(t * 0.16))),
-                    SIMD2<Float>(Float(0.5 + 0.07 * sin(t * 0.12)) + px * 0.08,
-                                 Float(0.5 + 0.06 * cos(t * 0.18)) + py * 0.08),
-                    SIMD2<Float>(1, Float(0.5 + 0.04 * sin(t * 0.21))),
-                    SIMD2<Float>(0, 1),
-                    SIMD2<Float>(Float(0.5 + 0.03 * cos(t * 0.14)), 1),
-                    SIMD2<Float>(1, 1)
-                ],
-                colors: [
-                    .black, Color(white: 0.07), .black,
-                    Color(white: 0.10), Color(white: 0.42), Color(white: 0.09),
-                    .black, Color(white: 0.05), .black
-                ]
-            )
-            .blur(radius: 40)
-        }
-        .overlay(Color.black.opacity(0.30))
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}
-
 extension View {
     /// The one filled call to action on a screen (Log in, Retry, Sync): a
     /// prominent glass capsule in the primary fill with contrasting text.

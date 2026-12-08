@@ -18,6 +18,8 @@ struct ChapterListView: View {
     var highlightedChapterID: String? = nil
     /// Per-entry scanlator priority, when the parent owns one.
     var scanlatorSettings: ScanlatorSettings? = nil
+    /// Precomputed sorted scanlator names when the parent already scanned the list.
+    var precomputedScanlators: [String]? = nil
     let sourceKey: String
     /// The chapter list is still being fetched. Without this the screen said
     /// "No chapters yet" while the request was in flight.
@@ -79,10 +81,8 @@ struct ChapterListView: View {
 
     /// Every scanlator in the list, for the scanlator sheet.
     private var scanlators: [String] {
-        Set(allChapters.isEmpty ? chapters : allChapters)
-            .compactMap(\.scanlator)
-            .filter { !$0.isEmpty }
-            .sorted()
+        if let precomputedScanlators { return precomputedScanlators }
+        return Set((allChapters.isEmpty ? chapters : allChapters).compactMap(\.scanlator).filter { !$0.isEmpty }).sorted()
     }
 
     private var hasActiveScanlatorRules: Bool { scanlatorSettings?.hasActiveRules ?? false }
@@ -140,33 +140,14 @@ struct ChapterListView: View {
                     .background(chapterCard)
             } else if chapters.isEmpty {
                 ContentUnavailableView(isFiltered ? "No matching chapters" : "No chapters yet", systemImage: "text.magnifyingglass")
+            } else if (entry?.kind ?? chapters.first?.kind ?? .novel) == .manga {
+                chapterRows(audioCounts: [:])
             } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
-                        let joins = selection?.neighbours(at: index, in: chapters) ?? (above: false, below: false)
-                        let selected = selection?.paths.contains(chapter.path) == true
-                        ChapterRow(chapter: chapter, entry: entry, sourceKey: sourceKey,
-                                   selection: selection,
-                                   joinsAbove: joins.above, joinsBelow: joins.below,
-                                   showsNumber: showsChapterNumbers)
-                            .overlay {
-                                if chapter.id == highlightedChapterID {
-                                    Rectangle()
-                                        .fill(coverTint?.opacity(0.10 + tintStrength * 0.16) ?? AppTheme.primaryFill.opacity(0.16))
-                                        .allowsHitTesting(false)
-                                        .transition(.opacity)
-                                }
-                            }
-                        // No rule inside or at the edge of a selected block.
-                        if index + 1 < chapters.count {
-                            Divider().padding(.leading, 22).opacity(selected || joins.below ? 0 : 1)
-                        }
-                    }
+                let bookPath = entry?.url ?? chapters.first?.entryURL ?? ""
+                let bookId = TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath)
+                NovelAudioCountsReader(bookId: bookId) { audioCounts in
+                    chapterRows(audioCounts: audioCounts)
                 }
-                .coordinateSpace(name: ChapterSelection.coordinateSpace)
-                .chapterDragSelection(selection, orderedPaths: { chapters.map(\.path) })
-                .background(chapterCard)
-                .clipShape(.rect(cornerRadius: 22))
             }
         }
         .padding(.horizontal)
@@ -180,6 +161,48 @@ struct ChapterListView: View {
                 )
             }
         }
+    }
+
+    private func chapterRows(audioCounts: [String: Int]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
+                let joins = selection?.neighbours(at: index, in: chapters) ?? (above: false, below: false)
+                let selected = selection?.paths.contains(chapter.path) == true
+                ChapterRow(chapter: chapter, entry: entry, sourceKey: sourceKey,
+                           selection: selection,
+                           joinsAbove: joins.above, joinsBelow: joins.below,
+                           showsNumber: showsChapterNumbers,
+                           audioCount: audioCounts[chapter.path] ?? 0)
+                    .overlay {
+                        if chapter.id == highlightedChapterID {
+                            Rectangle()
+                                .fill(coverTint?.opacity(0.10 + tintStrength * 0.16) ?? AppTheme.primaryFill.opacity(0.16))
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                        }
+                    }
+                // No rule inside or at the edge of a selected block.
+                if index + 1 < chapters.count {
+                    Divider().padding(.leading, 22).opacity(selected || joins.below ? 0 : 1)
+                }
+            }
+        }
+        .coordinateSpace(name: ChapterSelection.coordinateSpace)
+        .chapterDragSelection(selection, orderedPaths: { chapters.map(\.path) })
+        .background(chapterCard)
+        .clipShape(.rect(cornerRadius: 22))
+    }
+}
+
+/// Isolates `TTSOfflineLibrary` observation to novel chapter lists so manga
+/// views never instantiate the TTS library and each row does an O(1) lookup.
+private struct NovelAudioCountsReader<Content: View>: View {
+    @ObservedObject private var audioLibrary = TTSOfflineLibrary.shared
+    let bookId: String
+    @ViewBuilder let content: ([String: Int]) -> Content
+
+    var body: some View {
+        content(audioLibrary.availableCounts(forBook: bookId))
     }
 }
 

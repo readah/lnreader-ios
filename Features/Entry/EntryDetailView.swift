@@ -66,6 +66,10 @@ struct EntryDetailView: View {
     /// The chapter "Continue reading" opens, also shown on the button.
     /// Rebuilt with `orderedChapters` so the body never walks relationships.
     @State private var resumeChapter: ChapterDisplay?
+    @State private var hasUnreadChapters = false
+    @State private var hasStartedChapters = false
+    @State private var hasDownloadedChapters = false
+    @State private var availableScanlators: [String] = []
     @State private var showCoverPicker = false
     /// A cover resolved or chosen on this screen before it is written to the entry.
     @State private var chosenCover: String?
@@ -129,6 +133,8 @@ struct EntryDetailView: View {
     }
 
     var body: some View {
+        let filtered = filteredChapters
+        let displayed = chaptersAscending ? filtered.reversed() : filtered
         EntryDetailScrollView(
             scrollRequest: scrollRequest,
             onArrive: flashChapter,
@@ -182,12 +188,13 @@ struct EntryDetailView: View {
                     ChapterListView(
                         entry: localEntry,
                         allChapters: allChapters,
-                        chapters: pagedChapters,
+                        chapters: displayed,
                         totalCount: orderedChapters.count,
-                        filteredCount: filteredChapters.count,
+                        filteredCount: filtered.count,
                         showsChapterNumbers: !isManga,
                         highlightedChapterID: highlightedChapterID,
                         scanlatorSettings: scanlatorSettings,
+                        precomputedScanlators: availableScanlators,
                         sourceKey: sourceKey,
                         isLoading: isLoading,
                         selection: localEntry == nil ? nil : chapterSelection,
@@ -205,7 +212,7 @@ struct EntryDetailView: View {
         .scrollDisabled(chapterSelection.isDragSelecting)
         .chapterSelectionToolbar(
             selection: chapterSelection, entry: localEntry,
-            ordered: pagedChapters, allChapters: allChapters, sourceKey: sourceKey)
+            ordered: displayed, allChapters: allChapters, sourceKey: sourceKey)
         // `allChapters` is a snapshot of `ChapterDisplay` values, so a read-state
         // change has to be rebuilt from the store before the rows can show it.
         .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in
@@ -454,7 +461,7 @@ struct EntryDetailView: View {
     /// chapter HTML to put in a reading spine.
     private var canExportEPUB: Bool {
         guard let localEntry, !localEntry.isLocal, !isManga else { return false }
-        return orderedChapters.contains { $0.downloaded }
+        return hasDownloadedChapters
     }
 
     private var exportFilename: String {
@@ -612,6 +619,23 @@ struct EntryDetailView: View {
             lastOpenedPath: lastOpenedPath,
             isUnread: \.unread
         )
+        var unread = false
+        var downloaded = false
+        for chapter in orderedChapters {
+            if chapter.unread { unread = true }
+            if chapter.downloaded { downloaded = true }
+            if unread && downloaded { break }
+        }
+        hasUnreadChapters = unread
+        hasDownloadedChapters = downloaded
+        var started = false
+        var scanlatorSet: Set<String> = []
+        for chapter in allChapters {
+            if !started && (!chapter.unread || chapter.isInProgress) { started = true }
+            if let scanlator = chapter.scanlator, !scanlator.isEmpty { scanlatorSet.insert(scanlator) }
+        }
+        hasStartedChapters = started
+        availableScanlators = scanlatorSet.sorted()
     }
 
     private var filteredChapters: [ChapterDisplay] {
@@ -724,12 +748,11 @@ struct EntryDetailView: View {
 
     /// Every visible chapter is read, so the hero button is disabled and says so.
     private var isFinished: Bool {
-        localEntry != nil && !orderedChapters.isEmpty && !orderedChapters.contains { $0.unread }
+        localEntry != nil && !orderedChapters.isEmpty && !hasUnreadChapters
     }
 
     private var hasStartedReading: Bool {
-        localEntry != nil
-            && (lastOpenedPath != nil || allChapters.contains { !$0.unread || $0.isInProgress })
+        localEntry != nil && (lastOpenedPath != nil || hasStartedChapters)
     }
 
     // MARK: - Copying the title

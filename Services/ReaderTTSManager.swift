@@ -143,22 +143,30 @@ final class ReaderTTSManager: ObservableObject {
         streamPollTask = Task { [weak self] in
             guard let self else { return }
             let client = TTSAPIClient(backendURL: record.backendURL)
+            var failures = 0
             while !Task.isCancelled && self.epoch == session {
                 do {
                     let next = try await client.stream(record.rendition)
                     try Task.checkCancellation()
                     guard self.epoch == session else { return }
+                    failures = 0
                     try TTSStorage.cacheStream(next)
                     self.applyStream(next, session: session)
+                    // Stop polling once the server finishes or terminates the rendition.
+                    if next.complete || ["failed", "cancelled", "evicted"].contains(next.status) {
+                        break
+                    }
                 } catch {
                     guard !Task.isCancelled, self.epoch == session else { return }
+                    failures = min(failures + 1, 4)
                     if self.streamSnapshot == nil, let data = try? Data(contentsOf: TTSStorage.streamManifest(record.id)), let cached = try? JSONDecoder().decode(TTSStreamingManifest.self, from: data) {
                         if (try? cached.validate()) != nil { self.applyStream(cached, session: session) }
                     }
                     self.playbackStatus = error.localizedDescription
                     if self.manifest == nil { self.errorMessage = error.localizedDescription }
                 }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                let delay = failures == 0 ? 3.0 : min(3.0 * pow(2.0, Double(failures)), 30.0)
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
         }
     }

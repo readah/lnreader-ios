@@ -139,28 +139,55 @@ final class ChapterDownloadManager {
         set(item, .queued); item.error = nil; persist(); resume()
     }
     func remove(_ item: DownloadItem) {
-        guard let context else { return }
-        if active == item.persistentModelID {
-            set(item, .paused); worker?.cancel()
-            persist()
-            let stopping = worker
-            Task { [weak self] in
-                await stopping?.value
-                self?.remove(item)
-                self?.resume()
+        removeBatch([item])
+    }
+
+    func removeBatch(_ items: [DownloadItem]) {
+        guard let context, !items.isEmpty else { return }
+        var deferred: [DownloadItem] = []
+        var foldersToDelete: [URL] = []
+        var invalidatedEntries = Set<PersistentIdentifier>()
+        var deletedAny = false
+
+        for item in items {
+            if active == item.persistentModelID {
+                set(item, .paused)
+                deferred.append(item)
+                continue
             }
-            return
-        }
-        do {
             if let key = key(item) { states[key] = nil; liveProgress[key] = nil }
             if let chapter = item.chapter, let entry = chapter.entry {
-                let folder = OfflineChapters.folder(sourceKey: entry.sourceKey, entryURL: entry.url, chapterURL: chapter.url)
-                if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+                foldersToDelete.append(OfflineChapters.folder(sourceKey: entry.sourceKey, entryURL: entry.url, chapterURL: chapter.url))
                 chapter.downloadItem = nil
-                LibraryChapterCounts.shared.invalidate([entry.persistentModelID])
+                invalidatedEntries.insert(entry.persistentModelID)
             }
-            context.delete(item); try context.save()
-        } catch { message = error.localizedDescription }
+            context.delete(item)
+            deletedAny = true
+        }
+
+        if !invalidatedEntries.isEmpty {
+            LibraryChapterCounts.shared.invalidate(Array(invalidatedEntries))
+        }
+        if deletedAny || !deferred.isEmpty {
+            do { try context.save() }
+            catch { message = error.localizedDescription }
+        }
+        if !foldersToDelete.isEmpty {
+            Task.detached(priority: .utility) {
+                for folder in foldersToDelete {
+                    try? FileManager.default.removeItem(at: folder)
+                }
+            }
+        }
+        if !deferred.isEmpty {
+            let stopping = worker
+            stopping?.cancel()
+            Task { [weak self] in
+                await stopping?.value
+                self?.removeBatch(deferred)
+                self?.resume()
+            }
+        }
     }
     func resume() {
         if let stopping = worker, stopping.isCancelled {
@@ -288,21 +315,41 @@ final class ChapterDownloadManager {
             // disk still fails the write below.
             try checkSpace(at: root)
             let loader = PageLoader()
-            for (index, page) in pages.enumerated() {
-                try Task.checkCancellation()
-                // Resolve lazy image URLs and preserve source-specific request headers.
-                let request = try await source.imageRequest(page)
-                guard let url = request.url else { throw CocoaError(.fileReadCorruptFile) }
-                let imagePage = SourcePage(index: index, url: url.absoluteString, headers: request.allHTTPHeaderFields ?? [:])
-                let data = try await loader.image(for: imagePage, sourceKey: job.sourceKey)
-                try Task.checkCancellation()
-                guard let probe = CGImageSourceCreateWithData(data as CFData, nil),
-                      CGImageSourceGetCount(probe) > 0 else { throw CocoaError(.fileReadCorruptFile) }
-                let name = String(format: "%06d.page", index)
-                try data.write(to: folder.appendingPathComponent(name), options: .atomic)
-                files.append(name)
-                await progress(Double(index + 1) / Double(pages.count))
+            let total = pages.count
+            let maxConcurrent = 3
+            var orderedFiles = [String](repeating: "", count: total)
+            var completed = 0
+            try await withThrowingTaskGroup(of: (Int, String).self) { group in
+                var nextIndex = 0
+                func enqueueNext() {
+                    guard nextIndex < total else { return }
+                    let index = nextIndex
+                    let page = pages[index]
+                    nextIndex += 1
+                    group.addTask {
+                        try Task.checkCancellation()
+                        // Resolve lazy image URLs and preserve source-specific request headers.
+                        let request = try await source.imageRequest(page)
+                        guard let url = request.url else { throw CocoaError(.fileReadCorruptFile) }
+                        let imagePage = SourcePage(index: index, url: url.absoluteString, headers: request.allHTTPHeaderFields ?? [:])
+                        let data = try await loader.image(for: imagePage, sourceKey: job.sourceKey)
+                        try Task.checkCancellation()
+                        guard let probe = CGImageSourceCreateWithData(data as CFData, nil),
+                              CGImageSourceGetCount(probe) > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                        let name = String(format: "%06d.page", index)
+                        try data.write(to: folder.appendingPathComponent(name), options: .atomic)
+                        return (index, name)
+                    }
+                }
+                for _ in 0..<min(maxConcurrent, total) { enqueueNext() }
+                while let (index, name) = try await group.next() {
+                    orderedFiles[index] = name
+                    completed += 1
+                    await progress(Double(completed) / Double(total))
+                    enqueueNext()
+                }
             }
+            files = orderedFiles
         }
         try Task.checkCancellation()
         let manifest = OfflineChapters.Manifest(sourceKey: job.sourceKey, entryURL: job.entryURL,
@@ -369,11 +416,12 @@ final class ChapterDownloadManager {
     func chaptersMarkedRead(_ chapters: [Chapter]) {
         guard UserDefaults.standard.bool(forKey: "downloads.deleteOnMarkRead") else { return }
         let keepBookmarked = UserDefaults.standard.object(forKey: "downloads.keepBookmarked") as? Bool ?? true
-        for chapter in chapters {
-            guard chapter.entry?.isLocal == false, let item = chapter.downloadItem, item.state == .completed else { continue }
-            if keepBookmarked && chapter.bookmark { continue }
-            remove(item)
+        let items = chapters.compactMap { chapter -> DownloadItem? in
+            guard chapter.entry?.isLocal == false, let item = chapter.downloadItem, item.state == .completed else { return nil }
+            if keepBookmarked && chapter.bookmark { return nil }
+            return item
         }
+        removeBatch(items)
     }
 
     // MARK: Queue and per-title actions
@@ -404,7 +452,7 @@ final class ChapterDownloadManager {
     }
 
     func deleteDownloads(in entry: Entry) {
-        for item in entry.chapters.compactMap(\.downloadItem) { remove(item) }
+        removeBatch(entry.chapters.compactMap(\.downloadItem))
     }
 
     func pauseAll() {
@@ -415,11 +463,11 @@ final class ChapterDownloadManager {
         resume()
     }
     func cancelAll() {
-        for item in pending() { remove(item) }
+        removeBatch(pending())
     }
     func clearAll() {
         guard let context else { return }
-        for item in (try? context.fetch(FetchDescriptor<DownloadItem>())) ?? [] { remove(item) }
+        removeBatch((try? context.fetch(FetchDescriptor<DownloadItem>())) ?? [])
     }
 
     func moveToTop(_ item: DownloadItem) {

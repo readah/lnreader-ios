@@ -30,6 +30,8 @@ final class TrackingManager {
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var debounce: [PersistentIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var isFlushing = false
+    @ObservationIgnored private var flushFailures = 0
+    @ObservationIgnored private var nextFlushRetryAt: Date = .distantPast
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     /// Manual "mark as read" bursts (a dozen taps, a bulk select) collapse into one update.
@@ -50,6 +52,7 @@ final class TrackingManager {
             center.addObserver(
                 forName: Notification.Name("LNReaderNetworkChanged"), object: nil, queue: .main
             ) { [weak self] _ in
+                guard NetworkMonitor.shared.isConnected() else { return }
                 Task { @MainActor in await self?.flushPending() }
             },
             center.addObserver(
@@ -239,18 +242,26 @@ final class TrackingManager {
         try? context.save()
     }
 
-    /// Send every queued update. Failures stay queued; the next foreground,
-    /// network change or finished chapter tries again.
-    func flushPending() async {
+    /// Send every queued update. Failures stay queued with exponential backoff
+    /// so flaky networks do not spam AniList on every path change.
+    func flushPending(force: Bool = false) async {
         guard isLoggedIn, !isFlushing, let container else { return }
+        if !force, Date.now < nextFlushRetryAt { return }
         isFlushing = true
         defer { isFlushing = false }
 
         let context = container.mainContext
         let pending = (try? context.fetch(FetchDescriptor<PendingTrackUpdate>())) ?? []
+        // Avoid calling `context.save()` when nothing is queued: every main-context
+        // save broadcasts a store notification that re-runs every `@Query` in the app.
+        guard !pending.isEmpty else { return }
+
+        var mutated = false
+        var failed = false
         for item in pending {
             guard let entry = item.entry, let track = aniListTrack(for: entry) else {
                 context.delete(item)
+                mutated = true
                 continue
             }
             do {
@@ -264,14 +275,23 @@ final class TrackingManager {
                 apply(saved, to: track, fallbackTotal: track.totalChapters)
                 track.lastChapterRead = max(track.lastChapterRead, localProgress)
                 context.delete(item)
+                mutated = true
             } catch AniListError.unauthorized {
                 _ = handle(AniListError.unauthorized)
                 break
             } catch {
+                failed = true
                 continue
             }
         }
-        try? context.save()
+        if failed {
+            flushFailures = min(flushFailures + 1, 5)
+            nextFlushRetryAt = Date.now.addingTimeInterval(min(15 * pow(2.0, Double(flushFailures - 1)), 300))
+        } else {
+            flushFailures = 0
+            nextFlushRetryAt = .distantPast
+        }
+        if mutated { try? context.save() }
     }
 
     // MARK: - Local facts

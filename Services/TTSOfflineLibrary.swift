@@ -116,7 +116,10 @@ private final class TTSInstallEvents: @unchecked Sendable {
 @MainActor
 final class TTSOfflineLibrary: NSObject, ObservableObject {
     static let shared = TTSOfflineLibrary()
-    @Published private(set) var records: [TTSDownloadRecord] = []
+    @Published private(set) var records: [TTSDownloadRecord] = [] {
+        didSet { rebuildAvailableCounts() }
+    }
+    private(set) var availableCountsByBook: [String: [String: Int]] = [:]
     @Published private(set) var voices = TTSVoice.presets
     @Published private(set) var engineState: TTSEngineState?
     @Published var errorMessage: String?
@@ -124,6 +127,7 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
     var backgroundCompletion: (() -> Void)? { didSet { finishBackgroundEventsIfPossible() } }
     private var backgroundEventsFinished = false
     private nonisolated let installEvents = TTSInstallEvents()
+    private nonisolated let ioQueue = DispatchQueue(label: "com.lnreader.tts.io", qos: .utility)
     private var refreshTask: Task<Void, Never>?
     private var lastProgressSave = Date.distantPast
     private var lastVoiceRefresh = Date.distantPast
@@ -178,8 +182,9 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
                 }
             }
         } catch { errorMessage = error.localizedDescription }
+        rebuildAvailableCounts()
         save()
-        Task { await reconcileTransfers(); await refreshVoices(); startRefreshLoop() }
+        Task { await reconcileTransfers(); startRefreshLoop() }
         #if os(iOS)
         // Polling is pointless while suspended; resume only if something is still waiting.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -195,9 +200,27 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
         guard backgroundEventsFinished, installEvents.isEmpty, let completion = backgroundCompletion else { return }
         backgroundEventsFinished = false; backgroundCompletion = nil; completion()
     }
+    private func rebuildAvailableCounts() {
+        var index: [String: [String: Int]] = [:]
+        for record in records where !record.isPreview && record.isAvailable {
+            index[record.rendition.bookId, default: [:]][record.rendition.chapterId, default: 0] += 1
+        }
+        availableCountsByBook = index
+    }
+    func availableCounts(forBook bookId: String) -> [String: Int] {
+        availableCountsByBook[bookId] ?? [:]
+    }
     private func save() {
-        do { try JSONEncoder().encode(records).write(to: indexURL, options: .atomic) }
-        catch { errorMessage = "Could not save audio downloads: \(error.localizedDescription)" }
+        let snapshot = records
+        let url = indexURL
+        ioQueue.async { [weak self] in
+            do { try JSONEncoder().encode(snapshot).write(to: url, options: .atomic) }
+            catch {
+                Task { @MainActor [weak self] in
+                    self?.errorMessage = "Could not save audio downloads: \(error.localizedDescription)"
+                }
+            }
+        }
     }
     func downloads(bookId: String, chapterId: String? = nil) -> [TTSDownloadRecord] {
         records.filter { !$0.isPreview && $0.rendition.bookId == bookId && (chapterId == nil || $0.rendition.chapterId == chapterId) }
@@ -230,7 +253,8 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
     }
     func selectVoice(_ id: String, bookId: String, chapterId: String) { UserDefaults.standard.set(id, forKey: selectionKey(bookId, chapterId)); objectWillChange.send() }
     func setBookVoice(_ id: String, bookId: String) { selectVoice(id, bookId: bookId, chapterId: "__book_default__") }
-    func refreshVoices() async {
+    func refreshVoices(force: Bool = false) async {
+        guard force || Date().timeIntervalSince(lastVoiceRefresh) > 120 else { return }
         lastVoiceRefresh = Date()
         do {
             let client = TTSAPIClient()
@@ -243,7 +267,9 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
                     UserDefaults.standard.set(preferred.revision, forKey: key)
                 }
             }
-            try JSONEncoder().encode(voices).write(to: TTSStorage.root.appendingPathComponent("voices.json"), options: .atomic)
+            let voicesSnapshot = voices
+            let voicesURL = TTSStorage.root.appendingPathComponent("voices.json")
+            ioQueue.async { try? JSONEncoder().encode(voicesSnapshot).write(to: voicesURL, options: .atomic) }
             for voice in voices {
                 if voice.isCustom && voice.status == "ready" {
                     do { try await saveReferenceIfMissing(voice, client: client) }
@@ -329,7 +355,7 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
         save()
         startRefreshLoop()
     }
-    private var hasWaiting: Bool { records.contains { $0.state == "waiting" } }
+    var hasWaiting: Bool { records.contains { $0.state == "waiting" } }
     private var refreshFailures = 0
     /// Polls only while a preparation is waiting on the server. Idle libraries make no requests.
     private func startRefreshLoop() {
@@ -346,11 +372,11 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
         }
     }
     private func stopRefreshLoop() { refreshTask?.cancel(); refreshTask = nil }
-    func refresh(includeEngine: Bool = true) async {
+    func refresh(includeEngine: Bool = true, includeFailed: Bool = false) async {
         guard !isRefreshing else { return }; isRefreshing = true; defer { isRefreshing = false }
         do { try await flushDeletions() }
         catch { errorMessage = "Server deletion is pending. Reconnect and sign in before preparing deleted chapters again." }
-        if Date().timeIntervalSince(lastVoiceRefresh) > 30 && voices.contains(where: { $0.preview?.status != "ready" }) { await refreshVoices() }
+        if Date().timeIntervalSince(lastVoiceRefresh) > 120 && voices.contains(where: { $0.preview?.status != "ready" }) { await refreshVoices() }
         if includeEngine || hasWaiting {
             do { engineState = try await TTSAPIClient().engine(); refreshFailures = 0 }
             catch {
@@ -358,9 +384,11 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
                 engineState = TTSEngineState(status: "unavailable", message: error.localizedDescription, updatedAt: "", retryAt: nil)
             }
         }
-        // A server repair or retry from another device can revive a failed job.
-        // Keep user-paused transfers and local file failures under user control.
-        let waiting = records.filter { $0.state == "waiting" || ($0.state == "failed" && ["failed", "cancelled", "evicted"].contains($0.rendition.status)) }
+        // Only poll actively waiting jobs during background refreshes; re-check
+        // failed server jobs only when explicitly requested (sheet open / pull-to-refresh).
+        let waiting = records.filter {
+            $0.state == "waiting" || (includeFailed && $0.state == "failed" && ["failed", "cancelled", "evicted"].contains($0.rendition.status))
+        }
         var snapshots: [String: [TTSRendition]] = [:]
         for record in waiting {
             do {
@@ -397,7 +425,10 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
     private func beginDownload(_ rendition: TTSRendition, client: TTSAPIClient) async throws {
         let manifest = try await client.manifest(rendition)
         guard let index = records.firstIndex(where: { $0.id == rendition.id && $0.state == "waiting" }) else { return }
-        let space = try TTSStorage.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+        let root = TTSStorage.root
+        let space = try await Task.detached(priority: .utility) {
+            try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+        }.value
         guard space > manifest.audioBytes + 20 * 1024 * 1024 else { throw TTSError.request("Free some storage before downloading more audio.") }
         guard let path = manifest.audioURL else { throw TTSError.invalidManifest }
         records[index].manifest = manifest; records[index].state = "downloading"; records[index].bytesExpected = manifest.audioBytes

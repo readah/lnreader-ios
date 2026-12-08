@@ -215,6 +215,17 @@ run() {
       ;;
     sorts)
       compile_and_run sorts \
+        Models/Schema/ContentKind.swift \
+        Models/Schema/EntryStatus.swift \
+        Models/Schema/UpdateStrategy.swift \
+        Models/Schema/DownloadState.swift \
+        Models/Schema/SchemaV1.swift \
+        Models/Schema/SchemaV2.swift \
+        Models/Schema/SchemaV3.swift \
+        Models/Schema/SchemaV4.swift \
+        Models/UserProfile.swift \
+        Services/Sources/SourceKey.swift \
+        Services/LibraryChapterCounts.swift \
         Models/Enums/SortOrder.swift \
         Models/Enums/LibraryFilter.swift \
         Models/Enums/LibrarySort.swift \

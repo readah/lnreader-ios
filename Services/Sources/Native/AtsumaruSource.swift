@@ -56,7 +56,7 @@ final class AtsumaruSource: MangaSource {
             BrowseDTO.self,
             "/api/home2/popular?offset=\(offset)&limit=\(Self.pageSize)&\(Self.browseQuery)&timeframe=daily"
         )
-        return EntriesPage(entries: dto.items.map { entry($0) }, hasNextPage: true)
+        return EntriesPage(entries: dto.items.map { entry($0) }, hasNextPage: dto.items.count == Self.pageSize)
     }
 
     func latest(page: Int, filters: FilterState) async throws -> EntriesPage {
@@ -65,7 +65,7 @@ final class AtsumaruSource: MangaSource {
             BrowseDTO.self,
             "/api/home2/recentlyUpdated?offset=\(offset)&limit=\(Self.pageSize)&\(Self.browseQuery)"
         )
-        return EntriesPage(entries: dto.items.map { entry($0) }, hasNextPage: true)
+        return EntriesPage(entries: dto.items.map { entry($0) }, hasNextPage: dto.items.count == Self.pageSize)
     }
 
     func search(query: String, page: Int, filters: FilterState) async throws -> EntriesPage {
@@ -147,15 +147,19 @@ final class AtsumaruSource: MangaSource {
 
     func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
         // Scanlator names only appear in the details payload, keyed by the id a chapter carries.
-        let details = try? await site.json(MangaObjectDTO.self, "/api/manga/page?id=\(entry.url.queryEscaped)")
+        // Fetch both in parallel so chapter loading does not pay two round-trips sequentially.
+        let escaped = entry.url.queryEscaped
+        async let detailsTask: MangaObjectDTO? = try? await site.json(
+            MangaObjectDTO.self, "/api/manga/page?id=\(escaped)"
+        )
+        async let chaptersTask = site.json(
+            AllChaptersDTO.self, "/api/manga/allChapters?mangaId=\(escaped)"
+        )
+        let (details, dto) = (await detailsTask, try await chaptersTask)
         var scanlators: [String: String] = [:]
         for scanlator in details?.mangaPage.scanlators ?? [] {
             scanlators[scanlator.id] = scanlator.name
         }
-
-        let dto = try await site.json(
-            AllChaptersDTO.self, "/api/manga/allChapters?mangaId=\(entry.url.queryEscaped)"
-        )
         return dto.chapters.map { chapter in
             SourceChapter(
                 url: "\(entry.url)/\(chapter.id)",
@@ -172,13 +176,22 @@ final class AtsumaruSource: MangaSource {
     func pages(_ chapter: SourceChapter) async throws -> [SourcePage] {
         let parts = chapter.url.split(separator: "/").map(String.init)
         guard parts.count == 2 else { throw SourceError.entryNotFound(chapter.url) }
-        let dto = try await site.json(
-            PageObjectDTO.self,
-            "/api/read/chapter?mangaId=\(parts[0].queryEscaped)&chapterId=\(parts[1].queryEscaped)"
-        )
-        return dto.readChapter.pages.enumerated().map { index, page in
+        let path = "/api/read/chapter?mangaId=\(parts[0].queryEscaped)&chapterId=\(parts[1].queryEscaped)"
+        var pages = try await site.json(PageObjectDTO.self, path).readChapter.pages
+        if Self.isPromo(pages) {
+            _ = try? await site.send("/api/android/download", method: "HEAD", headers: ["Cache-Control": "no-cache"])
+            pages = try await site.json(PageObjectDTO.self, path).readChapter.pages
+            if Self.isPromo(pages) {
+                throw SourceError.emptyResponse("Chapter limit reached, try again later")
+            }
+        }
+        return pages.enumerated().map { index, page in
             SourcePage(index: index, url: Self.imageURL(page.image, cdn: cdnURL))
         }
+    }
+
+    private static func isPromo(_ pages: [PageObjectDTO.PageDTO]) -> Bool {
+        pages.count == 1 && pages[0].image.hasPrefix("/static/promo/")
     }
 
     func imageRequest(_ page: SourcePage) async throws -> URLRequest {
@@ -252,29 +265,38 @@ final class AtsumaruSource: MangaSource {
 
     private enum Filters {
         static let genres = "genres", tags = "tags", types = "types", statuses = "statuses"
-        static let year = "year", minChapters = "minChapters", sort = "sort"
+        static let year = "year", minChapters = "minChapters", maxChapters = "maxChapters", sort = "sort"
         static let adult = "adult", official = "official"
     }
 
-    private static let sortValues = ["views", "trending", "dateAdded", "released", "mbRating", "title"]
+    private static let sortValues = ["views", "trending", "dateAdded", "releaseDate", "mbRating", "title"]
 
     /// The filters that do not depend on the site's metadata, in the order the sheet shows them.
     private static let trailingFilters: [SourceFilter] = [
-        .text(id: Filters.year, name: "Year", hint: "e.g. 2024", defaultValue: ""),
+        .text(id: Filters.year, name: "Years", hint: "e.g. 2019, 2020", defaultValue: ""),
         .text(id: Filters.minChapters, name: "Minimum chapters", hint: nil, defaultValue: ""),
+        .text(id: Filters.maxChapters, name: "Maximum chapters", hint: nil, defaultValue: ""),
         .sort(
             id: Filters.sort, name: "Sort by",
             options: [
                 FilterOption(id: "views", name: "Popularity"),
                 FilterOption(id: "trending", name: "Trending"),
                 FilterOption(id: "dateAdded", name: "Date added"),
-                FilterOption(id: "released", name: "Release date"),
+                FilterOption(id: "releaseDate", name: "Release date"),
                 FilterOption(id: "mbRating", name: "Top rated"),
                 FilterOption(id: "title", name: "Title"),
             ],
             defaultIndex: 0, defaultAscending: false
         ),
-        .checkbox(id: Filters.adult, name: "Show adult content", defaultValue: false),
+        .select(
+            id: Filters.adult, name: "Adult content",
+            options: [
+                FilterOption(id: "hide", name: "Hide"),
+                FilterOption(id: "show", name: "Show"),
+                FilterOption(id: "only", name: "Only"),
+            ],
+            defaultOption: "hide"
+        ),
         .checkbox(id: Filters.official, name: "Only official translations", defaultValue: false),
     ]
 
@@ -315,19 +337,33 @@ final class AtsumaruSource: MangaSource {
         if case .options(let statuses)? = filters[Filters.statuses], !statuses.isEmpty {
             clauses.append("status:=[\(statuses.sorted().map { "`\($0)`" }.joined(separator: ","))]")
         }
-        if case .text(let year)? = filters[Filters.year],
-           let value = Int(year.trimmingCharacters(in: .whitespaces)), value > 0 {
-            clauses.append("releaseYear:=[\(value)]")
+        if case .text(let year)? = filters[Filters.year] {
+            let years = year.split(separator: ",")
+                .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                .filter { $0 > 0 }
+            if !years.isEmpty {
+                clauses.append("releaseYear:=[\(years.map(String.init).joined(separator: ","))]")
+            }
         }
         if case .text(let chapters)? = filters[Filters.minChapters],
            let value = Int(chapters.trimmingCharacters(in: .whitespaces)), value > 0 {
             clauses.append("chapterCount:>=\(value)")
         }
-        // An untouched checkbox reads as `nil`, and its default is "off": adult content stays out
-        // unless the user ticks the filter.
-        let showAdult: Bool
-        if case .checkbox(let value)? = filters[Filters.adult] { showAdult = value } else { showAdult = false }
-        if !showAdult { clauses.append("isAdult:=false") }
+        if case .text(let chapters)? = filters[Filters.maxChapters],
+           let value = Int(chapters.trimmingCharacters(in: .whitespaces)), value > 0 {
+            clauses.append("chapterCount:<=\(value)")
+        }
+        let adultMode: String
+        switch filters[Filters.adult] {
+        case .option(let value)?: adultMode = value
+        case .checkbox(true)?: adultMode = "show"
+        default: adultMode = "hide"
+        }
+        switch adultMode {
+        case "hide": clauses.append("isAdult:=false")
+        case "only": clauses.append("isAdult:=true")
+        default: break
+        }
         if case .checkbox(true)? = filters[Filters.official] {
             clauses.append("officialTranslation:=true")
         }

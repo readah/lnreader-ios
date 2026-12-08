@@ -7,8 +7,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/allanime",
-      "ported_sha": "a6a0dffe2573dd9e3998594492b97f630a4d1c1c",
-      "ported_at": "2026-11-07",
+      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
+      "ported_at": "2026-12-07",
       "files": [
         "Services/Sources/Native/AllMangaSource.swift"
       ]
@@ -19,8 +19,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/atsumaru",
-      "ported_sha": "fc7a827769f612dfa6dccb51e819f5b4eecaeab5",
-      "ported_at": "2026-11-01",
+      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
+      "ported_at": "2026-12-07",
       "files": [
         "Services/Sources/Native/AtsumaruSource.swift"
       ]
@@ -31,8 +31,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/all/fourkhd",
-      "ported_sha": "fc7a827769f612dfa6dccb51e819f5b4eecaeab5",
-      "ported_at": "2026-11-01",
+      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
+      "ported_at": "2026-12-06",
       "files": [
         "Services/Sources/Native/FourKHDSource.swift"
       ]
@@ -43,8 +43,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "lib-multisrc/heancms",
-      "ported_sha": "fc7a827769f612dfa6dccb51e819f5b4eecaeab5",
-      "ported_at": "2026-11-01",
+      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
+      "ported_at": "2026-12-06",
       "files": [
         "Services/Sources/Native/HeanCmsSource.swift"
       ]
@@ -55,8 +55,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/all/kagane",
-      "ported_sha": "936e23d3d0c02dbeff65ee885a0f351efad97566",
-      "ported_at": "2026-11-09",
+      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
+      "ported_at": "2026-12-07",
       "files": [
         "Services/Sources/Native/KaganeSource.swift"
       ]
@@ -67,8 +67,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/all/mangafire",
-      "ported_sha": "a6a0dffe2573dd9e3998594492b97f630a4d1c1c",
-      "ported_at": "2026-11-07",
+      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
+      "ported_at": "2026-12-07",
       "files": [
         "Services/Sources/Native/MangaFireSource.swift",
         "Services/Sources/Native/MangaFireVrf.swift"
@@ -80,8 +80,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/manhwa18",
-      "ported_sha": "fc7a827769f612dfa6dccb51e819f5b4eecaeab5",
-      "ported_at": "2026-11-01",
+      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
+      "ported_at": "2026-12-06",
       "files": [
         "Services/Sources/Native/Manhwa18Source.swift"
       ]
@@ -92,8 +92,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "lib-multisrc/masonry",
-      "ported_sha": "fc7a827769f612dfa6dccb51e819f5b4eecaeab5",
-      "ported_at": "2026-11-01",
+      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
+      "ported_at": "2026-12-06",
       "files": [
         "Services/Sources/Native/MasonrySource.swift"
       ]
@@ -104,8 +104,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/omegascans",
-      "ported_sha": "5090577e89e28a70359b09cdd5a439282af41f14",
-      "ported_at": "2026-10-16",
+      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
+      "ported_at": "2026-12-06",
       "files": [
         "Services/Sources/Native/OmegaScansSource.swift"
       ]
@@ -116,8 +116,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/weebcentral",
-      "ported_sha": "4fb9bb8186fd16d6c9ad545cd30bbe06f3ae9416",
-      "ported_at": "2026-11-10",
+      "ported_sha": "e7fb3fa201922b0d30394a409bd698492ba80926",
+      "ported_at": "2026-12-07",
       "files": [
         "Services/Sources/Native/WeebCentralSource.swift"
       ]
@@ -128,8 +128,8 @@
       "repo": "lnreader/lnreader-plugins",
       "branch": "master",
       "path": "plugins/multisrc/readnovelfull",
-      "ported_sha": "f6b02dd6e176841024701f14ed7f915b64b9a25a",
-      "ported_at": "2026-11-03",
+      "ported_sha": "44386797dad61438ba040300210b6a988aab54ce",
+      "ported_at": "2026-12-07",
       "files": [
         "Services/Sources/Native/FreeWebNovelSource.swift",
         "Services/Sources/Native/FreeWebNovelEngine.swift"
@@ -141,8 +141,8 @@
       "repo": "lnreader/lnreader-plugins",
       "branch": "master",
       "path": "plugins/multisrc/novelfire",
-      "ported_sha": "9c9767aeaa25f0aec90c73cbc44a18cb04b40236",
-      "ported_at": "2026-10-24",
+      "ported_sha": "c090766fd29d6499b576a69486d978faa17fa0cb",
+      "ported_at": "2026-11-28",
       "files": [
         "Services/Sources/Native/NovelFireSource.swift",
         "Services/Sources/Native/NovelPhoenixSource.swift",

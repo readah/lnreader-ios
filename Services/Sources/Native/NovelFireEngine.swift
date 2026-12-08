@@ -215,11 +215,15 @@ struct NovelFireEngine: Sendable {
 
         let rows = try response.decoded(ChapterRows.self).data ?? []
         let chapters: [SourceChapter] = rows.compactMap { row in
-            guard let number = row.nSort, let raw = row.title ?? row.slug else { return nil }
-            let name = ((try? SwiftSoup.parseBodyFragment(raw).text()) ?? raw)
+            guard let number = row.nSort else { return nil }
+            let raw = row.title ?? row.slug ?? ""
+            let decoded = (raw.contains("<") || raw.contains("&"))
+                ? ((try? SwiftSoup.parseBodyFragment(raw).text()) ?? raw)
+                : raw
+            let cleanRaw = decoded
                 .replacingOccurrences(of: "[\u{200B}-\u{200D}\u{FEFF}]", with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return nil }
+            let name = Self.formatChapterTitle(cleanRaw, number: number)
             return SourceChapter(url: "\(path)/chapter-\(Self.numberString(number))", name: name, chapterNumber: number)
         }
         return chapters.sorted { $0.chapterNumber < $1.chapterNumber }
@@ -232,16 +236,44 @@ struct NovelFireEngine: Sendable {
         for page in 1...200 {
             let document = try await document("\(path)/chapters?page=\(page)")
             var added = 0
-            for link in try document.select(".chapter-list li a").array() {
-                guard let href = try? link.attr("href"), let chapterPath = self.path(of: href),
+            for item in try document.select(".chapter-list li").array() {
+                guard let link = try item.select("a").first(),
+                      let href = try? link.attr("href"),
+                      let chapterPath = self.path(of: href),
                       seen.insert(chapterPath).inserted else { continue }
-                let title = (try? link.attr("title")).flatMap { $0.isEmpty ? nil : $0 } ?? "No Title Found"
-                result.append(SourceChapter(url: chapterPath, name: title))
+                let chapterNo = item.firstText(".chapter-no") ?? ""
+                let chapterTitle = item.firstText(".chapter-title")
+                    ?? (try? link.attr("title"))?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? ""
+                let number = Self.firstNumber(in: chapterNo)
+                let name: String
+                if let number {
+                    name = Self.formatChapterTitle(chapterTitle, number: number)
+                } else {
+                    name = chapterTitle.isEmpty ? (chapterNo.isEmpty ? "No Title Found" : chapterNo) : chapterTitle
+                }
+                result.append(SourceChapter(url: chapterPath, name: name, chapterNumber: number ?? -1))
                 added += 1
             }
             if added == 0 { break }
         }
         return result
+    }
+
+    private static func firstNumber(in text: String) -> Double? {
+        guard let range = text.range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression) else { return nil }
+        return Double(text[range])
+    }
+
+    private static func formatChapterTitle(_ rawTitle: String, number: Double) -> String {
+        let cleanTitle = rawTitle
+            .replacingOccurrences(of: #"^[–—\-\s:]+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let numText = Self.numberString(number)
+        let hasPrefix = cleanTitle.range(of: #"^(?:chapter|ch\.?)\s*\d+"#, options: [.regularExpression, .caseInsensitive]) != nil
+            || (cleanTitle.hasPrefix(numText) && (cleanTitle.count == numText.count || !cleanTitle[cleanTitle.index(cleanTitle.startIndex, offsetBy: numText.count)].isNumber))
+        if hasPrefix { return cleanTitle }
+        return cleanTitle.isEmpty ? "Chapter \(numText)" : "Chapter \(numText) \(cleanTitle)"
     }
 
     // MARK: Chapter text
@@ -255,12 +287,31 @@ struct NovelFireEngine: Sendable {
         guard let content = try document.select("#content").first() else {
             throw SourceError.parseFailed("chapter content container (#content) not found for \(chapter.url)")
         }
+        // Some dead chapter URLs answer 200 with a notice inside the content box.
+        let noticeText = (try? content.text()) ?? ""
+        if noticeText.range(
+            of: #"Some novel pages moved|Page Not Found 404|Chapter not found"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil {
+            throw SourceError.entryNotFound(chapter.url)
+        }
         // The site seeds the text with `nf…` decoy elements; keep only ordinary prose tags.
         for element in try content.select(":not(p, h1, span, i, b, u, img, a, div, strong)").array() {
             let tag = element.tagName()
             if tag.count > 5, tag.hasPrefix("nf") { try element.remove() }
         }
-        let html = try content.html().replacingOccurrences(of: "&nbsp;", with: " ")
+        // Strip injected ads, placeholders, and site-UI controls.
+        try content.select(
+            "script, iframe, object, embed, ins, form, button, .free-support-top, .nf-ads, [id^=pf-]"
+        ).remove()
+        for link in try content.select("a[href^=javascript:]").array() {
+            try link.unwrap()
+        }
+        let html = try content.html()
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: #"<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\son[a-z]+\s*=\s*("[^"]*"|'[^']*')"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"<p>\s*</p>"#, with: "", options: [.regularExpression, .caseInsensitive])
         guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SourceError.emptyResponse("chapter text")
         }

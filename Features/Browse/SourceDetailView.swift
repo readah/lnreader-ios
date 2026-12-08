@@ -163,7 +163,7 @@ struct SourceDetailView: View {
             // instead of drifting apart: Filters is the one you press all the
             // time, so it takes the right end of the bar.
             AppToolbarItemGroup(placement: .primaryAction) {
-                if let homepage {
+                if homepage != nil {
                     Button { showWebsite = true } label: {
                         AppLabel("Open website", systemName: "safari", size: 17, relativeTo: .body)
                     }

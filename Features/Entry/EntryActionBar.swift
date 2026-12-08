@@ -37,7 +37,7 @@ struct EntryActionBar: View {
                 }
 
                 if !isManga {
-                    if let entry, inLibrary { separator }
+                    if entry != nil, inLibrary { separator }
                     audioButton
                 }
             }

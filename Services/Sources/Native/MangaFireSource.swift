@@ -96,7 +96,9 @@ final class MangaFireSource: MangaSource {
         let data = response.data
         var genres: [String] = []
         if let type = data.type, !type.isEmpty { genres.append(type.prefix(1).uppercased() + type.dropFirst()) }
-        genres += (data.genres ?? []).map(\.title) + (data.themes ?? []).map(\.title)
+        genres += (data.genres ?? []).map(\.title)
+            + (data.demographics ?? []).map(\.title)
+            + (data.themes ?? []).map(\.title)
 
         return SourceEntry(
             sourceKey: key, kind: kind, url: entry.url, title: data.title,
@@ -113,29 +115,42 @@ final class MangaFireSource: MangaSource {
         let slugSegments = entry.url.split(separator: "/", omittingEmptySubsequences: false)
         let prefix = "/manga/" + (slugSegments.count > 2 ? String(slugSegments[2]) : "")
 
-        var out: [SourceChapter] = []
-        var page = 1
-        var lastPage = 1
-        repeat {
-            let response: ListResponse<ChapterDTO> = try await api("/titles/\(hid)/chapters", [
-                ("language", langCode), ("limit", "200"), ("order", "asc"),
-                ("page", String(page)), ("sort", "number"),
-            ])
-            for item in response.items {
-                let number = Self.numberString(item.number)
-                // An entry saved under the old shape keeps old-shape chapter urls, so read state
-                // restored from a backup still lines up.
-                let url = legacy ? "\(prefix)/\(item.id)-chapter-\(number)-\(langCode)" : "/chapter/\(item.id)"
-                let title = (item.name?.isEmpty == false) ? item.name! : "Chapter \(number)"
-                out.append(SourceChapter(
-                    url: url, name: title, chapterNumber: item.number, scanlator: item.type,
-                    dateUpload: item.createdAt.map { Date(timeIntervalSince1970: $0) }
-                ))
+        let first: ListResponse<ChapterDTO> = try await api("/titles/\(hid)/chapters", [
+            ("language", langCode), ("limit", "200"), ("order", "asc"),
+            ("page", "1"), ("sort", "number"),
+        ])
+        let lastPage = min(first.meta?.lastPage ?? 1, 50)
+        var allItems = first.items
+        if lastPage >= 2 {
+            let pages: [(Int, [ChapterDTO])] = try await withThrowingTaskGroup(of: (Int, [ChapterDTO]).self) { group in
+                for page in 2...lastPage {
+                    group.addTask {
+                        let response: ListResponse<ChapterDTO> = try await self.api("/titles/\(hid)/chapters", [
+                            ("language", self.langCode), ("limit", "200"), ("order", "asc"),
+                            ("page", String(page)), ("sort", "number"),
+                        ])
+                        return (page, response.items)
+                    }
+                }
+                var collected: [(Int, [ChapterDTO])] = []
+                for try await batch in group { collected.append(batch) }
+                return collected.sorted { $0.0 < $1.0 }
             }
-            lastPage = response.meta?.lastPage ?? 1
-            page += 1
-        } while page <= lastPage && page <= 50
-        return out
+            for (_, items) in pages { allItems.append(contentsOf: items) }
+        }
+
+        return allItems.map { item in
+            let number = Self.numberString(item.number)
+            // An entry saved under the old shape keeps old-shape chapter urls, so read state
+            // restored from a backup still lines up.
+            let url = legacy ? "\(prefix)/\(item.id)-chapter-\(number)-\(langCode)" : "/chapter/\(item.id)"
+            let subtitle = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = subtitle.isEmpty ? "Ch. \(number)" : "Ch. \(number) - \(subtitle)"
+            return SourceChapter(
+                url: url, name: title, chapterNumber: item.number, scanlator: item.type,
+                dateUpload: item.createdAt.map { Date(timeIntervalSince1970: $0) }
+            )
+        }
     }
 
     func pages(_ chapter: SourceChapter) async throws -> [SourcePage] {
@@ -375,6 +390,7 @@ private struct DetailsResponse: Decodable {
         let authors: [EntityDTO]?
         let artists: [EntityDTO]?
         let genres: [EntityDTO]?
+        let demographics: [EntityDTO]?
         let themes: [EntityDTO]?
     }
 }
