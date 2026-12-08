@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.2.10",
+          "buildVersion": "25",
+          "date": "2026-12-08",
+          "localizedDescription": "Sync upstream sources (MangaFire, Masonry, Atsumaru, NovelFire, FreeWebNovel), reduce network polling and main-thread overhead, and remove unused code.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.2.10/LNReader-2.2.10.ipa",
+          "size": 18777862,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.2.9",
           "buildVersion": "24",
           "date": "2026-12-02",
