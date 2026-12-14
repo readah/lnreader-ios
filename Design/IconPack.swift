@@ -3,6 +3,7 @@
 // keep SF Symbols because UIKit builds those rows from a `UIImage`.
 
 import SwiftUI
+import UIKit
 
 enum IconPack: String, CaseIterable, Identifiable {
     case swiftIcons = "Swift Icons"

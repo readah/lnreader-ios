@@ -4,6 +4,7 @@
 // and smoothly compresses, blurs, and fades into a compact header bar on scroll.
 
 import SwiftUI
+import UIKit
 
 private struct SettingsHeroScreenModifier: ViewModifier {
     let title: String
@@ -41,7 +42,7 @@ private struct SettingsHeroScreenModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let currentHeight = max(collapsedHeight, heroHeight - scrollOffset) + (scrollOffset < 0 ? 0 : 0)
+        let currentHeight = max(collapsedHeight, heroHeight - scrollOffset)
         let displayHeight = scrollOffset < 0 ? (heroHeight + overscroll) : currentHeight
         let isDark = colorScheme == .dark
         let baseSurface = isDark ? Color(red: 20 / 255, green: 20 / 255, blue: 22 / 255) : Color(uiColor: .systemGroupedBackground)
