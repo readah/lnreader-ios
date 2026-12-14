@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.4.1",
+          "buildVersion": "29",
+          "date": "2026-12-14",
+          "localizedDescription": "Fix Release compilation for menu icons.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.4.1/LNReader-2.4.1.ipa",
+          "size": 20985902,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.4.0",
           "buildVersion": "27",
           "date": "2026-12-14",
