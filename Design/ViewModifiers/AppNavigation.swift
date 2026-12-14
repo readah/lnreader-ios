@@ -22,11 +22,13 @@ struct AppNavigationStack<Root: View>: View {
         // One bridge per stack, sitting in the root's background: it outlives
         // every push, so the interactive pop delegate is never left dangling by
         // a screen that popped and deallocated.
-        let stackRoot = root().background {
-            ClassicInteractivePopBridge(enabled: classic)
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-        }
+        let stackRoot = root()
+            .modifier(AppTabBarBottomInset())
+            .background {
+                ClassicInteractivePopBridge(enabled: classic)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
 
         Group {
             if let path {
@@ -57,11 +59,13 @@ struct AppPathNavigationStack<Data: MutableCollection & RandomAccessCollection &
 
     var body: some View {
         NavigationStack(path: $path) {
-            root().background {
-                ClassicInteractivePopBridge(enabled: classic)
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-            }
+            root()
+                .modifier(AppTabBarBottomInset())
+                .background {
+                    ClassicInteractivePopBridge(enabled: classic)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
         }
         .environment(\.classicNavigation, navigation)
         .onAppear {
@@ -311,6 +315,7 @@ private struct AppPushedScreen: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
         content
+            .modifier(AppTabBarBottomInset())
             .environment(\.classicChromeHosted, false)
             .environment(\.appFormRow, false)
             .environment(\.appPressFeedbackHosted, false)
@@ -343,7 +348,6 @@ private struct AdaptiveNavigationChrome<Items: AppToolbarContent>: ViewModifier 
 
 private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
     @Environment(\.noLiquidGlass) private var classic
-    @Environment(\.classicTabBarHeight) private var tabBarHeight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appScreenTitle) private var environmentTitle
     @Environment(\.dismiss) private var dismiss
@@ -368,15 +372,10 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
                 if showsHeader { header }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if enabled {
-                    VStack(spacing: 0) {
-                        if items.regions.contains(.bottom) {
-                            HStack(spacing: 8) { items.classic(in: .bottom) }
-                                .padding(.horizontal, 16).padding(.vertical, 8)
-                                .background { FrostedBackdrop() }
-                        }
-                        if tabBarHeight > 0 { Color.clear.frame(height: tabBarHeight).accessibilityHidden(true) }
-                    }
+                if enabled, items.regions.contains(.bottom) {
+                    HStack(spacing: 8) { items.classic(in: .bottom) }
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background { FrostedBackdrop() }
                 }
             }
             .onPreferenceChange(AppScreenTitleKey.self) { newTitle in

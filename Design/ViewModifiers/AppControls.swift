@@ -655,6 +655,7 @@ struct AppExpandableSearchBar: View {
                         .font(Typography.body)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 46)
+                        .contentShape(.capsule)
                 }
                 .accessibilityHint("Expands a search field to filter this screen.")
                 .appGlassEffect(.regular, in: .capsule)

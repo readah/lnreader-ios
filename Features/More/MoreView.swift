@@ -41,6 +41,7 @@ struct MoreView: View {
                 .navigationBarBackButtonHidden()
                 .toolbar(.hidden, for: .navigationBar)
                 .toolbar(.hidden, for: .tabBar)
+                .preference(key: ClassicTabBarHiddenKey.self, value: true)
             }
             .appConfirmationDialog(
                 "Show the onboarding intro again?",

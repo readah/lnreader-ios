@@ -486,7 +486,6 @@ extension Notification.Name {
 struct ChapterSelectionToolbar: ViewModifier {
     @Environment(\.modelContext) private var modelContext
     @Environment(TrackingManager.self) private var tracking
-    @Environment(\.noLiquidGlass) private var noLiquidGlass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Passed on to the audio sheet by hand. The sheet is attached here, below
     /// the detail screen's `.environment(\.coverTint,…)`, so whether it inherits
@@ -536,7 +535,7 @@ struct ChapterSelectionToolbar: ViewModifier {
                 // `.toolbarVisibility(…, for: .tabBar)`, leaving the bar offset.
                 .animation(revealAnimation, value: selection.isActive)
             }
-            .toolbarVisibility(noLiquidGlass || selection.isActive ? .hidden : .automatic, for: .tabBar)
+            .toolbarVisibility(.hidden, for: .tabBar)
             .preference(key: ClassicTabBarHiddenKey.self, value: selection.isActive)
             .appSheet(isPresented: $showAudio) { audioSheet }
     }

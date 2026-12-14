@@ -21,6 +21,8 @@ struct ContentView: View {
     @AppStorage(AppearanceTint.enabledKey) private var tintDetails = false
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     @State private var classicTabBarHidden = false
+    @State private var measuredTabBarHeight: CGFloat = 0
+    @State private var keyboardVisible = false
     @State private var selectedTab: AppTab = .library
     @State private var readerRouter = ReaderRouter()
     /// Bumped when the History tab is tapped while already showing; resumes the top entry.
@@ -127,6 +129,12 @@ struct ContentView: View {
     /// chrome lives here so it disappears with the tabs in Minimal Mode.
     private var tabRoot: some View {
         let bannerActive = libraryManager.updateProgress != nil || BackupManager.shared.progress != nil
+        let hasBottomChrome = !classicTabBarHidden || (bannerActive && !noLiquidGlass)
+        let fallbackBarHeight = noLiquidGlass ? ChromeAppearance.classicTabBarHeight : ChromeAppearance.floatingTabBarHeight
+        let activeBarHeight = hasBottomChrome
+            ? (measuredTabBarHeight > 0 ? measuredTabBarHeight : fallbackBarHeight)
+            : 0
+        let tabBarInset: CGFloat = keyboardVisible ? 0 : activeBarHeight
 
         return TabView(selection: Binding(
             get: { selectedTab },
@@ -140,7 +148,7 @@ struct ContentView: View {
                     selectedTab = .browse
                 }
                 .appBackdrop()
-                .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
+                .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.library.title, systemName: AppTab.library.icon)
             }
@@ -148,7 +156,7 @@ struct ContentView: View {
             Tab(value: .updates) {
                 UpdatesView()
                     .appBackdrop()
-                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
+                    .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.updates.title, systemName: AppTab.updates.icon)
             }
@@ -156,7 +164,7 @@ struct ContentView: View {
             Tab(value: .history) {
                 HistoryView(resumeTrigger: historyResume)
                     .appBackdrop()
-                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
+                    .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.history.title, systemName: AppTab.history.icon)
             }
@@ -164,7 +172,7 @@ struct ContentView: View {
             Tab(value: .browse) {
                 BrowseView()
                     .appBackdrop()
-                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
+                    .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.browse.title, systemName: AppTab.browse.icon)
             }
@@ -172,7 +180,7 @@ struct ContentView: View {
             Tab(value: .more) {
                 MoreView()
                     .appBackdrop()
-                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
+                    .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.more.title, systemName: AppTab.more.icon)
             }
@@ -183,44 +191,56 @@ struct ContentView: View {
         .scrollContentBackground(.hidden)
         .modifier(UpdateBannerHost(isActive: bannerActive && noLiquidGlass))
         .overlay(alignment: .bottom) {
-            if !noLiquidGlass {
-                VStack(spacing: 8) {
-                    if bannerActive {
-                        LibraryUpdateBanner()
-                            .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-                            .padding(.horizontal, 16)
-                    }
-                    if !classicTabBarHidden {
-                        CustomTabBar(
-                            selection: $selectedTab,
-                            onReselect: { tab in
-                                if tab == .history { historyResume += 1 }
-                            }
-                        ) {
-                            for tab in AppTab.allCases {
-                                TabLabel(
-                                    value: tab,
-                                    activeSymbol: tab.activeImage,
-                                    inActiveSymbol: tab.inactiveImage,
-                                    accessibilityLabel: tab.title
-                                )
-                            }
+            VStack(spacing: 0) {
+                if !noLiquidGlass {
+                    VStack(spacing: 8) {
+                        if bannerActive {
+                            LibraryUpdateBanner()
+                                .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
+                                .padding(.horizontal, 16)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, -6)
+                        if !classicTabBarHidden {
+                            CustomTabBar(
+                                selection: $selectedTab,
+                                onReselect: { tab in
+                                    if tab == .history { historyResume += 1 }
+                                }
+                            ) {
+                                for tab in AppTab.allCases {
+                                    TabLabel(
+                                        value: tab,
+                                        activeSymbol: tab.activeImage,
+                                        inActiveSymbol: tab.inactiveImage,
+                                        accessibilityLabel: tab.title
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, -6)
+                        }
+                    }
+                } else if !classicTabBarHidden {
+                    ClassicTabBar(selected: selectedTab) { tab in
+                        if tab == .history, selectedTab == .history { historyResume += 1 }
+                        selectedTab = tab
                     }
                 }
-                .ignoresSafeArea(.keyboard, edges: .bottom)
-                .zIndex(100)
-            } else if !classicTabBarHidden {
-                ClassicTabBar(selected: selectedTab) { tab in
-                    if tab == .history, selectedTab == .history { historyResume += 1 }
-                    selectedTab = tab
-                }
-                .zIndex(100)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _, height in
+                measuredTabBarHeight = height
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .zIndex(100)
         }
         .onPreferenceChange(ClassicTabBarHiddenKey.self) { classicTabBarHidden = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, frame.height > 100 {
+                keyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
     }
 }
 

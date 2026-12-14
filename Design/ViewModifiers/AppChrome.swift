@@ -6,6 +6,9 @@ enum ChromeAppearance {
     static let noLiquidGlassKey = "appearance.noLiquidGlass"
     static let systemFormsKey = "appearance.systemForms"
     static let classicTabBarHeight: CGFloat = 64
+    /// Fallback clearance above the bottom safe area for the floating Liquid Glass
+    /// tab bar before `ContentView` measures its exact rendered height.
+    static let floatingTabBarHeight: CGFloat = 78
 }
 
 private struct AppPressFeedbackHostedKey: EnvironmentKey { static let defaultValue = false }
@@ -391,19 +394,31 @@ extension EnvironmentValues {
 }
 
 struct AppTabChrome: ViewModifier {
-    var tabBarHidden: Bool = false
+    var bottomInset: CGFloat = ChromeAppearance.floatingTabBarHeight
 
     func body(content: Content) -> some View {
         content
             .toolbarVisibility(.hidden, for: .tabBar)
-            .environment(\.classicTabBarHeight, ChromeAppearance.classicTabBarHeight)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !tabBarHidden {
-                    Color.clear
-                        .frame(height: 80)
-                        .allowsHitTesting(false)
-                }
+            .environment(\.classicTabBarHeight, bottomInset)
+    }
+}
+
+/// Reserves bottom safe area inside each `AppNavigationStack` root and pushed
+/// destination for the overlaid tab bar (and any active update banner). Applying
+/// it inside the navigation stack ensures Forms, Lists, ScrollViews, and screen
+/// bottom insets like `AppExpandableSearchBar` always sit above the tab bar.
+struct AppTabBarBottomInset: ViewModifier {
+    @Environment(\.classicTabBarHeight) private var tabBarHeight
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if tabBarHeight > 0 {
+                Color.clear
+                    .frame(height: tabBarHeight)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
+        }
     }
 }
 

@@ -12,13 +12,14 @@ private struct SettingsHeroScreenModifier: ViewModifier {
     let heroHeight: CGFloat
 
     @State private var scrollOffset: CGFloat = 0
-    @State private var topSafeArea: CGFloat = 59
+    /// Top safe area inside the NavigationStack (already includes status bar + inline nav bar).
+    @State private var topSafeArea: CGFloat = 110
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Height of the compact header bar once fully collapsed (status bar + nav bar).
+    /// Height of the compact header bar once fully collapsed (matches status bar + nav bar).
     private var collapsedHeight: CGFloat {
-        topSafeArea + 48
+        topSafeArea
     }
 
     /// Distance the user scrolls to transition from full hero to collapsed bar.
@@ -36,9 +37,9 @@ private struct SettingsHeroScreenModifier: ViewModifier {
         max(0, -scrollOffset)
     }
 
-    /// Spacer height added above scroll content (below the nav bar safe area).
+    /// Extra scroll content margin so the first section starts cleanly below the hero artwork.
     private var contentTopMargin: CGFloat {
-        max(0, heroHeight - collapsedHeight + 8)
+        max(0, heroHeight - collapsedHeight + 12)
     }
 
     func body(content: Content) -> some View {
@@ -54,16 +55,10 @@ private struct SettingsHeroScreenModifier: ViewModifier {
             } action: { _, offset in
                 scrollOffset = offset
             }
-            .background {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear {
-                            if proxy.safeAreaInsets.top > 0 { topSafeArea = proxy.safeAreaInsets.top }
-                        }
-                        .onChange(of: proxy.safeAreaInsets.top) { _, newTop in
-                            if newTop > 0 { topSafeArea = newTop }
-                        }
-                }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.safeAreaInsets.top
+            } action: { _, newTop in
+                if newTop > 0 { topSafeArea = newTop }
             }
             .overlay(alignment: .top) {
                 ZStack(alignment: .bottomLeading) {
