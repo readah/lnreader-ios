@@ -64,7 +64,7 @@ struct OfflineLibraryView: View {
             LabeledContent("Storage used", value: storageBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
             Toggle("Wi-Fi only", isOn: $wifiOnly).onChange(of: wifiOnly) { _, _ in downloads.resume() }
             if !pending.isEmpty {
-                Button(hasRunning ? "Pause all" : "Resume all", systemImage: hasRunning ? "pause.fill" : "play.fill") {
+                AppMenuButton(hasRunning ? "Pause all" : "Resume all", systemImage: hasRunning ? "pause.fill" : "play.fill") {
                     if hasRunning { downloads.pauseAll() } else { downloads.resumeAll() }
                     LibraryMaintenance.scheduleDownloads()
                 }
@@ -131,15 +131,15 @@ struct OfflineLibraryView: View {
             AppToolbarItem(placement: .topBarTrailing) {
                 AppMenu {
                     if pending.count > 1 {
-                        Button(editMode.isEditing ? "Done reordering" : "Reorder queue", systemImage: "arrow.up.arrow.down") {
+                        AppMenuButton(editMode.isEditing ? "Done reordering" : "Reorder queue", systemImage: "arrow.up.arrow.down") {
                             withAnimation { editMode = editMode.isEditing ? .inactive : .active }
                         }
                     }
                     if !pending.isEmpty {
-                        Button("Cancel all pending", systemImage: "xmark", role: .destructive) { confirmCancelAll = true }
+                        AppMenuButton("Cancel all pending", systemImage: "xmark", role: .destructive) { confirmCancelAll = true }
                     }
                     if !completed.isEmpty {
-                        Button("Delete all downloads", systemImage: "trash", role: .destructive) { confirmClearAll = true }
+                        AppMenuButton("Delete all downloads", systemImage: "trash", role: .destructive) { confirmClearAll = true }
                     }
                 } label: { AppLabel("More", systemName: "ellipsis.circle", size: 17, relativeTo: .body) }
             }
@@ -173,7 +173,7 @@ private struct DownloadQueueRow: View {
             Button("Cancel", role: .destructive) { downloads.remove(item) }
         }
         .swipeActions(edge: .leading) {
-            Button("Run next", systemImage: "arrow.up.to.line") { downloads.moveToTop(item) }
+            AppMenuButton("Run next", systemImage: "arrow.up.to.line") { downloads.moveToTop(item) }
         }
     }
 
@@ -224,7 +224,6 @@ struct LibraryUpdateSettingsView: View {
     @AppStorage("updates.schedulingError") private var schedulingError = ""
     var body: some View {
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_updates")
             Section("On launch") {
                 Toggle("Update library on launch", isOn: $autoUpdateOnLaunch)
             }
@@ -252,7 +251,7 @@ struct LibraryUpdateSettingsView: View {
                 }
             }
         }
-        .settingsScreen("Library updates")
+        .settingsScreen("Library updates", heroImage: "settings_art_updates")
         .onChange(of: enabled) { _, _ in LibraryMaintenance.schedule() }
         .onChange(of: hours) { _, _ in LibraryMaintenance.schedule() }
         .onChange(of: notify) { _, value in
@@ -1120,7 +1119,6 @@ struct LibraryBackupView: View {
 
     var body: some View {
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_updates")
             if readingFile {
                 Section {
                     HStack(spacing: 12) {
@@ -1331,7 +1329,7 @@ struct LibraryBackupView: View {
                 )
             }
         }
-        .settingsScreen("Backup & restore")
+        .settingsScreen("Backup & restore", heroImage: "settings_art_updates")
         .task {
             do {
                 recoveryKey = try LibraryBackup.key()

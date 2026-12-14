@@ -22,8 +22,6 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_general")
-
             Section {
                 AppPicker("Sort order", selection: defaultSortOrder) {
                     ForEach(SortOrder.allCases) { order in
@@ -69,7 +67,7 @@ struct GeneralSettingsView: View {
 
             hapticsSection
         }
-        .settingsScreen("General")
+        .settingsScreen("General", heroImage: "settings_art_general")
     }
 
     private var browseSection: some View {

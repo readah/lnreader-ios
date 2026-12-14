@@ -8,7 +8,6 @@ struct TTSSettingsView: View {
     @State private var showStorage = false
     var body: some View {
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_narration")
             Section { Toggle("Enable narration", isOn: $enabled); NarrationComputePicker() }
             Section {
                 NarrationVoicePicker(selected: $selected)
@@ -40,7 +39,7 @@ struct TTSSettingsView: View {
                 if let error = library.errorMessage { Text(error) }
             }
         }
-        .settingsScreen("Narration")
+        .settingsScreen("Narration", heroImage: "settings_art_narration")
         .task { selected = [library.migratedDefaultVoice]; await library.refreshVoices(); await library.refresh() }
         .onChange(of: selected) { oldValue, newValue in
             if let added = newValue.subtracting(oldValue).first { defaultVoice = added; selected = [added] }

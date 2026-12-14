@@ -24,14 +24,13 @@ struct ConnectionsSettingsView: View {
     var body: some View {
         @Bindable var tracking = tracking
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_connections")
             trackingSection
             commentsSection
             Section {
                 Toggle("Update progress automatically", isOn: $tracking.autoUpdate)
             }
         }
-        .settingsScreen("Connections")
+        .settingsScreen("Connections", heroImage: "settings_art_connections")
         .onAppear(perform: refreshSessions)
         .appSheet(item: $signingIn) { site in
             NovelFireLoginView(onLoginSuccess: { refreshSessions() }, site: site)

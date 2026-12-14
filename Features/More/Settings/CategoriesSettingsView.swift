@@ -22,10 +22,9 @@ struct CategoriesSettingsView: View {
 
     var body: some View {
         List {
-            SettingsArtBanner(imageName: "settings_art_categories")
             categoriesSection
         }
-        .settingsScreen("Categories")
+        .settingsScreen("Categories", heroImage: "settings_art_categories")
         .appToolbar { toolbar }
         .appSheet(item: $editor) { item in
             CategoryEditorSheet(
@@ -139,7 +138,7 @@ struct CategoriesSettingsView: View {
             AppToolbarItem(placement: .topBarLeading) { EditButton() }
         }
         AppToolbarItem(placement: .topBarTrailing) {
-            Button("Add category", systemImage: "plus") {
+            AppMenuButton("Add category", systemImage: "plus") {
                 editor = CategoryEditor()
             }
             .accessibilityLabel("Add category")

@@ -70,7 +70,7 @@ struct NarrationVoicePicker: View {
             }
             .appContextMenu {
                 if voice.isCustom {
-                    Button("Delete voice", systemImage: "trash", role: .destructive) { deletingVoice = voice }
+                    AppMenuButton("Delete voice", systemImage: "trash", role: .destructive) { deletingVoice = voice }
                 }
             }
         }
@@ -520,12 +520,11 @@ struct BookAudioDownloadsView: View {
                     .font(.system(size: 10, weight: .bold))
                     .opacity(0.65)
             }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.4), radius: 2, y: 0.5)
+            .foregroundStyle(TTSVoicePalette.inkColor)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background { VoiceGlowSurface(voiceId: activeVoice, halo: 8) }
-            .contentShape(Capsule())
+            .background { VoiceGlowSurface(voiceId: activeVoice, cornerRadius: 10) }
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(AppPlainButtonStyle())
         .accessibilityLabel("Narrator: \(name)")
@@ -810,15 +809,15 @@ struct BookAudioDownloadsView: View {
         .padding(.vertical, 12)
         .contextMenu {
             if let primary, canPlay(primary) {
-                Button("Play", systemImage: "play.fill") { playAudio(primary) }
+                AppMenuButton("Play", systemImage: "play.fill") { playAudio(primary) }
             }
             if let primary, ["failed", "paused"].contains(primary.state) {
-                Button("Retry", systemImage: "arrow.clockwise") {
+                AppMenuButton("Retry", systemImage: "arrow.clockwise") {
                     Task { await library.retry(primary.id) }
                 }
             }
             if let primary {
-                Button("Delete \(voiceName(primary))", systemImage: "trash", role: .destructive) {
+                AppMenuButton("Delete \(voiceName(primary))", systemImage: "trash", role: .destructive) {
                     deleteTarget = primary
                 }
             }
@@ -1717,7 +1716,7 @@ struct TTSChapterAudioDetailView: View {
         }
         .padding(.vertical, 4)
         .swipeActions {
-            Button("Delete", systemImage: "trash", role: .destructive) { deleteTarget = record }
+            AppMenuButton("Delete", systemImage: "trash", role: .destructive) { deleteTarget = record }
         }
     }
 

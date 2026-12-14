@@ -47,7 +47,7 @@ struct CategoryTabView: View {
     @ViewBuilder
     private func actionsMenu(for category: Category) -> some View {
         let excluded = CategoryFlags.isExcluded(category.flags)
-        Button("Update this category", systemImage: "arrow.clockwise") { onUpdate(category) }
+        AppMenuButton("Update this category", systemImage: "arrow.clockwise") { onUpdate(category) }
             .disabled(isUpdating)
         Button(
             excluded ? "Include in library updates" : "Exclude from library updates",

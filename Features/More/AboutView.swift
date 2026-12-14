@@ -6,8 +6,6 @@ import SwiftUI
 struct AboutView: View {
     var body: some View {
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_about")
-
             Section {
                 header
             }
@@ -41,7 +39,7 @@ struct AboutView: View {
                 )
             }
         }
-        .settingsScreen("About")
+        .settingsScreen("About", heroImage: "settings_art_about", heroHeight: 245)
     }
 
     private var header: some View {

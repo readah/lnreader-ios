@@ -140,7 +140,7 @@ struct ContentView: View {
                     selectedTab = .browse
                 }
                 .appBackdrop()
-                .modifier(AppTabChrome())
+                .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
             } label: {
                 AppTabLabel(title: AppTab.library.title, systemName: AppTab.library.icon)
             }
@@ -148,7 +148,7 @@ struct ContentView: View {
             Tab(value: .updates) {
                 UpdatesView()
                     .appBackdrop()
-                .modifier(AppTabChrome())
+                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
             } label: {
                 AppTabLabel(title: AppTab.updates.title, systemName: AppTab.updates.icon)
             }
@@ -156,7 +156,7 @@ struct ContentView: View {
             Tab(value: .history) {
                 HistoryView(resumeTrigger: historyResume)
                     .appBackdrop()
-                .modifier(AppTabChrome())
+                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
             } label: {
                 AppTabLabel(title: AppTab.history.title, systemName: AppTab.history.icon)
             }
@@ -164,7 +164,7 @@ struct ContentView: View {
             Tab(value: .browse) {
                 BrowseView()
                     .appBackdrop()
-                .modifier(AppTabChrome())
+                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
             } label: {
                 AppTabLabel(title: AppTab.browse.title, systemName: AppTab.browse.icon)
             }
@@ -172,7 +172,7 @@ struct ContentView: View {
             Tab(value: .more) {
                 MoreView()
                     .appBackdrop()
-                .modifier(AppTabChrome())
+                    .modifier(AppTabChrome(tabBarHidden: classicTabBarHidden))
             } label: {
                 AppTabLabel(title: AppTab.more.title, systemName: AppTab.more.icon)
             }

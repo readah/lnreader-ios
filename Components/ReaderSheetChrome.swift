@@ -182,7 +182,7 @@ struct InfoButton: View {
         }
         .buttonStyle(AppPlainButtonStyle())
         .accessibilityLabel("More about this setting")
-        .appPopover(isPresented: $isShowing) {
+        .popover(isPresented: $isShowing) {
             Text(text)
                 .font(.callout)
                 .foregroundStyle(.primary)

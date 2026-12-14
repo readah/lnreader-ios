@@ -58,11 +58,6 @@ struct TTSPlaybackControls: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        .background(alignment: .bottom) {
-            LinearGradient(colors: TTSVoicePalette.colors(for: voiceId).map { $0.opacity(0.30) } + [.clear], startPoint: .bottomLeading, endPoint: .topTrailing)
-                .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
-                .clipShape(.rect(cornerRadius: 26))
-        }
         .appGlassEffect(.regular, in: .rect(cornerRadius: 26))
         .frame(maxWidth: 500)
         .padding(.horizontal, 10)
@@ -262,12 +257,10 @@ struct TTSPlaybackControls: View {
 }
 
 
-/// A voice keeps its colour across chapters, offline playback, and app launches.
+/// A voice keeps its flat pastel colour across chapters, offline playback, and launches.
 struct TTSVoiceChip: View {
     let voiceId: String
     let name: String
-    /// The reader passes false: a 30 fps shader in the playback bar would run
-    /// for the whole chapter to change nothing you look at twice.
     var animated = true
 
     var body: some View {
@@ -275,108 +268,41 @@ struct TTSVoiceChip: View {
             AppIcon(systemName: "waveform", size: 12, relativeTo: .caption).font(.caption.weight(.semibold))
             Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
         }
-        .foregroundStyle(.white)
-        // The light can reach white behind the label; a soft shadow keeps the
-        // name and the waveform readable over it.
-        .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .background { VoiceGlowSurface(voiceId: voiceId, animated: animated, halo: 9) }
+        .foregroundStyle(TTSVoicePalette.inkColor)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background { VoiceGlowSurface(voiceId: voiceId, cornerRadius: 10) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Voice: \(name)")
     }
 }
 
-/// Painterly twilight, sakura, and prism-light gradients for narrators; stable per voice ID.
+/// Flat, warm earthy pastel palette for narrators; stable per voice ID.
 enum TTSVoicePalette {
-    /// Curated 3-stop palettes drawn from LNReader's watercolor artworks:
-    /// deep twilight indigo, sakura rose, warm lantern peach, wisteria plum,
-    /// prism teal, and midnight dusk — all tuned for crisp white label contrast.
-    private static let palettes: [(accent: Color, stops: [Color])] = [
-        // 0: Sakura Dusk (twilight indigo -> dusty rose -> warm sakura pink)
-        (
-            Color(red: 0.78, green: 0.42, blue: 0.56),
-            [
-                Color(red: 0.27, green: 0.30, blue: 0.49),
-                Color(red: 0.57, green: 0.35, blue: 0.52),
-                Color(red: 0.80, green: 0.45, blue: 0.56)
-            ]
-        ),
-        // 1: Twilight Prism (midnight slate -> soft indigo -> prism teal)
-        (
-            Color(red: 0.34, green: 0.58, blue: 0.66),
-            [
-                Color(red: 0.21, green: 0.28, blue: 0.44),
-                Color(red: 0.27, green: 0.44, blue: 0.56),
-                Color(red: 0.38, green: 0.61, blue: 0.65)
-            ]
-        ),
-        // 2: Lantern Warmth (dusk plum -> muted rose -> warm lantern peach)
-        (
-            Color(red: 0.82, green: 0.52, blue: 0.42),
-            [
-                Color(red: 0.38, green: 0.28, blue: 0.42),
-                Color(red: 0.66, green: 0.40, blue: 0.45),
-                Color(red: 0.83, green: 0.55, blue: 0.43)
-            ]
-        ),
-        // 3: Wisteria Night (deep indigo -> soft violet -> muted lavender)
-        (
-            Color(red: 0.53, green: 0.44, blue: 0.72),
-            [
-                Color(red: 0.23, green: 0.25, blue: 0.45),
-                Color(red: 0.40, green: 0.34, blue: 0.59),
-                Color(red: 0.58, green: 0.48, blue: 0.73)
-            ]
-        ),
-        // 4: Veranda Pond (deep navy-teal -> slate teal -> misty sage-cyan)
-        (
-            Color(red: 0.33, green: 0.56, blue: 0.54),
-            [
-                Color(red: 0.19, green: 0.31, blue: 0.40),
-                Color(red: 0.25, green: 0.45, blue: 0.49),
-                Color(red: 0.39, green: 0.60, blue: 0.56)
-            ]
-        ),
-        // 5: Camellia Berry (nocturne plum -> berry rose -> blush coral)
-        (
-            Color(red: 0.74, green: 0.36, blue: 0.48),
-            [
-                Color(red: 0.32, green: 0.22, blue: 0.38),
-                Color(red: 0.58, green: 0.29, blue: 0.44),
-                Color(red: 0.76, green: 0.41, blue: 0.50)
-            ]
-        ),
-        // 6: Starlight Horizon (twilight blue -> periwinkle -> soft sky mist)
-        (
-            Color(red: 0.42, green: 0.52, blue: 0.76),
-            [
-                Color(red: 0.22, green: 0.28, blue: 0.48),
-                Color(red: 0.33, green: 0.42, blue: 0.64),
-                Color(red: 0.49, green: 0.58, blue: 0.77)
-            ]
-        ),
-        // 7: Paper Crane Dawn (warm dusk -> dusty mauve -> muted apricot)
-        (
-            Color(red: 0.76, green: 0.53, blue: 0.50),
-            [
-                Color(red: 0.33, green: 0.30, blue: 0.46),
-                Color(red: 0.56, green: 0.42, blue: 0.50),
-                Color(red: 0.77, green: 0.57, blue: 0.50)
-            ]
-        )
+    /// Crisp charcoal ink for high-contrast text and icons on soft pastel fills.
+    static let inkColor = Color(red: 0.14, green: 0.13, blue: 0.12)
+
+    /// Simple flat pastels (Golden Summer Fields, Soft Peachy Delight, Soft Sand, Pastel Bliss).
+    private static let swatches: [Color] = [
+        Color(red: 0.988, green: 0.835, blue: 0.808), // 0: Soft Peach (#FCD5CE)
+        Color(red: 0.800, green: 0.835, blue: 0.682), // 1: Sage Leaf (#CCD5AE)
+        Color(red: 0.996, green: 0.784, blue: 0.604), // 2: Warm Apricot (#FEC89A)
+        Color(red: 0.980, green: 0.929, blue: 0.804), // 3: Soft Cream (#FAEDCD)
+        Color(red: 0.847, green: 0.886, blue: 0.863), // 4: Dusty Mint (#D8E2DC)
+        Color(red: 1.000, green: 0.710, blue: 0.655), // 5: Blush Coral (#FFB5A7)
+        Color(red: 0.890, green: 0.835, blue: 0.792), // 6: Warm Sand (#E3D5CA)
+        Color(red: 0.914, green: 0.929, blue: 0.788)  // 7: Soft Butter (#E9EDC9)
     ]
 
     private static func paletteIndex(for voiceId: String) -> Int {
         let defaults = UserDefaults.standard
-        let key = "tts.voice-palette.v3"
+        let key = "tts.voice-palette.v4"
         var assigned = defaults.dictionary(forKey: key) as? [String: Int] ?? [:]
-        if let saved = assigned[voiceId], palettes.indices.contains(saved) {
+        if let saved = assigned[voiceId], swatches.indices.contains(saved) {
             return saved
         }
-        // Pick the least-used palette index so neighboring voices stay distinct.
-        var counts = Array(repeating: 0, count: palettes.count)
-        for index in assigned.values where palettes.indices.contains(index) {
+        var counts = Array(repeating: 0, count: swatches.count)
+        for index in assigned.values where swatches.indices.contains(index) {
             counts[index] += 1
         }
         let minCount = counts.min() ?? 0
@@ -387,10 +313,10 @@ enum TTSVoicePalette {
     }
 
     static func accent(for voiceId: String) -> Color {
-        palettes[paletteIndex(for: voiceId)].accent
+        swatches[paletteIndex(for: voiceId)]
     }
 
     static func colors(for voiceId: String) -> [Color] {
-        palettes[paletteIndex(for: voiceId)].stops
+        [accent(for: voiceId)]
     }
 }

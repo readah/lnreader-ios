@@ -381,13 +381,13 @@ struct EntryDetailView: View {
                 Button {
                     prepareEPUB()
                 } label: {
-                    Label("Export downloaded as EPUB", systemImage: "book.closed")
+                    AppMenuLabel("Export downloaded as EPUB", systemImage: "book.closed")
                 }
                 .disabled(isPreparingEPUB)
             }
             if let shareURL {
                 ShareLink(item: shareURL) {
-                    Label("Share link", systemImage: "square.and.arrow.up")
+                    AppMenuLabel("Share link", systemImage: "square.and.arrow.up")
                 }
             }
         } label: {
@@ -416,13 +416,13 @@ struct EntryDetailView: View {
     }
 
     private var coverButton: some View {
-        Button("Change cover", systemImage: "photo") { showCoverPicker = true }
+        AppMenuButton("Change cover", systemImage: "photo") { showCoverPicker = true }
     }
 
     /// Move this entry to another source. It is what you come here for when a
     /// source breaks, so it sits at the top of the menu.
     private var migrateButton: some View {
-        Button("Migrate to another source", systemImage: "arrow.triangle.swap") { showMigrate = true }
+        AppMenuButton("Migrate to another source", systemImage: "arrow.triangle.swap") { showMigrate = true }
     }
 
     /// The entry's page on its site, when its source has one.
@@ -453,7 +453,7 @@ struct EntryDetailView: View {
     /// cookies: the way to check what the site shows, or to clear a Cloudflare
     /// check, when the source misbehaves.
     private var webViewButton: some View {
-        Button("Open in web view", systemImage: "globe") { showWebView = true }
+        AppMenuButton("Open in web view", systemImage: "globe") { showWebView = true }
     }
 
     /// Only saved, source-backed novels with something downloaded can be

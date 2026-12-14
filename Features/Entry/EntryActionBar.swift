@@ -112,7 +112,7 @@ struct EntryActionBar: View {
             Button("All unread chapters") { ChapterDownloadManager.shared.enqueueUnread(nil, in: entry) }
             Button("All chapters") { ChapterDownloadManager.shared.enqueue(entry.visibleChapters) }
             Divider()
-            Button("Delete downloads", systemImage: "trash", role: .destructive) { confirmDeleteDownloads = true }
+            AppMenuButton("Delete downloads", systemImage: "trash", role: .destructive) { confirmDeleteDownloads = true }
         } label: {
             actionPillLabel(title: "Download", systemImage: "arrow.down.circle", active: false)
         }

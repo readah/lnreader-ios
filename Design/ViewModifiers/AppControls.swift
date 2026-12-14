@@ -666,6 +666,7 @@ struct AppExpandableSearchBar: View {
         .animation(AppMotion.glassMorph(reduceMotion: reduceMotion), value: expanded)
         .accessibilityAction(.escape, collapse)
         .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.bottom, 8)
     }
 
     /// The capsule and the field it becomes share one tap, and that tap also reaches the app's

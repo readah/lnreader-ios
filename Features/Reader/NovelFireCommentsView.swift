@@ -253,7 +253,7 @@ private struct NativeCommentThread: View {
                 if !item.date.isEmpty { Text(item.date).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             if item.isSpoiler && !revealed.contains(item.id) {
-                Button("Show spoiler", systemImage: "eye.slash") {
+                AppMenuButton("Show spoiler", systemImage: "eye.slash") {
                     withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) { _ = revealed.insert(item.id) }
                 }.buttonStyle(AppBorderlessButtonStyle())
             } else {

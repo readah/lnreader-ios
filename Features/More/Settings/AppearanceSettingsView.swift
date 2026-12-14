@@ -14,8 +14,6 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         AppForm {
-            SettingsArtBanner(imageName: "settings_art_appearance")
-
             Section {
                 Toggle(isOn: $noLiquidGlass) { betaLabel("No Liquid Glass") }
             } header: {
@@ -78,7 +76,7 @@ struct AppearanceSettingsView: View {
                 Text("The library becomes a full-screen shelf and the tab bar is hidden. Swipe the library's title to enter it, and the title inside to leave.")
             }
         }
-        .settingsScreen("Appearance")
+        .settingsScreen("Appearance", heroImage: "settings_art_appearance")
     }
 
     /// A toggle label with a small "Beta" badge, marking an experimental option.

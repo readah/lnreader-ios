@@ -391,10 +391,19 @@ extension EnvironmentValues {
 }
 
 struct AppTabChrome: ViewModifier {
+    var tabBarHidden: Bool = false
+
     func body(content: Content) -> some View {
         content
             .toolbarVisibility(.hidden, for: .tabBar)
             .environment(\.classicTabBarHeight, ChromeAppearance.classicTabBarHeight)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !tabBarHidden {
+                    Color.clear
+                        .frame(height: 80)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 

@@ -71,12 +71,12 @@ struct CoverPickerSheet: View {
 
                 Section("Custom cover") {
                     PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        Label("Choose from Photos", systemImage: "photo.on.rectangle")
+                        AppMenuLabel("Choose from Photos", systemImage: "photo.on.rectangle")
                     }
                     Button {
                         showFilePicker = true
                     } label: {
-                        Label("Choose from Files", systemImage: "folder")
+                        AppMenuLabel("Choose from Files", systemImage: "folder")
                     }
                     if isProcessingCustomCover {
                         HStack(spacing: 8) {

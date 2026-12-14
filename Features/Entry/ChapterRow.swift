@@ -246,19 +246,19 @@ struct ChapterDownloadControl: View {
     @ViewBuilder private var menuItems: some View {
         switch status {
         case .queued:
-            Button("Download next", systemImage: "arrow.up.to.line") { if let item { downloads.moveToTop(item) } }
-            Button("Cancel download", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
+            AppMenuButton("Download next", systemImage: "arrow.up.to.line") { if let item { downloads.moveToTop(item) } }
+            AppMenuButton("Cancel download", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
         case .downloading:
-            Button("Pause", systemImage: "pause") { if let item { downloads.pause(item) } }
-            Button("Cancel download", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
+            AppMenuButton("Pause", systemImage: "pause") { if let item { downloads.pause(item) } }
+            AppMenuButton("Cancel download", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
         case .paused:
-            Button("Resume", systemImage: "play") { if let item { downloads.retry(item) } }
-            Button("Cancel download", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
+            AppMenuButton("Resume", systemImage: "play") { if let item { downloads.retry(item) } }
+            AppMenuButton("Cancel download", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
         case .failed:
-            Button("Retry", systemImage: "arrow.clockwise") { if let item { downloads.retry(item) } }
-            Button("Remove", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
+            AppMenuButton("Retry", systemImage: "arrow.clockwise") { if let item { downloads.retry(item) } }
+            AppMenuButton("Remove", systemImage: "xmark", role: .destructive) { if let item { downloads.remove(item) } }
         case .downloaded:
-            Button("Delete download", systemImage: "trash", role: .destructive) { if let item { downloads.remove(item) } }
+            AppMenuButton("Delete download", systemImage: "trash", role: .destructive) { if let item { downloads.remove(item) } }
         case .none:
             EmptyView()
         }
@@ -546,22 +546,22 @@ struct ChapterSelectionToolbar: ViewModifier {
     }
 
     @ViewBuilder private var moreMenuItems: some View {
-        Button("Select all below", systemImage: "arrow.down.to.line") { selection.selectBelow(in: orderedPaths) }
-        Button("Select all", systemImage: "checklist") { selection.selectAll(in: orderedPaths) }
-        Button("Invert selection", systemImage: "arrow.left.arrow.right") { selection.invert(in: orderedPaths) }
+        AppMenuButton("Select all below", systemImage: "arrow.down.to.line") { selection.selectBelow(in: orderedPaths) }
+        AppMenuButton("Select all", systemImage: "checklist") { selection.selectAll(in: orderedPaths) }
+        AppMenuButton("Invert selection", systemImage: "arrow.left.arrow.right") { selection.invert(in: orderedPaths) }
         if canDownload {
             Divider()
-            Button("Download", systemImage: "arrow.down.circle") { download() }
+            AppMenuButton("Download", systemImage: "arrow.down.circle") { download() }
         }
         Divider()
-        Button("Mark previous as read", systemImage: "eye") { markPreviousRead() }
-        Button(allBookmarked ? "Remove bookmark" : "Bookmark", systemImage: "bookmark") { toggleBookmark() }
+        AppMenuButton("Mark previous as read", systemImage: "eye") { markPreviousRead() }
+        AppMenuButton(allBookmarked ? "Remove bookmark" : "Bookmark", systemImage: "bookmark") { toggleBookmark() }
         if selection.paths.count == 1, (entry?.kind ?? .novel) == .novel {
-            Button("Chapter audio", systemImage: "headphones") { showAudio = true }
+            AppMenuButton("Chapter audio", systemImage: "headphones") { showAudio = true }
         }
         if canDownload {
             Divider()
-            Button("Delete download", systemImage: "trash", role: .destructive) { deleteDownloads() }
+            AppMenuButton("Delete download", systemImage: "trash", role: .destructive) { deleteDownloads() }
         }
     }
 

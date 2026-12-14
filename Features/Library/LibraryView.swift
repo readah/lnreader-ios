@@ -736,32 +736,32 @@ struct LibraryEntryQuickActions: View {
         Button {
             continueReading()
         } label: {
-            AppLabel("Continue reading", systemName: "arrow.right.circle", size: 17, relativeTo: .body)
+            AppMenuLabel("Continue reading", systemImage: "arrow.right.circle")
         }
 
         Button {
             markAllRead()
         } label: {
-            AppLabel("Mark as read", systemName: "checkmark.circle", size: 17, relativeTo: .body)
+            AppMenuLabel("Mark as read", systemImage: "checkmark.circle")
         }
 
         if !entry.isLocal {
             Button {
                 ChapterDownloadManager.shared.enqueueUnread(nil, in: entry)
             } label: {
-                AppLabel("Download unread", systemName: "arrow.down.circle", size: 17, relativeTo: .body)
+                AppMenuLabel("Download unread", systemImage: "arrow.down.circle")
             }
         }
 
         if let shareURL {
             ShareLink(item: shareURL) {
-                AppLabel("Share", systemName: "square.and.arrow.up", size: 17, relativeTo: .body)
+                AppMenuLabel("Share", systemImage: "square.and.arrow.up")
             }
         }
 
         Divider()
 
-        Button("Remove from library", systemImage: "trash", role: .destructive, action: onRemove)
+        AppMenuButton("Remove from library", systemImage: "trash", role: .destructive, action: onRemove)
     }
 
     /// No source means no link: a local EPUB/PDF has no page to point at.

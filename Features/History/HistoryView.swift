@@ -152,13 +152,13 @@ struct HistoryView: View {
             Button(role: .destructive) {
                 delete([run.head])
             } label: {
-                Label("Delete", systemImage: "trash")
+                AppMenuLabel("Delete", systemImage: "trash")
             }
             if !isExpanded, !run.earlier.isEmpty {
                 Button {
                     delete(run.items)
                 } label: {
-                    Label("Delete All", systemImage: "trash.fill")
+                    AppMenuLabel("Delete All", systemImage: "trash.fill")
                 }
                 .tint(AppTheme.warning)
             }
@@ -172,7 +172,7 @@ struct HistoryView: View {
                         Button(role: .destructive) {
                             delete([item])
                         } label: {
-                            Label("Delete", systemImage: "trash")
+                            AppMenuLabel("Delete", systemImage: "trash")
                         }
                     }
             }

@@ -196,7 +196,7 @@ private struct BookmarkedBookView: View {
                                         modelContext.delete(highlight)
                                         try? modelContext.save()
                                     } label: {
-                                        Label("Delete", systemImage: "trash")
+                                        AppMenuLabel("Delete", systemImage: "trash")
                                     }
                                 }
                             }

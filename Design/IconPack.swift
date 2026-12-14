@@ -549,6 +549,133 @@ struct AppLabel: View {
     }
 }
 
+/// A `Label` whose icon follows the selected pack, including inside native UIKit
+/// `Menu`, `.contextMenu`, and `.swipeActions` rows.
+struct AppMenuLabel: View {
+    let title: String
+    let systemName: String
+
+    @AppStorage(IconPack.storageKey) private var packRaw = IconPack.swiftIcons.rawValue
+
+    init(_ title: String, systemImage: String) {
+        self.title = title
+        self.systemName = systemImage
+    }
+
+    var body: some View {
+        let pack = IconPack(rawValue: packRaw) ?? .swiftIcons
+        if let img = IconPackCatalog.menuImage(for: systemName, pack: pack) {
+            Label {
+                Text(title)
+            } icon: {
+                Image(uiImage: img)
+                    .renderingMode(pack == .pastelIcons ? .original : .template)
+            }
+        } else {
+            Label(title, systemImage: systemName)
+        }
+    }
+}
+
+/// Drop-in replacement for `Button(_:systemImage:role:action:)` inside `Menu`,
+/// `.contextMenu`, and `.swipeActions` so menu rows render the active icon pack
+/// (including flat full-color Pastel icons).
+struct AppMenuButton: View {
+    let title: String
+    let systemName: String
+    let role: ButtonRole?
+    let action: () -> Void
+
+    init(
+        _ title: String,
+        systemImage: String,
+        role: ButtonRole? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemName = systemName
+        self.role = role
+        self.action = action
+    }
+
+    var body: some View {
+        Button(role: role, action: action) {
+            AppMenuLabel(title, systemImage: systemName)
+        }
+    }
+}
+
+extension IconPackCatalog {
+    nonisolated(unsafe) private static let menuImageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    /// Pre-renders an asset icon at a crisp menu-row size (`22pt` for Pastel,
+    /// `19pt` for Paper / Modern Art) so UIKit's `UIMenu` displays it at the
+    /// exact right dimensions and preserves original pastel colors.
+    static func menuImage(for symbol: String, pack: IconPack) -> UIImage? {
+        guard pack != .swiftIcons else { return nil }
+        let assetName: String?
+        let targetSide: CGFloat
+        let renderingMode: UIImage.RenderingMode
+
+        switch pack {
+        case .swiftIcons:
+            return nil
+        case .paperIcons:
+            assetName = paperAsset(for: symbol)
+            targetSide = 19
+            renderingMode = .alwaysTemplate
+        case .modernArt:
+            assetName = modernArtAsset(for: symbol)
+            targetSide = 19
+            renderingMode = .alwaysTemplate
+        case .pastelIcons:
+            assetName = pastelAsset(for: symbol)
+            targetSide = 22
+            renderingMode = .alwaysOriginal
+        }
+
+        guard let assetName else { return nil }
+        let key = "\(pack.rawValue)|\(assetName)|\(Int(targetSide))" as NSString
+        if let cached = menuImageCache.object(forKey: key) {
+            return cached
+        }
+        guard let source = UIImage(named: assetName) else { return nil }
+
+        let canvasSize = CGSize(width: targetSide, height: targetSide)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
+        let rendered = renderer.image { _ in
+            let srcSize = source.size
+            let aspect = (srcSize.width > 0 && srcSize.height > 0) ? (srcSize.width / srcSize.height) : 1.0
+            let drawW: CGFloat
+            let drawH: CGFloat
+            if aspect >= 1.0 {
+                drawW = targetSide
+                drawH = targetSide / aspect
+            } else {
+                drawH = targetSide
+                drawW = targetSide * aspect
+            }
+            let rect = CGRect(
+                x: (targetSide - drawW) * 0.5,
+                y: (targetSide - drawH) * 0.5,
+                width: drawW,
+                height: drawH
+            )
+            source.draw(in: rect)
+        }.withRenderingMode(renderingMode)
+
+        menuImageCache.setObject(rendered, forKey: key)
+        return rendered
+    }
+}
+
 /// The tab bar only accepts a `Label` for its icon and title, so this returns
 /// one directly instead of wrapping `AppIcon` in another view.
 struct AppTabLabel: View {
