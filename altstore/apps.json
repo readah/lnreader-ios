@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.4.2",
+          "buildVersion": "30",
+          "date": "2026-12-14",
+          "localizedDescription": "Fix form headers hidden behind settings hero artwork, fix tab bar overlapping screen content and search buttons across tabs, and improve expandable search button hit-testing.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.4.2/LNReader-2.4.2.ipa",
+          "size": 20992103,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.4.1",
           "buildVersion": "29",
           "date": "2026-12-14",
