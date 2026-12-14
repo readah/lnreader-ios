@@ -594,7 +594,7 @@ struct AppMenuButton: View {
         action: @escaping () -> Void
     ) {
         self.title = title
-        self.systemName = systemName
+        self.systemName = systemImage
         self.role = role
         self.action = action
     }
