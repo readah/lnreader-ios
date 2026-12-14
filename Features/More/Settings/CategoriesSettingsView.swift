@@ -22,6 +22,7 @@ struct CategoriesSettingsView: View {
 
     var body: some View {
         List {
+            SettingsArtBanner(imageName: "settings_art_categories")
             categoriesSection
         }
         .settingsScreen("Categories")

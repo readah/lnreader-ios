@@ -22,6 +22,8 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_general")
+
             Section {
                 AppPicker("Sort order", selection: defaultSortOrder) {
                     ForEach(SortOrder.allCases) { order in

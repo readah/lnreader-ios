@@ -24,6 +24,7 @@ struct ConnectionsSettingsView: View {
     var body: some View {
         @Bindable var tracking = tracking
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_connections")
             trackingSection
             commentsSection
             Section {

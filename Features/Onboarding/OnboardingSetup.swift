@@ -273,6 +273,17 @@ struct OnboardingSetupContent: View {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
+        case .pastelIcons:
+            if let asset = IconPackCatalog.pastelAsset(for: symbol) {
+                Image(asset)
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: symbol)
+                    .resizable()
+                    .scaledToFit()
+            }
         }
     }
 

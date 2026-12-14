@@ -14,6 +14,8 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_appearance")
+
             Section {
                 Toggle(isOn: $noLiquidGlass) { betaLabel("No Liquid Glass") }
             } header: {

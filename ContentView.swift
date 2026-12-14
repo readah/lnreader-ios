@@ -3,6 +3,7 @@
 
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// The root view containing the main tab navigation.
 /// Tab bar automatically adopts Liquid Glass when compiled with Xcode 26.
@@ -122,10 +123,12 @@ struct ContentView: View {
         .environment(\.coverTintStrength, tintDetails ? tintStrength : 0)
     }
 
-    /// The full app: five tabs on Liquid Glass. The tab-only chrome lives here
-    /// so it disappears with the tabs in Minimal Mode.
+    /// The full app: five tabs with our custom icon-only tab bar. The tab-only
+    /// chrome lives here so it disappears with the tabs in Minimal Mode.
     private var tabRoot: some View {
-        TabView(selection: Binding(
+        let bannerActive = libraryManager.updateProgress != nil || BackupManager.shared.progress != nil
+
+        return TabView(selection: Binding(
             get: { selectedTab },
             set: { tab in
                 if tab == .history, selectedTab == .history { historyResume += 1 }
@@ -174,13 +177,41 @@ struct ContentView: View {
                 AppTabLabel(title: AppTab.more.title, systemName: AppTab.more.icon)
             }
         }
-        // The system bar, always at full size: it must not shrink as a page
-        // scrolls, in either the glass or the classic appearance.
         .tabBarMinimizeBehavior(.never)
         // Lists and forms stay clear so each screen's `appBackdrop` reaches the
         // edges instead of sitting around an opaque card.
         .scrollContentBackground(.hidden)
-        .modifier(UpdateBannerHost(isActive: libraryManager.updateProgress != nil || BackupManager.shared.progress != nil))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !noLiquidGlass {
+                VStack(spacing: 8) {
+                    if bannerActive {
+                        LibraryUpdateBanner()
+                            .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
+                            .padding(.horizontal, 16)
+                    }
+                    if !classicTabBarHidden {
+                        CustomTabBar(
+                            selection: $selectedTab,
+                            onReselect: { tab in
+                                if tab == .history { historyResume += 1 }
+                            }
+                        ) {
+                            for tab in AppTab.allCases {
+                                TabLabel(
+                                    value: tab,
+                                    activeSymbol: tab.activeImage,
+                                    inActiveSymbol: tab.inactiveImage,
+                                    accessibilityLabel: tab.title
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 4)
+                    }
+                }
+            }
+        }
+        .modifier(UpdateBannerHost(isActive: bannerActive && noLiquidGlass))
         .overlay(alignment: .bottom) {
             if noLiquidGlass && !classicTabBarHidden {
                 ClassicTabBar(selected: selectedTab) { tab in
@@ -304,6 +335,17 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .browse: "safari"
         case .more: "ellipsis"
         }
+    }
+
+    var activeAssetName: String { "tab_\(rawValue)_active" }
+    var inactiveAssetName: String { "tab_\(rawValue)_inactive" }
+
+    var activeImage: UIImage? {
+        UIImage(named: activeAssetName)?.withRenderingMode(.alwaysOriginal)
+    }
+
+    var inactiveImage: UIImage? {
+        UIImage(named: inactiveAssetName)?.withRenderingMode(.alwaysTemplate)
     }
 }
 

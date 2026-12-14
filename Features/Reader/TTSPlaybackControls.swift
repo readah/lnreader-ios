@@ -287,54 +287,110 @@ struct TTSVoiceChip: View {
     }
 }
 
-/// Base hue plus its two split-complementary accents; stable after random assignment.
+/// Painterly twilight, sakura, and prism-light gradients for narrators; stable per voice ID.
 enum TTSVoicePalette {
-    /// Hues between yellow and teal read as olive mud on dark glass. That band
-    /// moves to emerald or mint; every other stored hue is left alone, so a
-    /// voice that already looked right keeps its colour.
-    private static func safeHue(_ value: Double) -> Double {
-        let hue = value - floor(value)
-        guard (0.12...0.50).contains(hue), hue != 0.40, hue != 0.46 else { return hue }
-        return hue < 0.33 ? 0.40 : 0.46
-    }
+    /// Curated 3-stop palettes drawn from LNReader's watercolor artworks:
+    /// deep twilight indigo, sakura rose, warm lantern peach, wisteria plum,
+    /// prism teal, and midnight dusk — all tuned for crisp white label contrast.
+    private static let palettes: [(accent: Color, stops: [Color])] = [
+        // 0: Sakura Dusk (twilight indigo -> dusty rose -> warm sakura pink)
+        (
+            Color(red: 0.78, green: 0.42, blue: 0.56),
+            [
+                Color(red: 0.27, green: 0.30, blue: 0.49),
+                Color(red: 0.57, green: 0.35, blue: 0.52),
+                Color(red: 0.80, green: 0.45, blue: 0.56)
+            ]
+        ),
+        // 1: Twilight Prism (midnight slate -> soft indigo -> prism teal)
+        (
+            Color(red: 0.34, green: 0.58, blue: 0.66),
+            [
+                Color(red: 0.21, green: 0.28, blue: 0.44),
+                Color(red: 0.27, green: 0.44, blue: 0.56),
+                Color(red: 0.38, green: 0.61, blue: 0.65)
+            ]
+        ),
+        // 2: Lantern Warmth (dusk plum -> muted rose -> warm lantern peach)
+        (
+            Color(red: 0.82, green: 0.52, blue: 0.42),
+            [
+                Color(red: 0.38, green: 0.28, blue: 0.42),
+                Color(red: 0.66, green: 0.40, blue: 0.45),
+                Color(red: 0.83, green: 0.55, blue: 0.43)
+            ]
+        ),
+        // 3: Wisteria Night (deep indigo -> soft violet -> muted lavender)
+        (
+            Color(red: 0.53, green: 0.44, blue: 0.72),
+            [
+                Color(red: 0.23, green: 0.25, blue: 0.45),
+                Color(red: 0.40, green: 0.34, blue: 0.59),
+                Color(red: 0.58, green: 0.48, blue: 0.73)
+            ]
+        ),
+        // 4: Veranda Pond (deep navy-teal -> slate teal -> misty sage-cyan)
+        (
+            Color(red: 0.33, green: 0.56, blue: 0.54),
+            [
+                Color(red: 0.19, green: 0.31, blue: 0.40),
+                Color(red: 0.25, green: 0.45, blue: 0.49),
+                Color(red: 0.39, green: 0.60, blue: 0.56)
+            ]
+        ),
+        // 5: Camellia Berry (nocturne plum -> berry rose -> blush coral)
+        (
+            Color(red: 0.74, green: 0.36, blue: 0.48),
+            [
+                Color(red: 0.32, green: 0.22, blue: 0.38),
+                Color(red: 0.58, green: 0.29, blue: 0.44),
+                Color(red: 0.76, green: 0.41, blue: 0.50)
+            ]
+        ),
+        // 6: Starlight Horizon (twilight blue -> periwinkle -> soft sky mist)
+        (
+            Color(red: 0.42, green: 0.52, blue: 0.76),
+            [
+                Color(red: 0.22, green: 0.28, blue: 0.48),
+                Color(red: 0.33, green: 0.42, blue: 0.64),
+                Color(red: 0.49, green: 0.58, blue: 0.77)
+            ]
+        ),
+        // 7: Paper Crane Dawn (warm dusk -> dusty mauve -> muted apricot)
+        (
+            Color(red: 0.76, green: 0.53, blue: 0.50),
+            [
+                Color(red: 0.33, green: 0.30, blue: 0.46),
+                Color(red: 0.56, green: 0.42, blue: 0.50),
+                Color(red: 0.77, green: 0.57, blue: 0.50)
+            ]
+        )
+    ]
 
-    /// The hue a voice was assigned. One assignment feeds the gradient, the
-    /// shader and the halo, so all three always agree.
-    static func baseHue(for voiceId: String) -> Double {
-        let defaults = UserDefaults.standard, key = "tts.voice-palette.v2"
-        var assigned = defaults.dictionary(forKey: key) as? [String: Double] ?? [:]
-        if let saved = assigned[voiceId], saved.isFinite {
-            return safeHue(saved)
+    private static func paletteIndex(for voiceId: String) -> Int {
+        let defaults = UserDefaults.standard
+        let key = "tts.voice-palette.v3"
+        var assigned = defaults.dictionary(forKey: key) as? [String: Int] ?? [:]
+        if let saved = assigned[voiceId], palettes.indices.contains(saved) {
+            return saved
         }
-        // Curated hues: warm ambers and roses, emerald and mint, cool azures,
-        // violet. Nothing in the yellow-green band, which reads as olive.
-        let curated: [Double] = [0.02, 0.06, 0.10, 0.40, 0.46, 0.56, 0.60, 0.64, 0.68, 0.90, 0.94, 0.97]
-        func distance(_ candidate: Double) -> Double {
-            assigned.values.map { let d = abs(candidate - safeHue($0)); return min(d, 1 - d) }.min() ?? 1
+        // Pick the least-used palette index so neighboring voices stay distinct.
+        var counts = Array(repeating: 0, count: palettes.count)
+        for index in assigned.values where palettes.indices.contains(index) {
+            counts[index] += 1
         }
-        let hue = curated.max { distance($0) < distance($1) } ?? 0.02
-        assigned[voiceId] = hue
+        let minCount = counts.min() ?? 0
+        let chosen = counts.firstIndex(of: minCount) ?? 0
+        assigned[voiceId] = chosen
         defaults.set(assigned, forKey: key)
-        return hue
-    }
-
-    /// Analogous partners keep each voice in one colour family, so no gradient
-    /// ever pairs green with purple.
-    static func hues(for voiceId: String) -> SIMD3<Float> {
-        let hue = baseHue(for: voiceId)
-        return SIMD3(Float(hue),
-                     Float((hue + 0.045).truncatingRemainder(dividingBy: 1)),
-                     Float((hue - 0.05 + 1).truncatingRemainder(dividingBy: 1)))
+        return chosen
     }
 
     static func accent(for voiceId: String) -> Color {
-        Color(hue: baseHue(for: voiceId), saturation: 0.62, brightness: 0.58)
+        palettes[paletteIndex(for: voiceId)].accent
     }
 
     static func colors(for voiceId: String) -> [Color] {
-        let hue = baseHue(for: voiceId)
-        return [Color(hue: hue, saturation: 0.60, brightness: 0.54),
-                Color(hue: (hue + 0.045).truncatingRemainder(dividingBy: 1), saturation: 0.54, brightness: 0.44),
-                Color(hue: (hue - 0.05 + 1).truncatingRemainder(dividingBy: 1), saturation: 0.64, brightness: 0.60)]
+        palettes[paletteIndex(for: voiceId)].stops
     }
 }

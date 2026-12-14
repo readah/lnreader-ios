@@ -6,6 +6,8 @@ import SwiftUI
 struct AboutView: View {
     var body: some View {
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_about")
+
             Section {
                 header
             }

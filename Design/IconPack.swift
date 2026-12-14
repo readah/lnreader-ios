@@ -8,6 +8,7 @@ enum IconPack: String, CaseIterable, Identifiable {
     case swiftIcons = "Swift Icons"
     case paperIcons = "Paper Icons"
     case modernArt = "Modern Art"
+    case pastelIcons = "Pastel Icons"
 
     var id: String { rawValue }
     var displayName: String { rawValue }
@@ -30,6 +31,15 @@ enum IconPackCatalog {
         var hash: Int = 0
         for byte in symbol.utf8 { hash = (hash &* 31 &+ Int(byte)) & 0x7FFFFFFF }
         return "art_shape_\((hash % 72) + 1)"
+    }
+
+    static func pastelAsset(for symbol: String) -> String? {
+        if let exact = pastelMap[symbol] { return "pastel_\(exact)" }
+        let stripped = symbol
+            .replacingOccurrences(of: ".fill", with: "")
+            .replacingOccurrences(of: ".circle", with: "")
+        if let fallback = pastelMap[stripped] { return "pastel_\(fallback)" }
+        return nil
     }
 
     // Paper Icons (@weihuasongguo/variable-width-svg), curated for the SF Symbols
@@ -274,6 +284,188 @@ enum IconPackCatalog {
         "ellipsis": 49,
         "ellipsis.circle": 49
     ]
+
+    // Pure flat pastel icons covering every SF Symbol used across LNReader.
+    private static let pastelMap: [String: String] = [
+        // Navigation and reading
+        "books.vertical": "bookshelf",
+        "book": "book_open",
+        "book.fill": "book_open",
+        "book.pages": "book_open",
+        "book.closed": "book_closed",
+        "book.closed.fill": "book_closed",
+        "scroll": "scroll",
+        "bookmark": "bookmark",
+        "bookmark.fill": "bookmark",
+        "highlighter": "highlighter",
+        "text.quote": "quote",
+        "textformat.size": "text_size",
+        "textformat.abc": "text_abc",
+        "bold": "bold",
+        "text.justify": "text_justify",
+        "text.word.spacing": "word_spacing",
+        "arrow.up.and.down.text.horizontal": "line_spacing",
+        "character.cursor.ibeam": "cursor_ibeam",
+        "rectangle.portrait.split.2x1": "split_page",
+        "rectangle.split.3x1": "split_columns",
+        "safari": "compass",
+        "globe": "globe",
+        "clock": "clock",
+        "clock.fill": "clock",
+        "clock.arrow.circlepath": "clock_history",
+        "calendar": "calendar",
+        "bell": "bell",
+        "bell.fill": "bell",
+        "ellipsis": "more_grid",
+        "ellipsis.circle": "more_grid",
+        "square.grid.2x2": "grid",
+        "square.grid.2x2.fill": "grid",
+        "rectangle.grid.2x2": "grid",
+        "list.number": "list_number",
+        "list.bullet": "list_bullet",
+        "checklist": "checklist",
+        "text.badge.checkmark": "checklist",
+        "bubble.left.and.bubble.right": "comments",
+        "photo": "photo",
+        "photo.on.rectangle": "photo",
+        "line.3.horizontal.decrease": "filter",
+        "line.3.horizontal.decrease.circle": "filter",
+        "line.3.horizontal.decrease.circle.fill": "filter",
+        "text.magnifyingglass": "search",
+        "magnifyingglass": "search",
+        "link": "link",
+
+        // Actions
+        "trash": "trash",
+        "trash.fill": "trash",
+        "arrow.down.circle": "download",
+        "arrow.down.circle.fill": "download",
+        "arrow.down.doc.fill": "download",
+        "square.and.arrow.down": "import",
+        "square.and.arrow.up": "share",
+        "arrow.clockwise": "refresh",
+        "arrow.clockwise.circle": "refresh",
+        "arrow.clockwise.circle.fill": "refresh",
+        "arrow.triangle.2.circlepath": "refresh",
+        "arrow.counterclockwise": "undo",
+        "arrow.uturn.backward.circle.fill": "undo",
+        "arrow.triangle.swap": "swap",
+        "arrow.left.arrow.right": "swap",
+        "arrow.left.and.right": "swap",
+        "arrow.up.arrow.down": "sort",
+        "arrow.up.arrow.down.circle": "sort",
+        "arrow.up.and.down": "sort",
+        "arrow.up.and.down.and.arrow.left.and.right": "move",
+        "lock": "lock",
+        "lock.fill": "lock",
+        "dice": "dice",
+        "dice.fill": "dice",
+        "hand.thumbsdown": "thumbs_down",
+        "hand.thumbsup": "thumbs_up",
+        "hand.thumbsup.fill": "thumbs_up",
+        "hand.point.up.left": "hand_tap",
+        "rectangle.portrait.and.arrow.right": "logout",
+        "rectangle.portrait.and.arrow.right.fill": "logout",
+        "arrow.up": "arrow_up",
+        "arrow.up.circle": "arrow_up",
+        "arrow.up.to.line": "arrow_up_line",
+        "arrow.up.right.square": "arrow_up_right",
+        "arrow.down": "arrow_down",
+        "arrow.down.to.line": "arrow_down_line",
+        "arrow.right": "arrow_right",
+        "arrow.right.circle": "arrow_right",
+        "chevron.right": "chevron_right",
+        "chevron.forward": "chevron_right",
+        "chevron.left": "chevron_left",
+        "chevron.backward": "chevron_left",
+        "chevron.up": "chevron_up",
+        "chevron.down": "chevron_down",
+        "chevron.up.chevron.down": "chevron_up_down",
+        "checkmark": "check",
+        "checkmark.circle": "check_circle",
+        "checkmark.circle.fill": "check_circle",
+        "checkmark.seal": "check_seal",
+        "xmark": "close",
+        "xmark.circle.fill": "close_circle",
+        "plus": "plus",
+        "plus.circle": "plus_circle",
+        "minus": "minus",
+        "hyphen": "minus",
+        "pencil": "pencil",
+        "slider.horizontal.3": "sliders",
+        "gearshape": "gear",
+        "folder": "folder",
+        "externaldrive": "drive",
+        "externaldrive.badge.checkmark": "drive",
+        "paintbrush": "paintbrush",
+        "paintpalette": "palette",
+        "location.fill": "pin",
+        "doc.on.doc": "copy",
+        "doc.on.clipboard": "copy",
+
+        // Status and info
+        "exclamationmark.circle": "alert_circle",
+        "exclamationmark.circle.fill": "alert_circle",
+        "exclamationmark.triangle": "warning",
+        "exclamationmark.triangle.fill": "warning",
+        "exclamationmark.shield": "warning",
+        "info.circle": "info",
+        "info.circle.fill": "info",
+        "questionmark.circle": "help",
+        "circle": "circle",
+        "circle.fill": "circle",
+        "circle.dotted": "circle_dotted",
+
+        // TTS and media
+        "waveform": "waveform",
+        "waveform.badge.plus": "waveform",
+        "headphones": "headphones",
+        "mic.fill": "mic",
+        "pause": "pause",
+        "pause.circle": "pause",
+        "pause.circle.fill": "pause",
+        "pause.fill": "pause",
+        "play": "play",
+        "play.fill": "play",
+        "play.circle": "play",
+        "play.circle.fill": "play",
+        "stop.fill": "stop",
+        "stop.circle.fill": "stop",
+        "moon.zzz": "moon",
+        "moon.zzz.fill": "moon",
+        "moon.fill": "moon",
+        "sun.min": "sun",
+        "sun.max": "sun",
+        "sparkles": "sparkles",
+        "wand.and.rays": "sparkles",
+        "speedometer": "speed",
+        "hare": "hare",
+        "tortoise": "tortoise",
+
+        // People
+        "person.crop.circle": "user",
+        "person.crop.circle.fill": "user",
+        "person.crop.circle.badge.plus": "user",
+        "person.crop.circle.badge.questionmark": "user",
+        "person.badge.key": "user",
+        "person.2": "users",
+        "person.2.fill": "users",
+
+        // Metrics and storage
+        "chart.bar": "chart_bar",
+        "chart.bar.fill": "chart_bar",
+        "chart.pie": "chart_pie",
+        "percent": "percent",
+        "number": "number",
+        "icloud.fill": "cloud",
+        "cloud": "cloud",
+        "iphone": "iphone",
+        "eye": "eye",
+        "eye.slash": "eye_off",
+        "eye.slash.fill": "eye_off",
+        "briefcase.fill": "briefcase",
+        "bed.double.fill": "bed"
+    ]
 }
 
 /// An SF Symbol name drawn from the selected icon pack.
@@ -303,18 +495,24 @@ struct AppIcon: View {
             Image(systemName: systemName)
         case .paperIcons:
             if let asset = IconPackCatalog.paperAsset(for: systemName) {
-                assetImage(asset)
+                assetImage(asset, mode: renderingMode)
             } else {
                 Image(systemName: systemName)
             }
         case .modernArt:
-            assetImage(IconPackCatalog.modernArtAsset(for: systemName))
+            assetImage(IconPackCatalog.modernArtAsset(for: systemName), mode: renderingMode)
+        case .pastelIcons:
+            if let asset = IconPackCatalog.pastelAsset(for: systemName) {
+                assetImage(asset, mode: .original)
+            } else {
+                Image(systemName: systemName)
+            }
         }
     }
 
-    private func assetImage(_ name: String) -> some View {
+    private func assetImage(_ name: String, mode: Image.TemplateRenderingMode) -> some View {
         Image(name)
-            .renderingMode(renderingMode)
+            .renderingMode(mode)
             .resizable()
             .scaledToFit()
             .frame(width: scaledSize, height: scaledSize)
@@ -377,6 +575,16 @@ struct AppTabLabel: View {
                 Text(title)
             } icon: {
                 Image(IconPackCatalog.modernArtAsset(for: systemName)).renderingMode(.template)
+            }
+        case .pastelIcons:
+            if let asset = IconPackCatalog.pastelAsset(for: systemName) {
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(asset).renderingMode(.original)
+                }
+            } else {
+                Label(title, systemImage: systemName)
             }
         }
     }

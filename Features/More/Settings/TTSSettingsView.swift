@@ -8,6 +8,7 @@ struct TTSSettingsView: View {
     @State private var showStorage = false
     var body: some View {
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_narration")
             Section { Toggle("Enable narration", isOn: $enabled); NarrationComputePicker() }
             Section {
                 NarrationVoicePicker(selected: $selected)

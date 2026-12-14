@@ -224,6 +224,7 @@ struct LibraryUpdateSettingsView: View {
     @AppStorage("updates.schedulingError") private var schedulingError = ""
     var body: some View {
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_updates")
             Section("On launch") {
                 Toggle("Update library on launch", isOn: $autoUpdateOnLaunch)
             }
@@ -1119,6 +1120,7 @@ struct LibraryBackupView: View {
 
     var body: some View {
         AppForm {
+            SettingsArtBanner(imageName: "settings_art_updates")
             if readingFile {
                 Section {
                     HStack(spacing: 12) {

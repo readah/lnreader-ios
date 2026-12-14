@@ -332,35 +332,41 @@ struct ClassicTabBar: View {
     let selected: AppTab
     let select: (AppTab) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(AppTab.allCases) { tab in
+                let isSelected = selected == tab
                 Button {
                     Haptics.shared.selection()
                     select(tab)
                 } label: {
-                    VStack(spacing: 5) {
-                        AppIcon(systemName: tab.icon, size: 21)
-                            .frame(height: 24)
-                        if !dynamicTypeSize.isAccessibilitySize {
-                            Text(tab.title).font(Typography.small.weight(.semibold))
-                                .lineLimit(1).minimumScaleFactor(0.8)
+                    Group {
+                        if isSelected {
+                            Image(tab.activeAssetName)
+                                .renderingMode(.original)
+                                .resizable()
+                                .scaledToFit()
+                        } else {
+                            Image(tab.inactiveAssetName)
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .foregroundStyle(.primary.opacity(0.65))
                         }
                     }
-                    .foregroundStyle(.primary.opacity(selected == tab ? 1 : 0.55))
+                    .frame(width: 26, height: 26)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 50)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .contentShape(.rect)
                 }
                 .buttonStyle(AppPlainButtonStyle())
                 .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(selected == tab ? .isSelected : [])
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: ChromeAppearance.classicTabBarHeight)
         .background {
             FrostedBackdrop(dense: true).ignoresSafeArea(edges: .bottom)
@@ -388,7 +394,7 @@ struct AppTabChrome: ViewModifier {
     @Environment(\.noLiquidGlass) private var classic
     func body(content: Content) -> some View {
         content
-            .toolbarVisibility(classic ? .hidden : .automatic, for: .tabBar)
+            .toolbarVisibility(.hidden, for: .tabBar)
             .environment(\.classicTabBarHeight, classic ? ChromeAppearance.classicTabBarHeight : 0)
     }
 }
