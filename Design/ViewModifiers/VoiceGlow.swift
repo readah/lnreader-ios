@@ -46,7 +46,7 @@ struct VoiceGlowSurface: View {
                                 ],
                                 center: .topLeading,
                                 startRadius: 2,
-                                endPoint: max(geometry.size.width, geometry.size.height) * 0.85
+                                endRadius: max(geometry.size.width, geometry.size.height) * 0.85
                             )
                         )
                 }
