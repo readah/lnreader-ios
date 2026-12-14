@@ -503,19 +503,20 @@ struct AppIcon: View {
             assetImage(IconPackCatalog.modernArtAsset(for: systemName), mode: renderingMode)
         case .pastelIcons:
             if let asset = IconPackCatalog.pastelAsset(for: systemName) {
-                assetImage(asset, mode: .original)
+                assetImage(asset, mode: .original, scale: 1.30)
             } else {
                 Image(systemName: systemName)
             }
         }
     }
 
-    private func assetImage(_ name: String, mode: Image.TemplateRenderingMode) -> some View {
-        Image(name)
+    private func assetImage(_ name: String, mode: Image.TemplateRenderingMode, scale: CGFloat = 1.0) -> some View {
+        let effective = scaledSize * scale
+        return Image(name)
             .renderingMode(mode)
             .resizable()
             .scaledToFit()
-            .frame(width: scaledSize, height: scaledSize)
+            .frame(width: effective, height: effective)
     }
 }
 

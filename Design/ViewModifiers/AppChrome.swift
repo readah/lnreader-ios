@@ -391,11 +391,10 @@ extension EnvironmentValues {
 }
 
 struct AppTabChrome: ViewModifier {
-    @Environment(\.noLiquidGlass) private var classic
     func body(content: Content) -> some View {
         content
             .toolbarVisibility(.hidden, for: .tabBar)
-            .environment(\.classicTabBarHeight, classic ? ChromeAppearance.classicTabBarHeight : 0)
+            .environment(\.classicTabBarHeight, ChromeAppearance.classicTabBarHeight)
     }
 }
 

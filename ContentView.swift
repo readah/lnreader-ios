@@ -181,7 +181,8 @@ struct ContentView: View {
         // Lists and forms stay clear so each screen's `appBackdrop` reaches the
         // edges instead of sitting around an opaque card.
         .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .modifier(UpdateBannerHost(isActive: bannerActive && noLiquidGlass))
+        .overlay(alignment: .bottom) {
             if !noLiquidGlass {
                 VStack(spacing: 8) {
                     if bannerActive {
@@ -206,18 +207,17 @@ struct ContentView: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 4)
+                        .padding(.bottom, -6)
                     }
                 }
-            }
-        }
-        .modifier(UpdateBannerHost(isActive: bannerActive && noLiquidGlass))
-        .overlay(alignment: .bottom) {
-            if noLiquidGlass && !classicTabBarHidden {
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+                .zIndex(100)
+            } else if !classicTabBarHidden {
                 ClassicTabBar(selected: selectedTab) { tab in
                     if tab == .history, selectedTab == .history { historyResume += 1 }
                     selectedTab = tab
                 }
+                .zIndex(100)
             }
         }
         .onPreferenceChange(ClassicTabBarHiddenKey.self) { classicTabBarHidden = $0 }
