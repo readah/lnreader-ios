@@ -6,7 +6,7 @@
 	<array>
 		<string>com.lnreader.library.refresh</string>
 		<string>com.lnreader.chapter.downloads</string>
-		<string>com.lnreader.chapter.continued.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).continued.*</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>

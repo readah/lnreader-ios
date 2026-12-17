@@ -120,12 +120,26 @@ final class ChapterDownloadManager {
                 }
             }
             try context.save()
-            let wasRunning = isRunning
             resume()
-            if userInitiated && !wasRunning { LibraryMaintenance.continueDownloads() }
-            else { LibraryMaintenance.scheduleDownloads() }
+            if userInitiated { keepRunningInBackground() } else { LibraryMaintenance.scheduleDownloads() }
         } catch { message = error.localizedDescription }
     }
+    /// The queue keeps going when the user leaves the app, with progress in the
+    /// system UI; if iOS will not take that, a processing task picks it up later.
+    private func keepRunningInBackground() {
+        let baseline = finishedCount
+        let work = LibraryMaintenance.ContinuedWork(title: "Downloading chapters", progress: { [weak self] in
+            guard let self, self.isRunning else { return nil }
+            let done = max(0, self.finishedCount - baseline)
+            let left = self.states.values.count { $0 == .queued || $0 == .downloading }
+            let live = self.liveProgress.values.reduce(0, +)
+            return (Double(done) + live, done + left, "\(done) of \(done + left) chapters")
+        }, stop: { [weak self] in
+            Task { await self?.stop() }
+        })
+        if !LibraryMaintenance.continueInBackground(.downloads, work) { LibraryMaintenance.scheduleDownloads() }
+    }
+    private var finishedCount: Int { states.values.count { $0 == .completed || $0 == .failed } }
     func pause(_ item: DownloadItem) {
         set(item, .paused)
         if active == item.persistentModelID {
@@ -136,7 +150,7 @@ final class ChapterDownloadManager {
         persist()
     }
     func retry(_ item: DownloadItem) {
-        set(item, .queued); item.error = nil; persist(); resume()
+        set(item, .queued); item.error = nil; persist(); resume(); keepRunningInBackground()
     }
     func remove(_ item: DownloadItem) {
         removeBatch([item])
@@ -197,8 +211,17 @@ final class ChapterDownloadManager {
         guard worker == nil, let context, let sources else { return }
         isRunning = true
         worker = Task {
+            // Without a continued processing task this buys ~30 s; when it runs
+            // out the chapter in flight goes back to the queue. With one, iOS
+            // keeps the app running, so the queue carries on.
             backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Chapter downloads") {
-                Task { @MainActor in ChapterDownloadManager.shared.worker?.cancel() }
+                MainActor.assumeIsolated {
+                    let manager = ChapterDownloadManager.shared
+                    if !LibraryMaintenance.isContinuing(.downloads) { manager.worker?.cancel() }
+                    if manager.backgroundID != .invalid {
+                        UIApplication.shared.endBackgroundTask(manager.backgroundID); manager.backgroundID = .invalid
+                    }
+                }
             }
             var unsavedCount = 0
             defer {
@@ -459,8 +482,10 @@ final class ChapterDownloadManager {
         for item in pending() where item.state == .queued || item.state == .downloading { pause(item) }
     }
     func resumeAll() {
-        for item in pending() where item.state == .paused || item.state == .failed { retry(item) }
-        resume()
+        for item in pending() where item.state == .paused || item.state == .failed {
+            set(item, .queued); item.error = nil
+        }
+        persist(); resume(); keepRunningInBackground()
     }
     func cancelAll() {
         removeBatch(pending())

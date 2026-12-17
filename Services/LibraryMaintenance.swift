@@ -6,7 +6,6 @@ import UserNotifications
 @MainActor enum LibraryMaintenance {
     static let refreshID = "com.lnreader.library.refresh"
     static let downloadID = "com.lnreader.chapter.downloads"
-    static let continuedID = "com.lnreader.chapter.continued.*"
     static var container: ModelContainer?
 
     /// Copy reads to same-numbered chapters from other scanlators, once, for
@@ -78,16 +77,77 @@ import UserNotifications
         BGTaskScheduler.shared.register(forTaskWithIdentifier: downloadID, using: .main) { task in
             Task { @MainActor in handle(task, downloadsOnly: true) }
         }
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedID, using: .main) { task in
-            Task { @MainActor in handle(task, downloadsOnly: true) }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedPrefix + "*", using: .main) { task in
+            guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+            Task { @MainActor in run(task) }
         }
     }
-    static func continueDownloads() {
-        let request = BGContinuedProcessingTaskRequest(identifier: "com.lnreader.chapter.continued.\(UUID().uuidString)",
-                                                       title: "Downloading chapters", subtitle: "Saving your reading offline")
+
+    // MARK: Continued processing
+
+    /// Work the user started that should keep going once the app leaves the
+    /// screen. The work already runs in this process; an iOS 26 continued
+    /// processing task keeps the process awake, shows its progress in the
+    /// system UI (as Safari's downloads do), and stops it if the user or the
+    /// system cancels.
+    enum ContinuedKind: String { case downloads, libraryUpdate }
+    struct ContinuedWork {
+        let title: String
+        /// Done units, total units and a line for the system UI; `nil` once the work has ended.
+        let progress: @MainActor () -> (done: Double, total: Int, detail: String)?
+        let stop: @MainActor () -> Void
+    }
+    /// iOS rejects a continued request whose identifier does not start with the
+    /// running bundle id, so it is read at run time (Debug installs add `.debug`).
+    /// Info.plist declares the same `$(PRODUCT_BUNDLE_IDENTIFIER).continued.*`.
+    private static let continuedPrefix = "\(Bundle.main.bundleIdentifier ?? "com.lnreader.app").continued."
+    private static var continued: [String: ContinuedWork] = [:]
+
+    static func isContinuing(_ kind: ContinuedKind) -> Bool {
+        continued.keys.contains { $0.hasPrefix(continuedPrefix + kind.rawValue + ".") }
+    }
+
+    /// Ask iOS to keep `work` running in the background. Call it from a user
+    /// action while the app is on screen. `false` means iOS would not take it
+    /// (the reason is kept under `background.continuedError`).
+    @discardableResult
+    static func continueInBackground(_ kind: ContinuedKind, _ work: ContinuedWork) -> Bool {
+        guard !isContinuing(kind) else { return true }
+        let identifier = continuedPrefix + kind.rawValue + "." + UUID().uuidString
+        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: work.title,
+                                                       subtitle: work.progress()?.detail ?? "")
         request.strategy = .fail
-        do { try BGTaskScheduler.shared.submit(request) }
-        catch { scheduleDownloads() }
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            UserDefaults.standard.removeObject(forKey: "background.continuedError")
+        } catch {
+            print("⚠️ Continued processing request \(identifier) rejected: \(error)")
+            UserDefaults.standard.set(error.localizedDescription, forKey: "background.continuedError")
+            return false
+        }
+        continued[identifier] = work
+        return true
+    }
+
+    private static func run(_ task: BGContinuedProcessingTask) {
+        guard let work = continued[task.identifier] else { task.setTaskCompleted(success: false); return }
+        let loop = Task { @MainActor in
+            var detail = ""
+            while !Task.isCancelled, let state = work.progress() {
+                task.progress.totalUnitCount = Int64(max(state.total, 1) * 1000)
+                task.progress.completedUnitCount = Int64(min(state.done, Double(state.total)) * 1000)
+                if state.detail != detail {
+                    detail = state.detail
+                    task.updateTitle(work.title, subtitle: detail)
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if Task.isCancelled { work.stop() }
+            continued[task.identifier] = nil
+            task.expirationHandler = nil
+            task.setTaskCompleted(success: !Task.isCancelled)
+        }
+        task.expirationHandler = { loop.cancel() }
     }
     static func schedule() {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: refreshID)
@@ -173,12 +233,6 @@ import UserNotifications
             ChapterDownloadManager.shared.resume()
             // Keep the BGProcessing assertion while the durable queue runs.
             while ChapterDownloadManager.shared.isRunning && !Task.isCancelled {
-                if let continued = task as? BGContinuedProcessingTask {
-                    let items = (try? context.fetch(FetchDescriptor<DownloadItem>())) ?? []
-                    continued.progress.totalUnitCount = Int64(max(items.count, 1) * 1000)
-                    let manager = ChapterDownloadManager.shared
-                    continued.progress.completedUnitCount = Int64(items.reduce(0.0) { $0 + ($1.state == .completed ? 1 : manager.progress(of: $1)) } * 1000)
-                }
                 try? await Task.sleep(for: .seconds(1))
             }
             if Task.isCancelled { await ChapterDownloadManager.shared.stop() }

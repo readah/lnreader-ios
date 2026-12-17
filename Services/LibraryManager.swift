@@ -126,6 +126,17 @@ final class LibraryManager {
         if !isUpdating { updateProgress = nil }
     }
 
+    /// A refresh the user started keeps going when they leave the app, with its
+    /// progress in the system UI. Cancelling it there stops starting new titles.
+    private func keepRunningInBackground() {
+        LibraryMaintenance.continueInBackground(.libraryUpdate, .init(title: "Updating library", progress: { [weak self] in
+            guard let self, self.isUpdating, let progress = self.updateProgress else { return nil }
+            return (Double(progress.completed), progress.total, "\(progress.completed) of \(progress.total) titles")
+        }, stop: { [weak self] in
+            self?.cancelUpdate()
+        }))
+    }
+
     // MARK: - Progress persistence
     //
     // Reading position changes on every scroll tick (the reader debounces its
@@ -525,6 +536,7 @@ final class LibraryManager {
         progress.notInstalled = notInstalled
         updateProgress = progress
         guard !pending.isEmpty else { return }
+        if !automatic { keepRunningInBackground() }
 
         let merger = LibraryUpdateMerger(container: context.container)
         var changed: [PersistentIdentifier] = []
