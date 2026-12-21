@@ -4,6 +4,7 @@
 #
 #   scripts/try-native.sh                      every source
 #   SOURCES=mangafire,novelfire scripts/try-native.sh
+#   CHECK_FIXTURES=1 scripts/try-native.sh    offline source-drift fixture checks
 #   QUERY=term                                 change the search term
 #   EXTRA="Path/One.swift Path/Two.swift"      app files a source needs beyond the defaults
 set -eu
@@ -12,6 +13,8 @@ cd "$(dirname "$0")/.."
 SWIFTSOUP=$(ls -d "$HOME"/Library/Developer/Xcode/DerivedData/LNReader-*/SourcePackages/checkouts/SwiftSoup/Sources 2>/dev/null | head -1)
 MODDIR=${MODDIR:-/tmp/lnr-mac}
 BIN=$MODDIR/native-live-checks-$$
+CHECK=tests/NativeLiveChecks.swift
+if [ "${CHECK_FIXTURES:-0}" = 1 ]; then CHECK=tests/NativeSourceDriftChecks.swift; fi
 trap 'rm -f "$BIN"' EXIT
 
 mkdir -p "$MODDIR"
@@ -29,7 +32,11 @@ xcrun swiftc -parse-as-library -swift-version 5 -disable-sandbox \
   Services/Network/HTTPTypes.swift Services/Network/Interceptors.swift Services/Network/HTTPClient.swift \
   Services/Network/CookieJar.swift \
   Utilities/DateParsing.swift \
-  Services/Sources/Native/*.swift ${EXTRA:-} tests/NativeLiveChecks.swift \
+  Services/Sources/Native/*.swift ${EXTRA:-} "$CHECK" \
   -I "$MODDIR" -L "$MODDIR" -lSwiftSoup -o "$BIN"
 
-"$BIN" | grep -E '^(PASS|FAIL) '
+if [ "${CHECK_FIXTURES:-0}" = 1 ]; then
+  "$BIN"
+else
+  "$BIN" | grep -E '^(PASS|FAIL) '
+fi

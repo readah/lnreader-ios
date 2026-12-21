@@ -99,7 +99,7 @@ final class WeebCentralSource: MangaSource {
 
         return SourceEntry(
             sourceKey: key, kind: kind, url: entry.url,
-            title: Self.text(body, "h1") ?? entry.title,
+            title: (Self.text(body, "h1") ?? entry.title).trimmingCharacters(in: .whitespacesAndNewlines),
             thumbnailURL: Self.sourceImage(info) ?? entry.thumbnailURL,
             author: Self.joinedText(info, "ul > li:has(strong:contains(Author)) > span > a"),
             description: Self.description(document),
@@ -115,27 +115,24 @@ final class WeebCentralSource: MangaSource {
         // Newest first.
         let rows = try document.select("div[x-data] > a").array()
 
-        // A title that numbers its chapters by season ("Season 2 Chapter 3") cannot be numbered from
-        // the title alone, so every chapter is counted down from the top instead.
-        var indexFromTitle = false
-        var chapters: [SourceChapter] = []
-        for (index, row) in rows.enumerated() {
-            guard let href = Self.attr(row, "abs:href") else { continue }
-            let name = Self.text(row, "span.flex > span") ?? ""
-            let range = NSRange(name.startIndex..., in: name)
-            if Self.seasonPattern.firstMatch(in: name, range: range) != nil { indexFromTitle = true }
-
+        // If any chapter resets numbering by season, index the entire list consistently.
+        // Count only valid rows, so malformed anchors cannot create numbering gaps.
+        let validRows = rows.compactMap { row -> (Element, String, String)? in
+            guard let href = Self.attr(row, "abs:href") else { return nil }
+            return (row, href, Self.text(row, "span.flex > span") ?? "")
+        }
+        let chapterNumbers = Self.chapterNumbers(validRows.map { $0.2 })
+        let chapters = validRows.enumerated().map { index, item in
+            let (row, href, name) = item
             let isOfficial = Self.all(row, "img").contains { image in
                 (Self.attr(image, "src") ?? "").lowercased().contains("official")
             }
-            chapters.append(
-                SourceChapter(
-                    url: href.sourceRelative,
-                    name: name.isEmpty ? "Chapter" : name,
-                    chapterNumber: indexFromTitle ? Double(rows.count - index) : -1,
-                    scanlator: isOfficial ? "Official" : "Unknown",
-                    dateUpload: Self.attr(row, "time[datetime]", "datetime").flatMap(Self.date)
-                )
+            return SourceChapter(
+                url: href.sourceRelative,
+                name: name.isEmpty ? "Chapter" : name,
+                chapterNumber: chapterNumbers[index],
+                scanlator: isOfficial ? "Official" : "Unknown",
+                dateUpload: Self.attr(row, "time[datetime]", "datetime").flatMap(Self.date)
             )
         }
         return chapters
@@ -235,8 +232,19 @@ final class WeebCentralSource: MangaSource {
     }
 
     private static let seasonPattern = try! NSRegularExpression(
-        pattern: #"(Season|S)\s*\d+"#, options: .caseInsensitive
+        pattern: #"\b(Season|S)\s*\d+"#, options: .caseInsensitive
     )
+
+    static func usesSeasonIndexing(_ names: [String]) -> Bool {
+        names.contains { name in
+            seasonPattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+        }
+    }
+
+    static func chapterNumbers(_ names: [String]) -> [Double] {
+        let indexed = usesSeasonIndexing(names)
+        return names.indices.map { indexed ? Double(names.count - $0) : -1 }
+    }
 
     /// `2024-09-07T17:04:15.717Z`
     private static func date(_ raw: String) -> Date? {

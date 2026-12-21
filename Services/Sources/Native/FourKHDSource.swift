@@ -110,7 +110,7 @@ final class FourKHDSource: MangaSource {
             ?? Self.imageURLs(inHTML: post.content.rendered, base: site.baseURL).first
         var seen = Set<String>()
         let genres = (post.embedded?.terms ?? []).flatMap { $0 }.map(\.name)
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0).inserted }
         return SourceEntry(
             sourceKey: key,
             kind: kind,

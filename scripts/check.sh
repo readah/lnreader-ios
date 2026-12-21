@@ -40,7 +40,7 @@ compile_and_run_plain() {
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
 reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup tts-contracts \
-sync migration cover-art"
+sync migration cover-art continued-tasks"
 
 usage() {
   cat <<'USAGE'
@@ -52,7 +52,7 @@ all                run every check that takes no arguments
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
         reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup
-        tts-contracts sync migration cover-art native-comments player
+        tts-contracts sync migration cover-art continued-tasks native-comments player
 
 Checks needing setup, not part of `all`:
   sync-network      needs LNREADER_SYNC_TEST_URL pointing at a disposable backend on 127.0.0.1
@@ -65,6 +65,9 @@ USAGE
 
 run() {
   case "$1" in
+    continued-tasks)
+      compile_and_run continued-tasks Services/ContinuedTaskRegistry.swift tests/ContinuedTaskRegistryChecks.swift
+      ;;
     navigation)
       compile_and_run_plain navigation Models/ReadingNavigation.swift tests/NavigationContractChecks.swift
       ;;
@@ -225,6 +228,14 @@ run() {
         Models/Schema/SchemaV4.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
+        Models/Schema/SchemaMigrationPlan.swift \
+        Models/Schema/ModelContainerFactory.swift \
+        Services/Sources/SourceModels.swift \
+        Services/Sources/ChapterRecognition.swift \
+        Services/ChapterOrder.swift \
+        Services/Sources/ChapterSourceSync.swift \
+        Services/ChapterVisibility.swift \
+        Features/Entry/ScanlatorRules.swift \
         Services/LibraryChapterCounts.swift \
         Models/Enums/SortOrder.swift \
         Models/Enums/LibraryFilter.swift \

@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Foundation
 import SwiftData
+import UIKit
 import UserNotifications
 
 @MainActor enum LibraryMaintenance {
@@ -77,10 +78,6 @@ import UserNotifications
         BGTaskScheduler.shared.register(forTaskWithIdentifier: downloadID, using: .main) { task in
             Task { @MainActor in handle(task, downloadsOnly: true) }
         }
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedPrefix + "*", using: .main) { task in
-            guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
-            Task { @MainActor in run(task) }
-        }
     }
 
     // MARK: Continued processing
@@ -90,60 +87,72 @@ import UserNotifications
     /// processing task keeps the process awake, shows its progress in the
     /// system UI (as Safari's downloads do), and stops it if the user or the
     /// system cancels.
-    enum ContinuedKind: String { case downloads, libraryUpdate }
-    struct ContinuedWork {
-        let title: String
-        /// Done units, total units and a line for the system UI; `nil` once the work has ended.
-        let progress: @MainActor () -> (done: Double, total: Int, detail: String)?
-        let stop: @MainActor () -> Void
-    }
-    /// iOS rejects a continued request whose identifier does not start with the
-    /// running bundle id, so it is read at run time (Debug installs add `.debug`).
-    /// Info.plist declares the same `$(PRODUCT_BUNDLE_IDENTIFIER).continued.*`.
-    private static let continuedPrefix = "\(Bundle.main.bundleIdentifier ?? "com.lnreader.app").continued."
-    private static var continued: [String: ContinuedWork] = [:]
+    typealias ContinuedKind = ContinuedTaskRegistry.Kind
+    typealias ContinuedWork = ContinuedTaskRegistry.Work
+    private static var continued = ContinuedTaskRegistry()
 
     static func isContinuing(_ kind: ContinuedKind) -> Bool {
-        continued.keys.contains { $0.hasPrefix(continuedPrefix + kind.rawValue + ".") }
+        continued.isContinuing(kind)
     }
 
-    /// Ask iOS to keep `work` running in the background. Call it from a user
-    /// action while the app is on screen. `false` means iOS would not take it
-    /// (the reason is kept under `background.continuedError`).
+    /// Ask iOS to keep foreground-started work running. A refusal (including a
+    /// sideloaded bundle with a mismatched plist) must not interrupt the actual
+    /// refresh/download. Register the exact ID immediately before submitting.
     @discardableResult
     static func continueInBackground(_ kind: ContinuedKind, _ work: ContinuedWork) -> Bool {
-        guard !isContinuing(kind) else { return true }
-        let identifier = continuedPrefix + kind.rawValue + "." + UUID().uuidString
-        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: work.title,
-                                                       subtitle: work.progress()?.detail ?? "")
-        request.strategy = .fail
+        let scheduler = BGTaskScheduler.shared
+        let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
         do {
-            try BGTaskScheduler.shared.submit(request)
+            try continued.begin(kind, work: work, bundleID: Bundle.main.bundleIdentifier,
+                                permitted: permitted, foreground: UIApplication.shared.applicationState == .active,
+                                register: { identifier in
+                scheduler.register(forTaskWithIdentifier: identifier, using: .main) { task in
+                    guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+                    Task { @MainActor in run(task) }
+                }
+            }, submit: { identifier in
+                let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: work.title,
+                                                               subtitle: work.progress()?.detail ?? work.title)
+                request.strategy = .fail
+                try scheduler.submit(request)
+            })
             UserDefaults.standard.removeObject(forKey: "background.continuedError")
+            return true
         } catch {
-            print("⚠️ Continued processing request \(identifier) rejected: \(error)")
+            print("⚠️ Continued processing request rejected: \(error)")
             UserDefaults.standard.set(error.localizedDescription, forKey: "background.continuedError")
             return false
         }
-        continued[identifier] = work
-        return true
+    }
+
+    /// End at the actual worker boundary, not the next progress poll. A new
+    /// refresh can start immediately; the previous job cannot stop it.
+    static func finishContinuation(_ kind: ContinuedKind) {
+        for identifier in continued.finish(kind) {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+        }
     }
 
     private static func run(_ task: BGContinuedProcessingTask) {
-        guard let work = continued[task.identifier] else { task.setTaskCompleted(success: false); return }
+        let identifier = task.identifier
+        guard let work = continued.work(for: identifier) else { task.setTaskCompleted(success: false); return }
         let loop = Task { @MainActor in
             var detail = ""
-            while !Task.isCancelled, let state = work.progress() {
-                task.progress.totalUnitCount = Int64(max(state.total, 1) * 1000)
-                task.progress.completedUnitCount = Int64(min(state.done, Double(state.total)) * 1000)
+            while !Task.isCancelled, continued.work(for: identifier) != nil, let state = work.progress() {
+                let total = max(state.total, 1)
+                let done = state.done.isFinite ? min(max(state.done, 0), Double(total)) : 0
+                task.progress.totalUnitCount = Int64(total) * 1000
+                task.progress.completedUnitCount = Int64(done * 1000)
                 if state.detail != detail {
                     detail = state.detail
                     task.updateTitle(work.title, subtitle: detail)
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
-            if Task.isCancelled { work.stop() }
-            continued[task.identifier] = nil
+            // Expiration from a finished run must never cancel its successor.
+            let current = continued.remove(identifier)
+            if Task.isCancelled { current?.stop() }
+            else { task.progress.completedUnitCount = task.progress.totalUnitCount }
             task.expirationHandler = nil
             task.setTaskCompleted(success: !Task.isCancelled)
         }

@@ -7,8 +7,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/allanime",
-      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
-      "ported_at": "2026-12-07",
+      "ported_sha": "fe4ae58a1b0ae5b145a82a02b09dc28b138b6adb",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/AllMangaSource.swift"
       ]
@@ -19,8 +19,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/atsumaru",
-      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
-      "ported_at": "2026-12-07",
+      "ported_sha": "755aba3059995425eeab7353ea83990c944e5032",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/AtsumaruSource.swift"
       ]
@@ -31,8 +31,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/all/fourkhd",
-      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
-      "ported_at": "2026-12-06",
+      "ported_sha": "fe4ae58a1b0ae5b145a82a02b09dc28b138b6adb",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/FourKHDSource.swift"
       ]
@@ -43,8 +43,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "lib-multisrc/heancms",
-      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
-      "ported_at": "2026-12-06",
+      "ported_sha": "755aba3059995425eeab7353ea83990c944e5032",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/HeanCmsSource.swift"
       ]
@@ -80,8 +80,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/manhwa18",
-      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
-      "ported_at": "2026-12-06",
+      "ported_sha": "fe4ae58a1b0ae5b145a82a02b09dc28b138b6adb",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/Manhwa18Source.swift"
       ]
@@ -92,8 +92,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "lib-multisrc/masonry",
-      "ported_sha": "0a4572b5c34f355d9c78ceceb8770b84e5cdde49",
-      "ported_at": "2026-12-06",
+      "ported_sha": "fe4ae58a1b0ae5b145a82a02b09dc28b138b6adb",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/MasonrySource.swift"
       ]
@@ -116,8 +116,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/weebcentral",
-      "ported_sha": "e7fb3fa201922b0d30394a409bd698492ba80926",
-      "ported_at": "2026-12-07",
+      "ported_sha": "755aba3059995425eeab7353ea83990c944e5032",
+      "ported_at": "2026-12-12",
       "files": [
         "Services/Sources/Native/WeebCentralSource.swift"
       ]
@@ -141,8 +141,8 @@
       "repo": "lnreader/lnreader-plugins",
       "branch": "master",
       "path": "plugins/multisrc/novelfire",
-      "ported_sha": "c090766fd29d6499b576a69486d978faa17fa0cb",
-      "ported_at": "2026-11-28",
+      "ported_sha": "6a50e95e8891f420dcb9270fe8d58e2469a92a5a",
+      "ported_at": "2026-12-09",
       "files": [
         "Services/Sources/Native/NovelFireSource.swift",
         "Services/Sources/Native/NovelPhoenixSource.swift",

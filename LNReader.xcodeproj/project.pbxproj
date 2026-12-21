@@ -70,6 +70,7 @@
 		2220BBC5FB756854B1B4A9A9 /* SourceFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32DFC42772907A1432627098 /* SourceFilters.swift */; };
 		2484C593F6D40E679494C6CC /* BookAudioDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B52FBF3B582C74A0B195493 /* BookAudioDownloadsView.swift */; };
 		27353B17C2D4DDE3B62EEF65 /* LibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 635EBF2C4EBF46F848E6E070 /* LibraryManager.swift */; };
+		EE97D50D9828B602B76302F3 /* LibraryChapterCounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE97D50D9828B602B76302F4 /* LibraryChapterCounts.swift */; };
 		291B1C3AB4E3A7256BB48E6F /* Date+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3233C4DA4D6A036AA55261 /* Date+Extensions.swift */; };
 		295E3A3C6DA5D18305CFC473 /* TTSPlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9702A50839CC133D304D202D /* TTSPlaybackControls.swift */; };
 		2AB970CC355C921E6044A091 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA29494108CD17219086F81C /* LibraryView.swift */; };
@@ -155,6 +156,7 @@
 		AB15B1E92617A630F5F814B8 /* LibraryToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7EA7CD78D6EB26DF7E50ED /* LibraryToolbar.swift */; };
 		ABCD26890000000000000000 /* Services/ChapterDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000000 /* Services/ChapterDownloadManager.swift */; };
 		ABCD26890000000000000001 /* Services/LibraryBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000001 /* Services/LibraryBackup.swift */; };
+		EE97D50D9828B602B76302F2 /* Services/ContinuedTaskRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE97D50D9828B602B76302F1 /* Services/ContinuedTaskRegistry.swift */; };
 		ABCD26890000000000000002 /* Services/LibraryMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000002 /* Services/LibraryMaintenance.swift */; };
 		ABCD26890000000000000003 /* Features/More/OfflineLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000003 /* Features/More/OfflineLibraryView.swift */; };
 		ABCD26890000000000000004 /* Services/OfflineChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000004 /* Services/OfflineChapters.swift */; };
@@ -342,6 +344,7 @@
 		5FD4C74B21159391A3ADBF63 /* PageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLoader.swift; sourceTree = "<group>"; };
 		60F9403D2E7706164EFA9DFB /* LibraryGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryGridView.swift; sourceTree = "<group>"; };
 		635EBF2C4EBF46F848E6E070 /* LibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryManager.swift; sourceTree = "<group>"; };
+		EE97D50D9828B602B76302F4 /* LibraryChapterCounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryChapterCounts.swift; sourceTree = "<group>"; };
 		6370955C5BC3A2447F107BA1 /* MangaReaderControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaReaderControls.swift; sourceTree = "<group>"; };
 		658BB67542F5E1ED4AD00169 /* MangaPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaPageView.swift; sourceTree = "<group>"; };
 		671E0339A11D5257190D9382 /* ReaderToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderToolbar.swift; sourceTree = "<group>"; };
@@ -377,6 +380,7 @@
 		3A7C1E0000000000000000C4 /* IncognitoMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncognitoMode.swift; sourceTree = "<group>"; };
 		ABCD26880000000000000000 /* Services/ChapterDownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/ChapterDownloadManager.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000001 /* Services/LibraryBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/LibraryBackup.swift; sourceTree = SOURCE_ROOT; };
+		EE97D50D9828B602B76302F1 /* Services/ContinuedTaskRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/ContinuedTaskRegistry.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000002 /* Services/LibraryMaintenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/LibraryMaintenance.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000003 /* Features/More/OfflineLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/More/OfflineLibraryView.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000004 /* Services/OfflineChapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/OfflineChapters.swift; sourceTree = SOURCE_ROOT; };
@@ -616,6 +620,7 @@
 				ABCD26880000000000000103 /* Utilities/Gzip.swift */,
 				ABCD26880000000000000200 /* Features/Updates/LibraryUpdateBanner.swift */,
 				ABCD26880000000000000003 /* Features/More/OfflineLibraryView.swift */,
+				EE97D50D9828B602B76302F1 /* Services/ContinuedTaskRegistry.swift */,
 				ABCD26880000000000000002 /* Services/LibraryMaintenance.swift */,
 				ABCD27000000000000000005 /* Features/Migration/BulkMigrateView.swift */,
 				ABCD27000000000000000004 /* Features/Migration/MigrationPickerViews.swift */,
@@ -691,6 +696,7 @@
 				1EB73A2B0DA83A8720F604A6 /* Haptics.swift */,
 				CEDC4639229F16ABA0A13719 /* MainThreadWatchdog.swift */,
 				635EBF2C4EBF46F848E6E070 /* LibraryManager.swift */,
+				EE97D50D9828B602B76302F4 /* LibraryChapterCounts.swift */,
 				8F0A8E05349ED5A1033E1967 /* LocalBookManager.swift */,
 				FA185521D5A2A6659A82F448 /* NovelFireCommentsService.swift */,
 				BD006CC34D0C4C76D36DE78E /* ReaderTTSManager.swift */,
@@ -995,6 +1001,7 @@
 				ABCD26890000000000000200 /* Features/Updates/LibraryUpdateBanner.swift in Sources */,
 				ABCD26890000000000000004 /* Services/OfflineChapters.swift in Sources */,
 				ABCD26890000000000000003 /* Features/More/OfflineLibraryView.swift in Sources */,
+				EE97D50D9828B602B76302F2 /* Services/ContinuedTaskRegistry.swift in Sources */,
 				ABCD26890000000000000002 /* Services/LibraryMaintenance.swift in Sources */,
 				ABCD27010000000000000005 /* Features/Migration/BulkMigrateView.swift in Sources */,
 				ABCD27010000000000000004 /* Features/Migration/MigrationPickerViews.swift in Sources */,
@@ -1072,6 +1079,7 @@
 				1F81C415072C2CC58104534D /* LibraryGridView.swift in Sources */,
 				A80C51880F770CCE55AC5FEE /* LibraryListView.swift in Sources */,
 				27353B17C2D4DDE3B62EEF65 /* LibraryManager.swift in Sources */,
+				EE97D50D9828B602B76302F3 /* LibraryChapterCounts.swift in Sources */,
 				DD654FDD6537EA03240DCD85 /* LibraryBadgeViews.swift in Sources */,
 				46299A36961922556C6A51CD /* LibraryOptionsSheet.swift in Sources */,
 				2EB6A532C3AB32DCDD0BB853 /* More/Settings/ConnectionsSettingsView.swift in Sources */,

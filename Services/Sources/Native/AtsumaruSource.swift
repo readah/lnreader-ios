@@ -504,9 +504,11 @@ private struct MangaDTO: Decodable {
         imagePath = Self.poster(container)
         authors = try? container.decodeIfPresent([NamedField].self, forKey: .authors)
         synopsis = try? container.decodeIfPresent(String.self, forKey: .synopsis)
-        // `genres` and `tags` name the same list on different endpoints.
-        genres = (try? container.decodeIfPresent([NamedField].self, forKey: .genres))
-            ?? (try? container.decodeIfPresent([NamedField].self, forKey: .tags))
+        // The full details response has distinct genre and tag lists; some browse
+        // responses only contain one of them. Keep both and deduplicate by name.
+        let genreFields = (try? container.decodeIfPresent([NamedField].self, forKey: .genres)) ?? []
+        let tagFields = (try? container.decodeIfPresent([NamedField].self, forKey: .tags)) ?? []
+        genres = genreFields + tagFields
         released = (try? container.decodeIfPresent(Double.self, forKey: .released))
             ?? (try? container.decodeIfPresent(String.self, forKey: .released)).flatMap(Double.init)
         status = try? container.decodeIfPresent(String.self, forKey: .status)
@@ -538,7 +540,7 @@ private struct MangaDTO: Decodable {
 
     var genreNames: [String] {
         var names: [String] = []
-        if let type, !type.isEmpty { names.append(type) }
+        if let type, !type.isEmpty { names.append(type == "Manwha" ? "Manhwa" : type) }
         names += (genres ?? []).compactMap(\.name)
         var seen = Set<String>()
         return names.filter { !$0.isEmpty && seen.insert($0).inserted }
