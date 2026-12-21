@@ -1,0 +1,43 @@
+name: Native checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: plutil -lint LNReader.xcodeproj/project.pbxproj Info.plist
+      - run: xcodebuild -resolvePackageDependencies -project LNReader.xcodeproj -scheme LNReader
+      - run: ./scripts/build-ipa.sh release
+  headless-checks:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: ./scripts/check.sh all
+  source-fixtures:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -resolvePackageDependencies -project LNReader.xcodeproj -scheme LNReader
+      - run: CHECK_FIXTURES=1 ./scripts/try-native.sh

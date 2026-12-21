@@ -10,15 +10,25 @@ final class NovelPhoenixSource: NovelSource {
     let iconAsset: String? = "NovelPhoenixIcon"
     let supportsLatest = true
     let filtersApplyToPopular = true
+    let filtersAreRemote = true
 
     private let engine = NovelFireEngine(
         sourceKey: SourceKey.makeBuiltin(id: "novelphoenix"),
-        baseURL: "https://novelphoenix.com", defaultSort: "rank-top"
+        baseURL: "https://novelphoenix.com", defaultSort: "rank-top", advancedSearchV2: true
     )
 
     var homepage: URL? { URL(string: engine.client.baseURL) }
 
-    func filters() async throws -> [SourceFilter] { engine.filters() }
+    func filters() async throws -> [SourceFilter] { await engine.phoenixFilters() }
+
+    func filtersAreComplete(_ filters: [SourceFilter]) -> Bool {
+        filters.contains { filter in
+            if case .multiSelect(let id, _, let options, _) = filter {
+                return id == "tags" && !options.isEmpty
+            }
+            return false
+        }
+    }
 
     func popular(page: Int, filters: FilterState) async throws -> EntriesPage {
         try await engine.browse(page: page, latest: false, filters: filters)

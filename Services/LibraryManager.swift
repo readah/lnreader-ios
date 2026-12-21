@@ -481,9 +481,12 @@ final class LibraryManager {
             }
         }
 
+        // The network-path wait can yield to another refresh.
+        guard !isUpdating else { return }
         isUpdating = true
         updateCancelRequested = false
         defer {
+            if !automatic { LibraryMaintenance.finishContinuation(.libraryUpdate) }
             isUpdating = false
             updateProgress?.finishedAt = .now
         }

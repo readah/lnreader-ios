@@ -155,6 +155,7 @@
 		AB15B1E92617A630F5F814B8 /* LibraryToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7EA7CD78D6EB26DF7E50ED /* LibraryToolbar.swift */; };
 		ABCD26890000000000000000 /* Services/ChapterDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000000 /* Services/ChapterDownloadManager.swift */; };
 		ABCD26890000000000000001 /* Services/LibraryBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000001 /* Services/LibraryBackup.swift */; };
+		EE97D50D9828B602B76302F2 /* Services/ContinuedTaskRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE97D50D9828B602B76302F1 /* Services/ContinuedTaskRegistry.swift */; };
 		ABCD26890000000000000002 /* Services/LibraryMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000002 /* Services/LibraryMaintenance.swift */; };
 		ABCD26890000000000000003 /* Features/More/OfflineLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000003 /* Features/More/OfflineLibraryView.swift */; };
 		ABCD26890000000000000004 /* Services/OfflineChapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000004 /* Services/OfflineChapters.swift */; };
@@ -377,6 +378,7 @@
 		3A7C1E0000000000000000C4 /* IncognitoMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncognitoMode.swift; sourceTree = "<group>"; };
 		ABCD26880000000000000000 /* Services/ChapterDownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/ChapterDownloadManager.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000001 /* Services/LibraryBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/LibraryBackup.swift; sourceTree = SOURCE_ROOT; };
+		EE97D50D9828B602B76302F1 /* Services/ContinuedTaskRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/ContinuedTaskRegistry.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000002 /* Services/LibraryMaintenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/LibraryMaintenance.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000003 /* Features/More/OfflineLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/More/OfflineLibraryView.swift; sourceTree = SOURCE_ROOT; };
 		ABCD26880000000000000004 /* Services/OfflineChapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/OfflineChapters.swift; sourceTree = SOURCE_ROOT; };
@@ -616,6 +618,7 @@
 				ABCD26880000000000000103 /* Utilities/Gzip.swift */,
 				ABCD26880000000000000200 /* Features/Updates/LibraryUpdateBanner.swift */,
 				ABCD26880000000000000003 /* Features/More/OfflineLibraryView.swift */,
+				EE97D50D9828B602B76302F1 /* Services/ContinuedTaskRegistry.swift */,
 				ABCD26880000000000000002 /* Services/LibraryMaintenance.swift */,
 				ABCD27000000000000000005 /* Features/Migration/BulkMigrateView.swift */,
 				ABCD27000000000000000004 /* Features/Migration/MigrationPickerViews.swift */,
@@ -995,6 +998,7 @@
 				ABCD26890000000000000200 /* Features/Updates/LibraryUpdateBanner.swift in Sources */,
 				ABCD26890000000000000004 /* Services/OfflineChapters.swift in Sources */,
 				ABCD26890000000000000003 /* Features/More/OfflineLibraryView.swift in Sources */,
+				EE97D50D9828B602B76302F2 /* Services/ContinuedTaskRegistry.swift in Sources */,
 				ABCD26890000000000000002 /* Services/LibraryMaintenance.swift in Sources */,
 				ABCD27010000000000000005 /* Features/Migration/BulkMigrateView.swift in Sources */,
 				ABCD27010000000000000004 /* Features/Migration/MigrationPickerViews.swift in Sources */,

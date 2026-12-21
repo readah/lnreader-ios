@@ -14,21 +14,29 @@ struct NovelFireEngine: Sendable {
     let client: SiteClient
     /// `sort` value used for Popular when the user has not picked one.
     let defaultSort: String
+    let advancedSearchV2: Bool
 
-    init(sourceKey: String, baseURL: String, defaultSort: String) {
+    init(sourceKey: String, baseURL: String, defaultSort: String, advancedSearchV2: Bool = false) {
         self.sourceKey = sourceKey
         self.client = SiteClient(sourceKey: sourceKey, baseURL: baseURL)
         self.defaultSort = defaultSort
+        self.advancedSearchV2 = advancedSearchV2
     }
 
     // MARK: Filters
 
-    func filters() -> [SourceFilter] {
+    func filters(tagOptions: [FilterOption]? = nil) -> [SourceFilter] {
         func options(_ pairs: [(String, String)]) -> [FilterOption] {
             pairs.map { FilterOption(id: $0.1, name: $0.0) }
         }
-        return [
-            .multiSelect(id: "language", name: "Language", options: Self.languages, defaultSelection: []),
+        let language: SourceFilter = advancedSearchV2
+            ? .select(id: "language", name: "Language", options: options([
+                ("All", "-1"), ("Chinese Novel", "1"), ("Korean Novel", "2"),
+                ("Japanese Novel", "3"), ("English Novel", "4"),
+            ]), defaultOption: "-1")
+            : .multiSelect(id: "language", name: "Language", options: Self.languages, defaultSelection: [])
+        var definitions: [SourceFilter] = [
+            language,
             .select(id: "genre_operator", name: "Genres (And/Or/Exclude)",
                     options: options([("AND", "and"), ("OR", "or"), ("EXCLUDE", "exclude")]), defaultOption: "and"),
             .multiSelect(id: "genres", name: "Genres", options: Self.genres, defaultSelection: []),
@@ -48,11 +56,37 @@ struct NovelFireEngine: Sendable {
                     options: options([("AND", "and"), ("OR", "or")]), defaultOption: "and"),
             .text(id: "author", name: "Author", hint: nil, defaultValue: ""),
         ]
+        if advancedSearchV2 {
+            definitions += [
+                tagOptions.map { .multiSelect(id: "tags", name: "Tags", options: $0, defaultSelection: []) }
+                    ?? .text(id: "tags", name: "Tags", hint: "Tag names or IDs, separated by commas", defaultValue: ""),
+                .select(id: "content_rating", name: "Content Rating", options: options([
+                    ("All", "-1"), ("Safe", "0"), ("Suggestive", "1"), ("18+", "2"),
+                ]), defaultOption: "-1"),
+                .select(id: "latest_release_date", name: "Last Updated", options: options([
+                    ("Any time", "-1"), ("Within 24 hours", "0"), ("Within 7 days", "1"),
+                    ("Within 30 days", "2"), ("Within 3 months", "3"),
+                ]), defaultOption: "-1"),
+            ]
+        }
+        return definitions
     }
 
     // MARK: Browsing
 
     func browse(page: Int, latest: Bool, filters: FilterState) async throws -> EntriesPage {
+        let query = try await browseQuery(page: page, latest: latest, filters: filters)
+        let document = try await document("search-adv?" + Self.queryString(query))
+        if advancedSearchV2, let range = query.first(where: { $0.0 == "chapter_min" })?.1,
+           let maximum = query.first(where: { $0.0 == "chapter_max" })?.1 {
+            try Self.validateChapterFilter(document, range: range + "," + maximum)
+        }
+        return EntriesPage(entries: try novels(in: document, selector: ".novel-item"), hasNextPage: true)
+            .trimmed()
+    }
+
+    // The pure request shape (except typed tag lookup) is also exercised by offline fixtures.
+    func browseQuery(page: Int, latest: Bool, filters: FilterState) async throws -> [(String, String)] {
         func option(_ id: String, _ fallback: String) -> String {
             if case .option(let value)? = filters[id], !value.isEmpty { return value }
             return fallback
@@ -63,10 +97,28 @@ struct NovelFireEngine: Sendable {
         }
 
         var query: [(String, String)] = []
-        for value in options("language") { query.append(("country_id[]", value)) }
+        let chapterRange = option("chapters", "0")
+        if advancedSearchV2 {
+            // Phoenix ignores the old repeated language and combined chapter range.
+            let language = option("language", options("language").first ?? "-1")
+            if language != "-1" { query.append(("country_id", language)) }
+            let bounds = chapterRange.split(separator: ",")
+            if chapterRange != "0", bounds.count == 2 {
+                query += [("chapter_min", String(bounds[0])), ("chapter_max", String(bounds[1]))]
+            }
+            query += [("content_rating", option("content_rating", "-1")),
+                      ("latest_release_date", option("latest_release_date", "-1"))]
+            if case .options(let ids)? = filters["tags"] {
+                query += ids.sorted().map { ("tags[]", $0) }
+            } else if case .text(let raw)? = filters["tags"], !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                query += try await tagIDs(raw).map { ("tags[]", $0) }
+            }
+        } else {
+            for value in options("language") { query.append(("country_id[]", value)) }
+            query.append(("totalchapter", chapterRange))
+        }
         query.append(("ctgcon", option("genre_operator", "and")))
         for value in options("genres") { query.append(("categories[]", value)) }
-        query.append(("totalchapter", option("chapters", "0")))
         query.append(("ratcon", option("rating_operator", "min")))
         query.append(("rating", option("rating", "0")))
         query.append(("status", option("status", "-1")))
@@ -75,9 +127,55 @@ struct NovelFireEngine: Sendable {
         if case .text(let author)? = filters["author"], !author.isEmpty { query.append(("author", author)) }
         query.append(("page", String(page)))
 
-        let document = try await document("search-adv?" + Self.queryString(query))
-        return EntriesPage(entries: try novels(in: document, selector: ".novel-item"), hasNextPage: true)
-            .trimmed()
+        return query
+    }
+
+    // Only numeric IDs are accepted by Phoenix. Cache the tag map in memory for a week.
+    private let tagIndex = PhoenixTagIndex()
+
+    func phoenixFilters() async -> [SourceFilter] {
+        // Searchable native multi-select is the equivalent of the upstream autocomplete.
+        // Keep other filters usable if the tag endpoint temporarily fails.
+        let options = try? await tagIndex.load(client: client)
+        return filters(tagOptions: options)
+    }
+
+    private func tagIDs(_ raw: String) async throws -> [String] {
+        let tokens = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let names = tokens.filter { !$0.allSatisfy(\.isNumber) }
+        var index: [String: String] = [:]
+        if !names.isEmpty {
+            for option in try await tagIndex.load(client: client) where index[option.name.lowercased()] == nil {
+                index[option.name.lowercased()] = option.id
+            }
+        }
+        var ids: [String] = []
+        var unknown: [String] = []
+        for token in tokens {
+            if token.allSatisfy(\.isNumber) { ids.append(token) }
+            else if let id = index[token.lowercased()] { ids.append(id) }
+            else { unknown.append(token) }
+        }
+        guard unknown.isEmpty else {
+            throw SourceError.parseFailed("Unknown tags: " + unknown.joined(separator: ", "))
+        }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
+    }
+
+    static func validateChapterFilter(_ document: Document, range: String) throws {
+        let bounds = range.split(separator: ",").compactMap { Int($0) }
+        guard bounds.count == 2 else { return }
+        let pattern = try NSRegularExpression(pattern: #"([\d,]+)\s*Chapters"#, options: .caseInsensitive)
+        let counts = try document.select(".novel-item .icon-book-open").array().compactMap { icon -> Int? in
+            guard let text = try icon.parent()?.text(),
+                  let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let number = Range(match.range(at: 1), in: text) else { return nil }
+            return Int(text[number].replacingOccurrences(of: ",", with: ""))
+        }
+        if counts.count >= 3 && !counts.contains(where: { $0 >= bounds[0] && $0 <= bounds[1] }) {
+            throw SourceError.parseFailed("The source did not apply the chapter range filter.")
+        }
     }
 
     func search(query: String, page: Int) async throws -> EntriesPage {
@@ -387,4 +485,47 @@ struct NovelFireEngine: Sendable {
 private extension EntriesPage {
     /// The site never says whether another page exists; an empty page means the end.
     func trimmed() -> EntriesPage { EntriesPage(entries: entries, hasNextPage: !entries.isEmpty) }
+}
+
+
+/// A failed fetch is never cached. One in-flight request is shared by simultaneous searches.
+private actor PhoenixTagIndex {
+    private var cached: (Date, [FilterOption])?
+    private var pending: Task<[FilterOption], Error>?
+
+    func load(client: SiteClient) async throws -> [FilterOption] {
+        if let cached, Date().timeIntervalSince(cached.0) < 7 * 24 * 3600 { return cached.1 }
+        if let pending { return try await pending.value }
+        let task = Task {
+            let response: TagPayload = try await client.json("ajax/getTags")
+            var seen = Set<String>()
+            let options = response.data.compactMap { tag -> FilterOption? in
+                let name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, !tag.id.isEmpty, seen.insert(tag.id).inserted else { return nil }
+                return FilterOption(id: tag.id, name: name)
+            }
+            guard !options.isEmpty else { throw SourceError.parseFailed("Unexpected tag list") }
+            return options
+        }
+        pending = task
+        defer { pending = nil }
+        let names = try await task.value
+        cached = (Date(), names)
+        return names
+    }
+
+    private struct TagPayload: Decodable {
+        let data: [Tag]
+        struct Tag: Decodable {
+            let id: String
+            let name: String
+            enum CodingKeys: String, CodingKey { case id, name }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                if let number = try? c.decode(Int.self, forKey: .id) { id = String(number) }
+                else { id = try c.decode(String.self, forKey: .id) }
+                name = try c.decode(String.self, forKey: .name)
+            }
+        }
+    }
 }

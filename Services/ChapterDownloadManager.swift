@@ -135,7 +135,7 @@ final class ChapterDownloadManager {
             let live = self.liveProgress.values.reduce(0, +)
             return (Double(done) + live, done + left, "\(done) of \(done + left) chapters")
         }, stop: { [weak self] in
-            Task { await self?.stop() }
+            self?.worker?.cancel()
         })
         if !LibraryMaintenance.continueInBackground(.downloads, work) { LibraryMaintenance.scheduleDownloads() }
     }
@@ -229,6 +229,7 @@ final class ChapterDownloadManager {
                     try? context.save()
                     unsavedCount = 0
                 }
+                LibraryMaintenance.finishContinuation(.downloads)
                 active = nil; isRunning = false; worker = nil
                 if backgroundID != .invalid { UIApplication.shared.endBackgroundTask(backgroundID); backgroundID = .invalid }
             }
