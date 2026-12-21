@@ -228,6 +228,14 @@ run() {
         Models/Schema/SchemaV4.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
+        Models/Schema/SchemaMigrationPlan.swift \
+        Models/Schema/ModelContainerFactory.swift \
+        Services/Sources/SourceModels.swift \
+        Services/Sources/ChapterRecognition.swift \
+        Services/ChapterOrder.swift \
+        Services/Sources/ChapterSourceSync.swift \
+        Services/ChapterVisibility.swift \
+        Features/Entry/ScanlatorRules.swift \
         Services/LibraryChapterCounts.swift \
         Models/Enums/SortOrder.swift \
         Models/Enums/LibraryFilter.swift \

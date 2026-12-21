@@ -497,7 +497,7 @@ private actor PhoenixTagIndex {
         if let cached, Date().timeIntervalSince(cached.0) < 7 * 24 * 3600 { return cached.1 }
         if let pending { return try await pending.value }
         let task = Task {
-            let response: TagPayload = try await client.json("ajax/getTags")
+            let response: TagPayload = try await client.json(TagPayload.self, "ajax/getTags")
             var seen = Set<String>()
             let options = response.data.compactMap { tag -> FilterOption? in
                 let name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
