@@ -114,9 +114,13 @@ enum EPUBBookImport {
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         var enumerationError: Error?
-        guard let iterator = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+        // Providers may hand us /var while directory enumeration returns
+        // /private/var. Canonicalize the already-checked package root once;
+        // member URLs themselves are never resolved through symlinks.
+        let packageRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        guard let iterator = fm.enumerator(at: packageRoot, includingPropertiesForKeys: Array(keys),
               errorHandler: { _, error in enumerationError = error; return false }) else { throw MiniZIP.Failure.invalid }
-        let prefix = root.standardizedFileURL.path + "/"
+        let prefix = packageRoot.standardizedFileURL.path + "/"
         var count = 0, total = 0
         for case let file as URL in iterator {
             count += 1
