@@ -271,13 +271,8 @@ struct ReaderView: View {
                     highlightColorHex: highlightColorHex,
                     highlightOpacity: highlightOpacity,
                     justifyText: justifyText,
-                    commentsHtml: "",
-                    hasMoreComments: false,
                     onTap: { toggleControls() },
-                    onParagraphTap: { _ in },
-                    onLoadMoreComments: nil,
-                    onLikeComment: nil,
-                    onDislikeComment: nil
+                    onParagraphTap: { _ in }
                 )
                 .ignoresSafeArea(.all)
                 .opacity(ttsBridge.isReady ? 1 : 0)
