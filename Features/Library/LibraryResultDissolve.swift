@@ -19,9 +19,10 @@ enum LibraryResultViewport {
 import SwiftUI
 import UIKit
 
-@MainActor final class LibraryResultDissolve {
+@MainActor final class LibraryResultDissolve: NSObject, UIGestureRecognizerDelegate {
     weak var marker: UIView?
     private weak var overlay: UIView?
+    private weak var touchObserver: UITapGestureRecognizer?
     var pendingCounts: String?
 
     func begin(reduceMotion: Bool) {
@@ -44,27 +45,52 @@ import UIKit
 
         // A short-lived render-server snapshot, not another live grid. No
         // covering the controls; no duplicate badge/thumbnail tasks, matched
-        // cover sources, accessibility elements, or gesture recognizers.
+        // cover sources, or accessibility elements.
         cover.frame = slice
         cover.isUserInteractionEnabled = false
         cover.accessibilityElementsHidden = true
         scroll.addSubview(cover)
         overlay = cover
+        // Remove outgoing pixels on touch down, before the live row can open
+        // or show its long-press menu. This observer rejects every touch.
+        let observer = UITapGestureRecognizer()
+        observer.cancelsTouchesInView = false
+        observer.delaysTouchesBegan = false
+        observer.delaysTouchesEnded = false
+        observer.delegate = self
+        scroll.addGestureRecognizer(observer)
+        touchObserver = observer
         UIView.animate(withDuration: 0.16, delay: 0,
                        options: [.curveEaseOut, .allowUserInteraction]) {
             cover.alpha = 0
         } completion: { [weak self] _ in
             cover.removeFromSuperview()
-            if self?.overlay === cover { self?.overlay = nil }
+            observer.view?.removeGestureRecognizer(observer)
+            if self?.overlay === cover {
+                self?.overlay = nil
+                self?.touchObserver = nil
+            }
         }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === touchObserver { cancel() }
+        return false
     }
 
     func cancel() {
         pendingCounts = nil
         let cover = overlay
+        let observer = touchObserver
         overlay = nil
-        cover?.layer.removeAllAnimations()
+        touchObserver = nil
         cover?.removeFromSuperview()
+        cover?.layer.removeAllAnimations()
+        // If called by shouldReceive, leave its recognizer in place until
+        // UIKit has finished distributing the initial touch to the real row.
+        if let observer {
+            DispatchQueue.main.async { observer.view?.removeGestureRecognizer(observer) }
+        }
     }
 }
 

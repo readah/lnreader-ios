@@ -272,6 +272,7 @@ struct LibraryView: View {
                 } action: { headerBottom = $0 }
             }
             .onDisappear { resultDissolve.cancel() }
+            .onChange(of: navigationPath.count) { _, _ in resultDissolve.cancel() }
             .onChange(of: reduceMotion) { _, reduced in
                 if reduced { resultDissolve.cancel() }
             }
@@ -442,6 +443,9 @@ struct LibraryView: View {
     }
 
     private func handleSelect(_ novel: Entry) {
+        // Keyboard and accessibility activation do not send touch-down.
+        // Never launch a cover transition underneath the last category.
+        resultDissolve.cancel()
         guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
         navigationPath.append(novel)
     }
