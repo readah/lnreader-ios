@@ -75,9 +75,22 @@ enum CoverDecode {
     }
 }
 
+/// The same URL can appear in two cells; a recycled cell can show a different
+/// cover. A return flight must match *both* the original tile and its artwork.
+struct CoverTileID: Hashable {
+    let tile: UUID
+    let artwork: String
+}
+
 /// The source and hero both use a centred aspect-fill crop. Map the exact
 /// source crop into the hero's coordinate space using a *single* uniform scale.
 enum CoverCrop {
+    // Tolerate one point of subpixel rounding but don't fly a clipped or
+    // vanished tile. Scroll insets and ancestor clips are supplied by the UI.
+    static func fullyVisible(_ rect: CGRect, within viewport: CGRect) -> Bool {
+        !rect.isEmpty && !viewport.isEmpty && viewport.insetBy(dx: -1, dy: -1).contains(rect)
+    }
+
     static func alignmentRect(image: CGSize, source: CGSize, hero: CGRect) -> CGRect? {
         guard [image.width, image.height, source.width, source.height, hero.width, hero.height]
             .allSatisfy({ $0.isFinite && $0 > 0 }), hero.midX.isFinite, hero.midY.isFinite else { return nil }

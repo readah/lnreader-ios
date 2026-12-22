@@ -148,6 +148,7 @@ struct EntryDetailView: View {
                     author: displayAuthor,
                     artist: localEntry?.displayArtist ?? details?.artist,
                     cover: displayCover,
+                    tappedCover: coverFlight,
                     status: localEntry?.status ?? details?.status ?? .unknown,
                     source: sourceName,
                     hasStartedReading: hasStartedReading,

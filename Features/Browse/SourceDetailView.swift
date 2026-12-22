@@ -320,7 +320,7 @@ struct BrowseEntryCell: View {
                 url: entry.thumbnailURL,
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
-            .bookCoverSource(in: transitionNamespace)
+            .bookCoverSource(artwork: entry.thumbnailURL, in: transitionNamespace)
 
             if displayMode != .coverOnly {
                 VStack(alignment: .leading, spacing: 2) {
@@ -354,7 +354,7 @@ struct BrowseEntryRow: View {
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
             .frame(width: 60, height: 86)
-            .bookCoverSource(in: transitionNamespace)
+            .bookCoverSource(artwork: entry.thumbnailURL, in: transitionNamespace)
             .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {

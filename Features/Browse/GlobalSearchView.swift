@@ -106,7 +106,7 @@ struct SourceResultSection: View {
                                     aspectRatio: LayoutConstants.coverAspectRatio
                                 )
                                 .frame(width: 120)
-                                .bookCoverSource(in: bookTransitions)
+                                .bookCoverSource(artwork: entry.thumbnailURL, in: bookTransitions)
 
                                 Text(entry.title)
                                     .font(Typography.small)

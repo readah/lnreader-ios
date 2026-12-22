@@ -430,7 +430,7 @@ private struct MinimalLibraryRow: View {
                         .rotationEffect(.degrees(tilt + drift))
                         .blur(radius: MinimalRowStyle.blur(fade: fade, cover: true))
                 }
-                .bookCoverSource(in: namespace, radius: 5)
+                .bookCoverSource(artwork: entry.displayThumbnailURL, in: namespace, radius: 5)
                 .environment(\.bookCoverTile, tile)
                 .padding(.leading, MinimalRowStyle.coverLeading)
         }

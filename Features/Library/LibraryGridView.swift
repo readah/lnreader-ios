@@ -110,7 +110,7 @@ struct NovelGridCell: View {
                 url: novel.displayThumbnailURL,
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
-            .bookCoverSource(in: transitionNamespace)
+            .bookCoverSource(artwork: novel.displayThumbnailURL, in: transitionNamespace)
             // An overlay, not a sibling: it takes exactly the cover's size.
             .overlay {
                 let resolved = badges

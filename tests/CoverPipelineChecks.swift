@@ -40,6 +40,15 @@ struct CoverPipelineChecks {
             }
         }
         precondition(CoverCrop.alignmentRect(image: .zero, source: CGSize(width: 60, height: 86), hero: heroFrame) == nil)
+        let tapped = UUID(), otherTile = UUID()
+        precondition(CoverTileID(tile: tapped, artwork: "a") != CoverTileID(tile: otherTile, artwork: "a"))
+        precondition(CoverTileID(tile: tapped, artwork: "a") != CoverTileID(tile: tapped, artwork: "b"))
+        precondition(CoverTileID(tile: tapped, artwork: "a") == CoverTileID(tile: tapped, artwork: "a"))
+        let visible = CGRect(x: 0, y: 100, width: 390, height: 600)
+        precondition(CoverCrop.fullyVisible(CGRect(x: 20, y: 110, width: 60, height: 86), within: visible))
+        precondition(!CoverCrop.fullyVisible(CGRect(x: 20, y: 90, width: 60, height: 86), within: visible))
+        precondition(!CoverCrop.fullyVisible(CGRect(x: 0, y: 710, width: 60, height: 86), within: visible))
+        precondition(!CoverCrop.fullyVisible(.zero, within: visible))
         print("PASS: thumbnail-to-hero crop alignment stays uniform for all nine aspect combinations")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

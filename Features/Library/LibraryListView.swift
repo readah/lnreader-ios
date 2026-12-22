@@ -86,7 +86,7 @@ struct LibraryListRow: View {
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
             .frame(width: 60, height: 86)
-            .bookCoverSource(in: transitionNamespace)
+            .bookCoverSource(artwork: novel.displayThumbnailURL, in: transitionNamespace)
             .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {

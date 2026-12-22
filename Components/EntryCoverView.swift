@@ -6,6 +6,7 @@ import SwiftUI
 /// Displays an entry's cover image loaded asynchronously with a styled placeholder.
 struct EntryCoverView: View {
     @Environment(\.bookCoverTile) private var tile
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let url: String?
     var aspectRatio: CGFloat = LayoutConstants.coverAspectRatio
     var cornerRadius: CGFloat = LayoutConstants.cornerRadius
@@ -21,7 +22,7 @@ struct EntryCoverView: View {
                     CustomAsyncImage(url: imageURL) { phase in
                         switch phase {
                         case .success(let image):
-                            if let tile, let bitmap = ImageCache.cached(imageURL) {
+                            if !reduceMotion, let tile, let bitmap = ImageCache.cached(imageURL) {
                                 LiveBookArtwork(tile: tile, artwork: urlString, image: bitmap, radius: cornerRadius)
                             } else {
                                 image.resizable().scaledToFill()
@@ -65,20 +66,25 @@ struct EntryCoverView: View {
 // Two copies of the same cover can never borrow each other's return animation.
 final class BookCoverTile {
     let id = UUID()
-    weak var imageView: UIImageView?
-    var artwork: String?
+    fileprivate weak var imageView: BookTileImageView?
+
+    @MainActor func bitmap(for artwork: String) -> UIImage? {
+        guard let view = imageView, view.tile === self, view.artwork == artwork else { return nil }
+        return view.image
+    }
 
     @MainActor func source(for artwork: String) -> UIImageView? {
-        guard self.artwork == artwork, let view = imageView, view.image != nil,
+        guard bitmap(for: artwork) != nil, let view = imageView,
               let window = view.window, !view.bounds.isEmpty else { return nil }
         let rect = view.convert(view.bounds, to: window)
-        guard window.bounds.insetBy(dx: -1, dy: -1).contains(rect) else { return nil }
+        guard CoverCrop.fullyVisible(rect, within: window.bounds) else { return nil }
         var ancestor: UIView? = view
         while let current = ancestor, current !== window {
             guard !current.isHidden, current.alpha > 0.01 else { return nil }
             if current.clipsToBounds {
-                let viewport = current.convert(current.bounds, to: window)
-                guard viewport.insetBy(dx: -1, dy: -1).contains(rect) else { return nil }
+                let bounds = (current as? UIScrollView).map { $0.bounds.inset(by: $0.adjustedContentInset) } ?? current.bounds
+                let viewport = current.convert(bounds, to: window)
+                guard CoverCrop.fullyVisible(rect, within: viewport) else { return nil }
             }
             ancestor = current.superview
         }
@@ -120,14 +126,18 @@ extension EnvironmentValues {
 
 /// This *is* the thumbnail, not a snapshot or a hidden duplicate. No layout
 /// observer, display link or per-scroll callback; geometry is read at navigation.
+fileprivate final class BookTileImageView: UIImageView {
+    weak var tile: BookCoverTile?
+    var artwork: String?
+}
 private struct LiveBookArtwork: UIViewRepresentable {
     let tile: BookCoverTile
     let artwork: String
     let image: UIImage
     let radius: CGFloat
 
-    func makeUIView(context: Context) -> UIImageView {
-        let v = UIImageView()
+    func makeUIView(context: Context) -> BookTileImageView {
+        let v = BookTileImageView()
         v.contentMode = .scaleAspectFill
         v.clipsToBounds = true
         v.isAccessibilityElement = false
@@ -135,13 +145,18 @@ private struct LiveBookArtwork: UIViewRepresentable {
         v.layer.cornerCurve = .continuous
         return v
     }
-    func updateUIView(_ v: UIImageView, context: Context) {
+    func updateUIView(_ v: BookTileImageView, context: Context) {
         v.image = image
         v.layer.cornerRadius = radius
-        tile.artwork = artwork
+        v.artwork = artwork
+        v.tile = tile
         tile.imageView = v
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+    static func dismantleUIView(_ v: BookTileImageView, coordinator: ()) {
+        if v.tile?.imageView === v { v.tile?.imageView = nil }
+        v.tile = nil; v.artwork = nil
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: BookTileImageView, context: Context) -> CGSize? {
         guard let w = proposal.width, let h = proposal.height else { return nil }
         return CGSize(width: w, height: h)
     }
@@ -149,19 +164,20 @@ private struct LiveBookArtwork: UIViewRepresentable {
 
 private struct BookCoverSource: ViewModifier {
     @Environment(\.bookCoverTile) private var tile
+    let artwork: String?
     let namespace: Namespace.ID?
     let radius: CGFloat
     @ViewBuilder func body(content: Content) -> some View {
-        if let tile, let namespace {
-            content.matchedTransitionSource(id: tile.id, in: namespace) {
+        if let tile, let artwork, let namespace {
+            content.matchedTransitionSource(id: CoverTileID(tile: tile.id, artwork: artwork), in: namespace) {
                 $0.clipShape(.rect(cornerRadius: radius))
             }
         } else { content }
     }
 }
 extension View {
-    func bookCoverSource(in namespace: Namespace.ID?, radius: CGFloat = LayoutConstants.cornerRadius) -> some View {
-        modifier(BookCoverSource(namespace: namespace, radius: radius))
+    func bookCoverSource(artwork: String?, in namespace: Namespace.ID?, radius: CGFloat = LayoutConstants.cornerRadius) -> some View {
+        modifier(BookCoverSource(artwork: artwork, namespace: namespace, radius: radius))
     }
 }
 
@@ -169,9 +185,18 @@ struct BookCoverZoom: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let flight: BookCoverFlight?
     let artwork: String?
+    @State private var startedFromTile: Bool
+
+    init(flight: BookCoverFlight?, artwork: String?) {
+        self.flight = flight; self.artwork = artwork
+        // Do not re-evaluate "can start?" on every redraw while the stack
+        // hides the library. UIKit separately resolves a live tile at return.
+        _startedFromTile = State(initialValue: flight.map { $0.tile.source(for: $0.artwork) != nil } ?? false)
+    }
+
     @ViewBuilder func body(content: Content) -> some View {
-        if let flight, !reduceMotion, flight.artwork == artwork {
-            content.navigationTransition(.zoom(sourceID: flight.tile.id, in: flight.namespace))
+        if let flight, startedFromTile, !reduceMotion, flight.artwork == artwork {
+            content.navigationTransition(.zoom(sourceID: CoverTileID(tile: flight.tile.id, artwork: flight.artwork), in: flight.namespace))
         } else { content }
     }
 }
@@ -183,7 +208,11 @@ struct BrowseBookLink<Label: View>: View {
     @ViewBuilder let label: () -> Label
     var body: some View {
         AppNavigationLink {
-            EntryDetailView(sourceEntry: entry, coverFlight: tile.flight(artwork: entry.thumbnailURL, in: namespace))
+            // NavigationLink may construct its destination before the tile has
+            // painted. Resolve live visibility inside BookCoverZoom, not here.
+            EntryDetailView(sourceEntry: entry, coverFlight: entry.thumbnailURL.map {
+                BookCoverFlight(tile: tile, artwork: $0, namespace: namespace)
+            })
         } label: {
             label().environment(\.bookCoverTile, tile)
         }
@@ -233,7 +262,7 @@ struct BookHeroAlignment: UIViewControllerRepresentable {
             owner = nil; installed = nil; previous = nil; installedFlight = nil
         }
         func installIfReady() {
-            guard let flight, let nav = navigationController else { return }
+            guard let flight, let nav = navigationController, !UIAccessibility.isReduceMotionEnabled else { return }
             var candidate = parent
             while let p = candidate, p.parent !== nav { candidate = p.parent }
             // Never configure the library/root controller, another stack, or the
@@ -257,7 +286,8 @@ struct BookHeroAlignment: UIViewControllerRepresentable {
                       let hero = self.viewIfLoaded, let owner = self.owner?.viewIfLoaded,
                       hero.convert(hero.bounds, to: owner).intersects(owner.bounds)
                 else { return nil }
-                return flight.tile.source(for: flight.artwork)
+                guard let source = flight.tile.source(for: flight.artwork), source.window === owner.window else { return nil }
+                return source
             }
             previous = host.preferredTransition
             owner = host; installed = transition; installedFlight = flight
