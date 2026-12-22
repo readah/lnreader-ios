@@ -80,7 +80,7 @@ extension AnyTransition {
 }
 
 enum ReaderControlID: Hashable {
-    case chapters, settings, voice, narration, playerSettings, playback
+    case chapters, settings, comments, voice, narration, playerSettings, playback
 }
 
 extension View {

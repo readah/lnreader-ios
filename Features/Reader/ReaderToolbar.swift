@@ -105,12 +105,15 @@ struct ReaderToolbar: View {
                 if let onComments {
                     // Settings and comments act on the same page, so they share
                     // one capsule instead of floating as two separate circles.
-                    GlassIconGroup(
-                        first: .init(symbol: "textformat.size", label: "Reader settings", action: onSettings),
-                        second: .init(symbol: "bubble.left.and.bubble.right", label: "Comments", action: onComments)
-                    )
+                    HStack(spacing: 0) {
+                        GlassSegment(symbol: "textformat.size", label: "Reader settings", action: onSettings)
+                            .readerControlSource(.settings, in: controlSpace)
+                        GlassSegmentDivider()
+                        GlassSegment(symbol: "bubble.left.and.bubble.right", label: "Comments", action: onComments)
+                            .readerControlSource(.comments, in: controlSpace)
+                    }
+                    .appGlassEffect(.regular.interactive(), in: .capsule)
                     .glassEffectID("settings-group", in: bottomNamespace)
-                    .readerControlSource(.settings, in: controlSpace)
                 } else {
                     GlassIconButton(symbol: "textformat.size", label: "Reader settings", action: onSettings)
                         .glassEffectID("settings", in: bottomNamespace)

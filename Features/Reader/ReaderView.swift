@@ -211,8 +211,7 @@ struct ReaderView: View {
                 chapterListSheet.readerControlDestination(.chapters, in: controlSpace, reduceMotion: reduceMotion)
             }
             .appSheet(isPresented: $showCommentsSheet) {
-                // Comments and settings share one source capsule on supported sites.
-                commentsSheet.readerControlDestination(.settings, in: controlSpace, reduceMotion: reduceMotion)
+                commentsSheet.readerControlDestination(.comments, in: controlSpace, reduceMotion: reduceMotion)
             }
             .appSheet(isPresented: $showAudioDownloads) {
                 audioDownloadsSheet.readerControlDestination(sheetOrigin, in: controlSpace, reduceMotion: reduceMotion)
