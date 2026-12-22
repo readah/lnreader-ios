@@ -600,8 +600,3 @@ final class ChapterDownloadManager {
         return total
     }
 }
-
-/// What a chapter row shows for its download.
-enum ChapterDownloadStatus: Equatable {
-    case none, queued, downloading(Double), paused, failed, downloaded
-}

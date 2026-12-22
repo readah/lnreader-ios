@@ -24,6 +24,7 @@ struct EntryDetailView: View {
     /// Source-side entry, when opened from browse/search.
     let sourceEntry: SourceEntry?
     let sourceKey: String
+    let coverFlight: BookCoverFlight?
     /// Swap this screen for another entry, supplied by the stack that pushed it.
     /// `nil` where there is nothing to swap (a browse result).
     let onReplace: ((Entry) -> Void)?
@@ -109,7 +110,8 @@ struct EntryDetailView: View {
     ///   showing the new one *in its place* keeps Back pointing at the library
     ///   instead of at a book that is no longer in it. A stack that does not pass
     ///   one gets the old behaviour, a plain pop.
-    init(entry: Entry, onReplace: ((Entry) -> Void)? = nil) {
+    init(entry: Entry, coverFlight: BookCoverFlight? = nil, onReplace: ((Entry) -> Void)? = nil) {
+        self.coverFlight = coverFlight
         self.entry = entry
         self.sourceEntry = nil
         self.sourceKey = entry.sourceKey
@@ -121,7 +123,8 @@ struct EntryDetailView: View {
     }
 
     /// View an entry discovered from browse/search.
-    init(sourceEntry: SourceEntry) {
+    init(sourceEntry: SourceEntry, coverFlight: BookCoverFlight? = nil) {
+        self.coverFlight = coverFlight
         self.entry = nil
         self.sourceEntry = sourceEntry
         self.sourceKey = sourceEntry.sourceKey
@@ -145,6 +148,7 @@ struct EntryDetailView: View {
                     author: displayAuthor,
                     artist: localEntry?.displayArtist ?? details?.artist,
                     cover: displayCover,
+                    tappedCover: coverFlight,
                     status: localEntry?.status ?? details?.status ?? .unknown,
                     source: sourceName,
                     hasStartedReading: hasStartedReading,
@@ -166,6 +170,7 @@ struct EntryDetailView: View {
                         onAudio: { showAudioDownloads = true }
                     )
                 }
+                .background { BookHeroAnchor() }
                 .padding(.bottom, 16)
 
                 if isLoading && localEntry == nil {
@@ -351,6 +356,7 @@ struct EntryDetailView: View {
         } message: {
             Text(exportError ?? "")
         }
+        .modifier(BookCoverZoom(flight: coverFlight, artwork: displayCover))
     }
 
     // MARK: - Fetch status

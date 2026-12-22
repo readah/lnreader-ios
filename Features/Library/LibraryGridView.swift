@@ -9,7 +9,7 @@ struct LibraryGridView: View {
     let novels: [Entry]
     let displayMode: DisplayMode
     var onDelete: (Entry) -> Void
-    var onSelect: (Entry) -> Void
+    var onSelect: (Entry, BookCoverTile) -> Void
 
     /// Items per row; 0 picks as many as fit (`LibraryGridColumns`).
     @AppStorage(LibraryGridColumns.key) private var columnCount = LibraryGridColumns.automatic
@@ -54,9 +54,10 @@ enum LibraryGridColumns {
 
 struct InteractiveGridCell: View {
     var transitionNamespace: Namespace.ID? = nil
+    @State private var tile = BookCoverTile()
     let novel: Entry
     let displayMode: DisplayMode
-    var onSelect: (Entry) -> Void
+    var onSelect: (Entry, BookCoverTile) -> Void
     var onRemove: () -> Void
 
     var body: some View {
@@ -66,7 +67,7 @@ struct InteractiveGridCell: View {
         Menu {
             LibraryEntryQuickActions(
                 entry: novel,
-                onOpen: { onSelect(novel) },
+                onOpen: { onSelect(novel, tile) },
                 onRemove: onRemove
             )
         } label: {
@@ -75,9 +76,10 @@ struct InteractiveGridCell: View {
                 novel: novel,
                 displayMode: displayMode
             )
+            .environment(\.bookCoverTile, tile)
             .contentShape(Rectangle())
         } primaryAction: {
-            onSelect(novel)
+            onSelect(novel, tile)
         }
         .menuStyle(.button)
         .buttonStyle(AppPlainButtonStyle())
@@ -108,7 +110,7 @@ struct NovelGridCell: View {
                 url: novel.displayThumbnailURL,
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
-            .bookTransitionSource(novel.persistentModelID, in: transitionNamespace)
+            .bookCoverSource(artwork: novel.displayThumbnailURL, in: transitionNamespace)
             // An overlay, not a sibling: it takes exactly the cover's size.
             .overlay {
                 let resolved = badges

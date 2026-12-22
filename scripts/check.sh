@@ -39,7 +39,7 @@ compile_and_run_plain() {
 # The checks that take no arguments, in dependency order: the cheap layers
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
-reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup tts-contracts \
+reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export mihon-backup tts-contracts \
 sync migration cover-art continued-tasks cover-pipeline"
 
 usage() {
@@ -51,7 +51,7 @@ all                run every check that takes no arguments
 <check>            run one check
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
-        reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup
+        reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export mihon-backup
         tts-contracts sync migration cover-art continued-tasks cover-pipeline native-comments player
 
 Checks needing setup, not part of `all`:
@@ -67,6 +67,9 @@ run() {
   case "$1" in
     continued-tasks)
       compile_and_run continued-tasks Services/ContinuedTaskRegistry.swift tests/ContinuedTaskRegistryChecks.swift
+      ;;
+    filter-viewport)
+      compile_and_run_plain filter-viewport Features/Library/LibraryResultDissolve.swift tests/LibraryResultViewportChecks.swift
       ;;
     navigation)
       compile_and_run_plain navigation Models/ReadingNavigation.swift tests/NavigationContractChecks.swift
@@ -333,6 +336,7 @@ run() {
         Features/Reader/ReaderHighlight.swift \
         Features/Reader/ReaderTTSJavaScript.swift \
         Features/Reader/ReaderContentBridge.swift \
+        Features/Reader/ReaderChromeState.swift \
         Services/TTSChapterSource.swift \
         tests/TTSContractChecks.swift
       ;;

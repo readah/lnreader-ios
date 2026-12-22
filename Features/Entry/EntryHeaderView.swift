@@ -15,6 +15,7 @@ struct EntryHeaderView<Actions: View>: View {
     let author: String?
     var artist: String? = nil
     let cover: String?
+    var tappedCover: BookCoverFlight? = nil
     let status: EntryStatus
     /// Source name, shown on the status line.
     var source: String? = nil
@@ -55,14 +56,16 @@ struct EntryHeaderView<Actions: View>: View {
         Group {
             if let cover, let url = URL(string: cover) {
                 CustomAsyncImage(url: url, maxPixelSize: CoverDecode.heroMaxPixelSize) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                        .clipped()
-                        .backgroundExtensionEffect()
+                    heroArtwork(image)
                 } placeholder: {
-                    Rectangle().fill(Color.white.opacity(0.06))
+                    // NSCache is free to evict thumbnails under pressure. The
+                    // actual tapped tile may still be drawing its exact bitmap.
+                    if let tappedCover, tappedCover.artwork == cover,
+                       let image = tappedCover.tile.bitmap(for: cover) {
+                        heroArtwork(Image(uiImage: image))
+                    } else {
+                        Rectangle().fill(Color.white.opacity(0.06))
+                    }
                 }
             } else {
                 Rectangle().fill(Color.white.opacity(0.06))
@@ -96,6 +99,13 @@ struct EntryHeaderView<Actions: View>: View {
                 endPoint: .bottom
             )
         }
+    }
+
+    private func heroArtwork(_ image: Image) -> some View {
+        image.resizable().scaledToFill()
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .clipped()
+            .backgroundExtensionEffect()
     }
 
     // MARK: - Content Overlay

@@ -47,10 +47,7 @@ struct SourceDetailView: View {
 
     @ViewBuilder
     private func entryLink(_ entry: SourceEntry) -> some View {
-        AppNavigationLink {
-            EntryDetailView(sourceEntry: entry)
-                .bookZoom(from: entry.url, in: bookTransitions)
-        } label: {
+        BrowseBookLink(entry: entry, namespace: bookTransitions) {
             if displayMode == .list {
                 BrowseEntryRow(entry: entry, transitionNamespace: bookTransitions)
             } else {
@@ -323,7 +320,7 @@ struct BrowseEntryCell: View {
                 url: entry.thumbnailURL,
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
-            .bookTransitionSource(entry.url, in: transitionNamespace)
+            .bookCoverSource(artwork: entry.thumbnailURL, in: transitionNamespace)
 
             if displayMode != .coverOnly {
                 VStack(alignment: .leading, spacing: 2) {
@@ -357,7 +354,7 @@ struct BrowseEntryRow: View {
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
             .frame(width: 60, height: 86)
-            .bookTransitionSource(entry.url, in: transitionNamespace)
+            .bookCoverSource(artwork: entry.thumbnailURL, in: transitionNamespace)
             .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {

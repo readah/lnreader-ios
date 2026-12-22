@@ -29,6 +29,7 @@ struct LibraryView: View {
     @Namespace private var bookTransitions
     @State private var swipeInteraction = LibrarySwipeInteraction()
     @GestureState private var isKindDragging = false
+    @State private var resultDissolve = LibraryResultDissolve()
     @State private var searchText = ""
     @State private var isSearchExpanded = false
     @FocusState private var searchFocused: Bool
@@ -131,15 +132,15 @@ struct LibraryView: View {
             } message: {
                 Text("Every manga in your library is up to date.")
             }
-            .appNavigationDestination(for: Entry.self) { novel in
+            .appNavigationDestination(for: SavedBookOpen.self) { route in
+                let novel = route.entry
                 // A migrated entry takes the place of the one that left the
                 // library, so Back goes here rather than to a dead page.
-                EntryDetailView(entry: novel) { replacement in
+                EntryDetailView(entry: novel, coverFlight: route.flight) { replacement in
                     if !navigationPath.isEmpty { navigationPath.removeLast() }
-                    navigationPath.append(replacement)
+                    navigationPath.append(SavedBookOpen(entry: replacement))
                 }
                 .id(novel.persistentModelID)
-                .bookZoom(from: novel.persistentModelID, in: bookTransitions)
             }
             // A linked entry that is not in the library: nothing stored to push.
             .appNavigationDestination(for: SourceEntry.self) { entry in
@@ -270,7 +271,14 @@ struct LibraryView: View {
                     proxy.frame(in: .global).maxY
                 } action: { headerBottom = $0 }
             }
-            .animation(AppMotion.tabSwitch(reduceMotion: reduceMotion), value: kindFilterRaw)
+            .onDisappear { resultDissolve.cancel() }
+            .onChange(of: navigationPath.count) { _, _ in resultDissolve.cancel() }
+            .onChange(of: reduceMotion) { _, reduced in
+                if reduced { resultDissolve.cancel() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { resultDissolve.cancel() }
+            }
             .simultaneousGesture(kindSwipe)
     }
 
@@ -296,8 +304,32 @@ struct LibraryView: View {
                 let options = kindOptions.map(\.rawValue)
                 guard let current = options.firstIndex(of: kindFilterRaw) else { return }
                 let next = current + step
-                if options.indices.contains(next) { kindFilterRaw = options[next] }
+                if options.indices.contains(next) { selectKind(options[next]) }
             }
+    }
+
+    private func selectKind(_ raw: String) {
+        guard kindFilterRaw != raw else { return }
+        resultDissolve.begin(reduceMotion: reduceMotion)
+        // The picker supplies its own lens animation locally. Its caller's
+        // spring should not animate insertion, removal or layout of 1,000 rows.
+        withTransaction(Transaction(animation: nil)) { kindFilterRaw = raw }
+    }
+
+    /// Capture only on an explicit selection, never while searching, updating
+    /// a badge, re-sorting, scrolling, or returning from the reader.
+    private func changeLibrarySelection(_ change: () -> Void) {
+        let before = filterCountsKey
+        resultDissolve.begin(reduceMotion: reduceMotion)
+        withTransaction(Transaction(animation: nil)) { change() }
+        let after = filterCountsKey
+        if !needsChapterCounts {
+            resultDissolve.pendingCounts = nil
+        } else if before != after {
+            // The first pass can keep unknown books visible until an optional
+            // count arrives. Dissolve *that* change too, not future refreshes.
+            resultDissolve.pendingCounts = after
+        }
     }
 
     private var kindOptions: [LibraryKindFilter] { [.all, .manga, .novels] }
@@ -305,7 +337,7 @@ struct LibraryView: View {
     private var kindPicker: some View {
         AppSlidingPicker(
             title: "Library content",
-            selection: $kindFilterRaw,
+            selection: Binding(get: { kindFilterRaw }, set: selectKind),
             options: kindOptions.map(\.rawValue)
         ) { raw in
             let option = LibraryKindFilter(rawValue: raw) ?? .all
@@ -325,7 +357,9 @@ struct LibraryView: View {
             if !categories.isEmpty {
                 CategoryTabView(
                     categories: categories,
-                    selectedCategory: $selectedCategory,
+                    selectedCategory: Binding(get: { selectedCategory }, set: { category in
+                        changeLibrarySelection { selectedCategory = category }
+                    }),
                     isUpdating: libraryManager.isUpdating,
                     onUpdate: updateCategory,
                     onToggleUpdates: toggleUpdates
@@ -334,13 +368,22 @@ struct LibraryView: View {
                 .progressiveTopBlur()
             }
 
-            if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
-                // The sort is waiting on its counts; that is not an empty library.
-                ProgressView().padding(.top, 80)
-            } else if items.isEmpty {
-                emptyPage(kind)
-            } else {
-                libraryContent(items)
+            VStack(spacing: 0) {
+                if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
+                    // Waiting for the first counts is not an empty library.
+                    ProgressView().padding(.top, 80)
+                } else if items.isEmpty {
+                    emptyPage(kind)
+                } else {
+                    libraryContent(items)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(alignment: .topLeading) {
+                LibraryResultBounds(dissolve: resultDissolve)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -399,9 +442,12 @@ struct LibraryView: View {
         }
     }
 
-    private func handleSelect(_ novel: Entry) {
+    private func handleSelect(_ novel: Entry, tile: BookCoverTile) {
+        // Keyboard and accessibility activation do not send touch-down.
+        // Never launch a cover transition underneath the last category.
+        resultDissolve.cancel()
         guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
-        navigationPath.append(novel)
+        navigationPath.append(SavedBookOpen(entry: novel, flight: tile.flight(artwork: novel.displayThumbnailURL, in: bookTransitions)))
     }
 
     /// Push the entry a link asked for, once.
@@ -467,7 +513,7 @@ struct LibraryView: View {
             }
             lastRandomEntryID = id
             Haptics.shared.impact(.light)
-            navigationPath.append(entry)
+            navigationPath.append(SavedBookOpen(entry: entry))
         }
     }
 
@@ -544,10 +590,11 @@ struct LibraryView: View {
         let name = selectedCategory?.name
         return Binding(
             get: { filterStore.filter(for: name) },
-            set: {
+            set: { selection in
                 var store = filterStore
-                store.set($0, for: name)
-                filtersJSON = store.json
+                guard selection != store.filter(for: name) else { return }
+                store.set(selection, for: name)
+                changeLibrarySelection { filtersJSON = store.json }
             }
         )
     }
@@ -666,6 +713,10 @@ struct LibraryView: View {
         let loaded = await LibraryChapterCounts.shared.counts(
             for: ids, container: modelContext.container, extras: countExtras)
         if Task.isCancelled { return }
+        if resultDissolve.pendingCounts == filterCountsKey {
+            resultDissolve.pendingCounts = nil
+            resultDissolve.begin(reduceMotion: reduceMotion)
+        }
         filterCounts = loaded
         hasLoadedCounts = true
     }

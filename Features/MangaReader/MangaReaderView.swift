@@ -69,7 +69,9 @@ struct MangaReaderView: View {
     @State private var currentIndex = 0
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @Namespace private var controlSpace
     @State private var chrome: ReaderChromeState = .control
+    @State private var chromeOrigin: ReaderChromeOrigin?
     @State private var showChapterSheet = false
     /// Set when stepping back a chapter so it opens on its last page.
     @State private var landOnLastPage = false
@@ -169,11 +171,10 @@ struct MangaReaderView: View {
                         .onEnded { value in if mode != .webtoon { handleTap(at: value.location) } }
                 )
 
-            if chrome.isControl {
-                controls.appReveal()
-            }
+            controls
 
             scrollOverlays
+                .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chrome)
 
             if zoom.isZoomed {
                 VStack {
@@ -184,6 +185,7 @@ struct MangaReaderView: View {
                         .padding(.bottom, (chrome.isControl ? 96 : 28) + (scroller.isAutoScrolling ? 56 : 0))
                 }
                 .transition(.opacity)
+                .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chrome)
             }
         }
         .background { volumeKeys }
@@ -211,13 +213,16 @@ struct MangaReaderView: View {
             coverTint = result
         }
         .environment(\.coverTint, coverTint)
-        .appSheet(isPresented: $showChapterSheet) { chapterSheet }
+        .appSheet(isPresented: $showChapterSheet) {
+            chapterSheet.readerControlDestination(.chapters, in: controlSpace, reduceMotion: reduceMotion)
+        }
         .appSheet(isPresented: $showReaderSettings, systemBackground: true) {
             MangaReaderSettingsSheet(
                 series: seriesSettings,
                 controls: $inputSettings
             )
             // One height: More settings opens its own sheet.
+            .readerControlDestination(.settings, in: controlSpace, reduceMotion: reduceMotion)
             .appPresentationDetents([MangaReaderSettingsSheet.compactDetent])
             .presentationDragIndicator(.hidden)
         }
@@ -225,11 +230,14 @@ struct MangaReaderView: View {
             setScreenAwake(true)
             configureScroller()
         }
+        .onChange(of: chapterURL) { _, _ in chromeOrigin = nil }
         .onChange(of: inputSettings) { configureScroller() }
         .onChange(of: mode) { _, newMode in
             if newMode != .webtoon { scroller.stopAuto() }
         }
         .onDisappear {
+            chromeHideTask?.cancel()
+            chromeHideTask = nil
             settleAndFlushProgress()
             scroller.detach()
             setScreenAwake(false)
@@ -250,6 +258,7 @@ struct MangaReaderView: View {
         .onChange(of: mode) { _, _ in
             // Re-run the layout without refetching the page list. The strip
             // starts again from the chapter that is open.
+            chromeOrigin = nil
             chrome = .control
             zoom.reset()
             appendTask?.cancel()
@@ -361,23 +370,33 @@ struct MangaReaderView: View {
     /// Keep the image legible beneath the controls with a light edge blur.
     private var controls: some View {
         ZStack {
-            VStack(spacing: 0) {
-                GlurView(radius: 8, direction: .up)
-                    .frame(height: 140)
-                Spacer(minLength: 0)
-                GlurView(radius: 8, direction: .down)
-                    .frame(height: 140)
+            if chrome.isControl {
+                VStack(spacing: 0) {
+                    GlurView(radius: 8, direction: .up)
+                        .frame(height: 140)
+                    Spacer(minLength: 0)
+                    GlurView(radius: 8, direction: .down)
+                        .frame(height: 140)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
             }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                topBar
+                if chrome.isControl {
+                    topBar.transition(.readerChrome(from: chromeOrigin, top: true, reduceMotion: reduceMotion))
+                }
                 Spacer(minLength: 0)
-                bottomBar
+                if chrome.isControl {
+                    bottomBar.transition(.readerChrome(from: chromeOrigin, top: false, reduceMotion: reduceMotion))
+                }
             }
         }
-        .transition(.opacity)
+        .allowsHitTesting(chrome.isControl)
+        .accessibilityHidden(!chrome.isControl)
+        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chrome)
     }
 
     private var topBar: some View {
@@ -409,6 +428,7 @@ struct MangaReaderView: View {
                         .appGlassEffect(.regular.interactive(), in: .capsule)
                 }
                 .buttonStyle(AppPlainButtonStyle())
+                .readerControlSource(.chapters, in: controlSpace)
                 .padding(.horizontal, 60)
                 .accessibilityLabel("Chapters: \(chapterName)")
             }
@@ -428,6 +448,7 @@ struct MangaReaderView: View {
                 .appGlassEffect(.regular.interactive(), in: .circle)
         }
         .accessibilityLabel("Reader settings")
+        .readerControlSource(.settings, in: controlSpace)
     }
 
     private var bottomBar: some View {
@@ -887,11 +908,12 @@ struct MangaReaderView: View {
     }
 
     private func scheduleChromeHide() {
-        guard chrome.isControl, chromeHideTask == nil else { return }
+        guard chrome.isControl, !showChapterSheet, !showReaderSettings, chromeHideTask == nil else { return }
         chromeHideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
             chromeHideTask = nil
+            guard !showChapterSheet, !showReaderSettings else { return }
             setChrome(.focus)
         }
     }
@@ -1042,7 +1064,7 @@ struct MangaReaderView: View {
         // The finger lifting after a hold-to-scroll is not a tap.
         guard !scroller.justHeld else { return }
         // Zoomed in, the tap zones would turn the page under a magnified view.
-        if zoom.isZoomed { toggleControls(); return }
+        if zoom.isZoomed { toggleControls(at: point); return }
 
         let preferences = seriesSettings.resolved
         let isPager = mode == .pager
@@ -1054,7 +1076,7 @@ struct MangaReaderView: View {
         ) {
         case .previous: isPager ? turnPage(forward: false) : scroller.scrollScreen(forward: false)
         case .next: isPager ? turnPage(forward: true) : scroller.scrollScreen(forward: true)
-        case .menu: toggleControls()
+        case .menu: toggleControls(at: point)
         }
     }
 
@@ -1082,16 +1104,17 @@ struct MangaReaderView: View {
         }
     }
 
-    private func setChrome(_ state: ReaderChromeState) {
+    private func setChrome(_ state: ReaderChromeState, from origin: ReaderChromeOrigin? = nil) {
         chromeHideTask?.cancel()
         chromeHideTask = nil
         guard chrome != state else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { chrome = state }
+        chromeOrigin = origin
+        chrome = state
         Haptics.shared.impact(.light)
     }
 
-    private func toggleControls() {
-        setChrome(chrome.toggled)
+    private func toggleControls(at point: CGPoint) {
+        setChrome(chrome.toggled, from: ReaderChromeOrigin(point: point, viewport: readerSize))
     }
 
     /// Reading should not be interrupted by the idle timer.

@@ -4,6 +4,10 @@
 import SwiftUI
 
 struct ReaderToolbar: View {
+    let visible: Bool
+    let origin: ReaderChromeOrigin?
+    let controlSpace: Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chapterName: String
     let hasPrevious: Bool
     let hasNext: Bool
@@ -25,9 +29,13 @@ struct ReaderToolbar: View {
 
     var body: some View {
         VStack {
-            topBar
+            if visible {
+                topBar.transition(.readerChrome(from: origin, top: true, reduceMotion: reduceMotion))
+            }
             Spacer()
-            if !isListening { bottomBar }
+            if visible && !isListening {
+                bottomBar.transition(.readerChrome(from: origin, top: false, reduceMotion: reduceMotion))
+            }
         }
     }
 
@@ -41,7 +49,6 @@ struct ReaderToolbar: View {
                         .glassEffectID("back", in: topNamespace)
                     Spacer()
                 }
-                .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .leading)), removal: .opacity))
 
                 GlassPillButton(action: onChapterClick) {
                     Text(chapterName)
@@ -49,11 +56,11 @@ struct ReaderToolbar: View {
                         .lineLimit(1)
                 }
                 .glassEffectID("title", in: topNamespace)
+                .readerControlSource(.chapters, in: controlSpace)
                 // Both sides of the pill are the same distance from the same
                 // sized control, so the title sits centred between them.
                 .padding(.horizontal, GlassMetrics.edgeInset + GlassMetrics.side + GlassMetrics.pillGap)
                 .accessibilityLabel("Chapters: \(chapterName)")
-                .transition(.asymmetric(insertion: .opacity.combined(with: .scale), removal: .opacity))
 
                 HStack {
                     Spacer()
@@ -73,12 +80,15 @@ struct ReaderToolbar: View {
                 .appGlassEffect(.regular, in: .circle)
                 .glassEffectID("tts-trigger", in: topNamespace)
         } else {
-            GlassIconButton(
-                symbol: isListening ? "stop.fill" : "waveform",
-                label: isListening ? "Stop listening" : "Listen to chapter",
-                action: onTTSStart
-            )
-            .glassEffectID("tts-trigger", in: topNamespace)
+            if isListening {
+                GlassIconButton(symbol: "stop.fill", label: "Stop listening", action: onTTSStart)
+                    .glassEffectID("tts-trigger", in: topNamespace)
+            } else {
+                GlassIconButton(symbol: "waveform", label: "Listen to chapter", action: onTTSStart)
+                    .glassEffectID("tts-trigger", in: topNamespace)
+                    .readerControlSource(.narration, in: controlSpace)
+                    .readerTransportMatch(in: controlSpace, enabled: !reduceMotion)
+            }
         }
     }
 
@@ -95,14 +105,19 @@ struct ReaderToolbar: View {
                 if let onComments {
                     // Settings and comments act on the same page, so they share
                     // one capsule instead of floating as two separate circles.
-                    GlassIconGroup(
-                        first: .init(symbol: "textformat.size", label: "Reader settings", action: onSettings),
-                        second: .init(symbol: "bubble.left.and.bubble.right", label: "Comments", action: onComments)
-                    )
+                    HStack(spacing: 0) {
+                        GlassSegment(symbol: "textformat.size", label: "Reader settings", action: onSettings)
+                            .readerControlSource(.settings, in: controlSpace)
+                        GlassSegmentDivider()
+                        GlassSegment(symbol: "bubble.left.and.bubble.right", label: "Comments", action: onComments)
+                            .readerControlSource(.comments, in: controlSpace)
+                    }
+                    .appGlassEffect(.regular.interactive(), in: .capsule)
                     .glassEffectID("settings-group", in: bottomNamespace)
                 } else {
                     GlassIconButton(symbol: "textformat.size", label: "Reader settings", action: onSettings)
                         .glassEffectID("settings", in: bottomNamespace)
+                        .readerControlSource(.settings, in: controlSpace)
                 }
                 Spacer()
                 GlassStepper(
