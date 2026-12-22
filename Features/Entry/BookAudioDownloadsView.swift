@@ -170,6 +170,7 @@ struct VoiceReferencePassageView: View {
 }
 
 struct BookAudioDownloadsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private enum Layout {
         /// Match this to BookView's horizontal margin (16 or 20) so every card,
         /// button, and sheet control shares one vertical edge rail.
@@ -351,7 +352,7 @@ struct BookAudioDownloadsView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: activeToast?.id)
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: activeToast?.id)
             .appNavigationTitle("Audio")
             .navigationBarTitleDisplayMode(.inline)
             .appToolbar {
@@ -1137,6 +1138,7 @@ struct BookAudioDownloadsView: View {
 
 /// Upgraded Liquid Glass range slider (preserves the collapsed-range bidirectional drag behavior).
 private struct ChapterRangeSlider: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var lower: Int
     @Binding var upper: Int
     let count: Int
@@ -1200,9 +1202,9 @@ private struct ChapterRangeSlider: View {
             .fill(.white.opacity(active ? 0.96 : 0.88))
             .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
             .frame(width: knob, height: knob)
-            .scaleEffect(active ? 1.14 : 1)
+            .scaleEffect(active && !reduceMotion ? 1.14 : 1)
             .shadow(color: .black.opacity(0.28), radius: active ? 8 : 4, y: 2)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: active)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: active)
 
         if #available(iOS 26.0, *), !classic {
             base.glassEffect(.regular.interactive(), in: Circle())

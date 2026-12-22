@@ -1277,7 +1277,7 @@ struct MinimalHistoryPage: View {
 
     private func toggle(_ run: HistoryRun) {
         Haptics.shared.impact(.light, intensity: 0.8)
-        withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
+        withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
             if expandedRuns.remove(run.id) == nil { expandedRuns.insert(run.id) }
         }
     }

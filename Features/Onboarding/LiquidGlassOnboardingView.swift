@@ -355,7 +355,7 @@ struct LiquidGlassOnboardingView: View {
     }
 
     private func revealSetup() {
-        withAnimation(AppMotion.onboardingSettle(reduceMotion: reduceMotion)) {
+        withAnimation(AppMotion.onboardingPage(reduceMotion: reduceMotion)) {
             showingSetup = true
             dragging = false
             docked = true
@@ -381,7 +381,7 @@ struct LiquidGlassOnboardingView: View {
             }
         }
         guard !setup.back(reduceMotion: reduceMotion) else { return }
-        withAnimation(AppMotion.onboardingSettle(reduceMotion: reduceMotion)) {
+        withAnimation(AppMotion.onboardingPage(reduceMotion: reduceMotion)) {
             showingSetup = false
         }
     }

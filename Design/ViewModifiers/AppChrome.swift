@@ -208,7 +208,7 @@ enum ClassicMotion {
     }
 
     static func sheetContent(reduceMotion: Bool, delay: Double = 0) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.08).delay(delay)
+        reduceMotion ? .easeOut(duration: 0.16) : .spring(AppMotion.surfaceSpring(duration: 0.36)).delay(delay)
     }
 }
 
