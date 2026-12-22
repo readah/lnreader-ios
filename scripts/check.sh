@@ -333,6 +333,7 @@ run() {
         Features/Reader/ReaderHighlight.swift \
         Features/Reader/ReaderTTSJavaScript.swift \
         Features/Reader/ReaderContentBridge.swift \
+        Features/Reader/ReaderChromeState.swift \
         Services/TTSChapterSource.swift \
         tests/TTSContractChecks.swift
       ;;

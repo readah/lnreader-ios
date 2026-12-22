@@ -236,6 +236,8 @@ struct MangaReaderView: View {
             if newMode != .webtoon { scroller.stopAuto() }
         }
         .onDisappear {
+            chromeHideTask?.cancel()
+            chromeHideTask = nil
             settleAndFlushProgress()
             scroller.detach()
             setScreenAwake(false)
@@ -906,11 +908,12 @@ struct MangaReaderView: View {
     }
 
     private func scheduleChromeHide() {
-        guard chrome.isControl, chromeHideTask == nil else { return }
+        guard chrome.isControl, !showChapterSheet, !showReaderSettings, chromeHideTask == nil else { return }
         chromeHideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
             chromeHideTask = nil
+            guard !showChapterSheet, !showReaderSettings else { return }
             setChrome(.focus)
         }
     }

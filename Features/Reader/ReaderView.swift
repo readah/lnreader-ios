@@ -369,8 +369,6 @@ struct ReaderView: View {
                 onComments: commentSite != nil ? { showCommentsSheet = true } : nil,
                 isListening: isCurrentSpeech
             )
-            .allowsHitTesting(chrome.isControl)
-            .accessibilityHidden(!chrome.isControl)
 
             if chrome.isControl && isCurrentSpeech {
                 ttsControlsOverlay
