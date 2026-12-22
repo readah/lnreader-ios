@@ -52,7 +52,7 @@ struct NovelFireCommentsView: View {
                     } description: {
                         Text(errorMessage)
                     } actions: {
-                        Button("Try again") { Task { await loadFirstPage() } }
+                        Button("Try again") { Task { await loadFirstPage(refreshMetadata: true) } }
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -95,14 +95,14 @@ struct NovelFireCommentsView: View {
             }
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: hideSpoilers)
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: onlyReplies)
-            .appRefreshable { await loadFirstPage() }
+            .appRefreshable { await loadFirstPage(refreshMetadata: true) }
             .task { await loadFirstPage() }
             .appSheet(isPresented: $showLoginSheet, onDismiss: { pendingVote = nil }) {
                 NovelFireLoginView(onLoginSuccess: {
                     let action = pendingVote
                     pendingVote = nil
                     Task {
-                        await loadFirstPage()
+                        await loadFirstPage(refreshMetadata: true)
                         if let action { vote(action.0, action.1) }
                     }
                 }, site: site)
@@ -114,12 +114,12 @@ struct NovelFireCommentsView: View {
         try await Task.detached(priority: .userInitiated) { try NovelFireCommentsService.nativeComments(from: html) }.value
     }
 
-    @MainActor private func loadFirstPage() async {
+    @MainActor private func loadFirstPage(refreshMetadata: Bool = false) async {
         guard !isLoading else { return }
         isLoading = true; errorMessage = nil
         defer { isLoading = false; finishedFirstLoad = true }
         do {
-            let metadata = try await NovelFireCommentsService.shared.fetchChapterMetadata(chapterPath: chapterPath, site: site, forceRefresh: true)
+            let metadata = try await NovelFireCommentsService.shared.fetchChapterMetadata(chapterPath: chapterPath, site: site, forceRefresh: refreshMetadata)
             try Task.checkCancellation()
             resolvedPostId = metadata.postId; resolvedChapterId = metadata.chapterId; resolvedCSRF = metadata.csrfToken
             let page = try await NovelFireCommentsService.shared.fetchComments(postId: metadata.postId, chapterId: metadata.chapterId, site: site)

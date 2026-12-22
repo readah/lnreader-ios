@@ -183,7 +183,37 @@ struct ChapterDisplay { let path: String; let name: String; let position: Int }
                 else { before.push(sample(false)); after.push(sample(true)); }
             }
             window.ttsTextMap = map;
-            return '100 words / 120-word paragraph, old ' + before.sort((a,b)=>a-b)[3] + ' ms; cached ' + after.sort((a,b)=>a-b)[3] + ' ms';
+            // 12,000 words spread over a long chapter, including styled text,
+            // BRs, an emoji and footnote markers. Compare production extraction
+            // against the previous text-plus-offset-map mode in the same view.
+            root.innerHTML = ('<p>' + 'lantern '.repeat(57) + '<b>🌟</b><br>night sky<a role="doc-noteref">1</a></p>').repeat(200);
+            const timeExtraction = function(withOffsets) {
+                let offsetObjects = 0;
+                window.ttsTextMap = function(node) {
+                    const result = map(node, withOffsets);
+                    offsetObjects += result.map ? result.map.length : 0;
+                    return result;
+                };
+                const tic = performance.now();
+                const result = window.ttsExtractBlocks();
+                const ms = performance.now() - tic;
+                if (result.length !== 200 || !result.every(t => t === 'lantern '.repeat(57) + '🌟 night sky')) throw Error('Long-chapter text differs');
+                return [ms, offsetObjects];
+            };
+            const beforeText = [], afterText = [];
+            let oldObjects = 0;
+            for (let i=0; i<5; i++) {
+                const b = i%2 ? null : timeExtraction(true);
+                const a = timeExtraction(false);
+                const previous = b || timeExtraction(true);
+                oldObjects = previous[1];
+                if (oldObjects <= 0 || a[1] !== 0) throw Error('Nonzero offset allocations during extraction');
+                if(i) { beforeText.push(previous[0]); afterText.push(a[0]); }
+            }
+            window.ttsTextMap = map;
+            const median = arr => { arr.sort((a,b)=>a-b); return (arr[(arr.length-1)>>1]+arr[arr.length>>1])/2; };
+            return '100 word seeks: ' + median(before) + ' → ' + median(after) + ' ms; 200-paragraph extraction: ' + median(beforeText) + ' → ' + median(afterText) + ' ms, ' + oldObjects + ' → 0 character offsets';
+
         })()
         """#) as? String
         guard let mappingChecks else { fatalError("Missing word-map measurements") }
