@@ -231,17 +231,19 @@ final class ChapterDownloadManager {
             }
         }
     }
-    private var networkWaitMessage: String? {
-        guard NetworkMonitor.shared.isConnected() else { return "Waiting for a network connection." }
-        let wifiOnly = UserDefaults.standard.object(forKey: "downloads.wifiOnly") as? Bool ?? true
-        return wifiOnly && !NetworkMonitor.shared.isOnWiFi() ? "Waiting for Wi-Fi." : nil
+    private var connectionAction: DownloadConnectionAction {
+        let monitor = NetworkMonitor.shared
+        return .evaluate(hasWork: isRunning || stateCounts[.queued, default: 0] > 0,
+                         connected: monitor.isConnected(), onWiFi: monitor.isOnWiFi(),
+                         wifiOnly: UserDefaults.standard.object(forKey: "downloads.wifiOnly") as? Bool ?? true)
     }
     /// The transport may change mid-chapter, not just between two queued items.
     /// Cancel the active chapter on loss of an allowed path; cancellation returns
     /// it to queued (never changes a user-paused item). The next path event resumes.
     func networkPolicyChanged() {
-        guard isRunning || stateCounts[.queued, default: 0] > 0 else { return }
-        if let waiting = networkWaitMessage {
+        let action = connectionAction
+        guard action != .idle else { return }
+        if let waiting = action.waitMessage {
             message = waiting
             worker?.cancel()
         } else {
@@ -281,7 +283,7 @@ final class ChapterDownloadManager {
             }
             do {
                 while !Task.isCancelled {
-                    if let waiting = networkWaitMessage { message = waiting; break }
+                    if let waiting = connectionAction.waitMessage { message = waiting; break }
                     message = nil
                     let next = try queue.next(revision: queueRevision) {
                         // Exclude completed history once per order revision, not once per chapter.
@@ -304,7 +306,10 @@ final class ChapterDownloadManager {
                         if let key = key(item) { liveProgress[key] = nil }
                     } catch {
                         guard item.modelContext != nil else { continue }
-                        if Task.isCancelled { if item.state == .downloading { set(item, .queued) } }
+                        if Task.isCancelled {
+                            let state = item.state.afterInterruption
+                            if item.state != state { set(item, state) }
+                        }
                         else { set(item, .failed); item.error = error.localizedDescription }
                     }
                     if item.modelContext != nil, let key = key(item) { liveProgress[key] = nil }
