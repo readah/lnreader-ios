@@ -1,0 +1,38 @@
+name: Supplemental LNReader iOS 26 SDK compatibility
+on:
+  push:
+    branches: ['dot/lnreader-v25-qa-sdk26-6680c66b']
+permissions:
+  contents: read
+jobs:
+  exact-product:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6680c66bd605cf5f29496902588ca59e647a4a12'
+          persist-credentials: false
+      - name: Prove product and toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '6680c66bd605cf5f29496902588ca59e647a4a12'
+          test "$(git rev-parse 'HEAD^{tree}')" = '009c54ffb937186d22f082ba5a52093d67ae7a88'
+          git status --short
+          xcodebuild -version
+          xcodebuild -version | grep -x 'Xcode 26.6'
+          xcrun --sdk iphoneos --show-sdk-version
+          sw_vers
+      - name: Project and package contracts
+        run: |
+          plutil -lint LNReader.xcodeproj/project.pbxproj Info.plist
+          python3 scripts/check-target.py
+          python3 tests/ReleaseArchiveChecks.py
+      - name: Native functional and benchmark fixtures
+        run: ./scripts/check.sh all
+      - name: Resolve app packages
+        run: xcodebuild -resolvePackageDependencies -project LNReader.xcodeproj -scheme LNReader
+      - name: Compile and verify the unsigned device IPA
+        run: ./scripts/build-ipa.sh release
