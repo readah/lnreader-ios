@@ -40,7 +40,7 @@ compile_and_run_plain() {
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
 reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup tts-contracts \
-sync migration cover-art continued-tasks cover-pipeline"
+sync migration cover-art continued-tasks cover-pipeline source-search"
 
 usage() {
   cat <<'USAGE'
@@ -52,7 +52,7 @@ all                run every check that takes no arguments
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
         reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup
-        tts-contracts sync migration cover-art continued-tasks cover-pipeline native-comments player
+        tts-contracts sync migration cover-art continued-tasks cover-pipeline source-search native-comments player
 
 Checks needing setup, not part of `all`:
   sync-network      needs LNREADER_SYNC_TEST_URL pointing at a disposable backend on 127.0.0.1
@@ -65,6 +65,9 @@ USAGE
 
 run() {
   case "$1" in
+    source-search)
+      compile_and_run_plain source-search Features/Browse/SourceListingRequest.swift tests/SourceListingRequestChecks.swift
+      ;;
     continued-tasks)
       compile_and_run continued-tasks Services/ContinuedTaskRegistry.swift tests/ContinuedTaskRegistryChecks.swift
       ;;
