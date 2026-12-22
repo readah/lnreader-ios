@@ -111,6 +111,7 @@ run() {
       ;;
     chapter-sync)
       compile_and_run chapter-sync \
+        Models/LibraryUpdateProgress.swift \
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \

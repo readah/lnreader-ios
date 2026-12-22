@@ -33,8 +33,7 @@ struct UpdateResult: Sendable {
 actor LibraryUpdateMerger {
     let context: ModelContext
     private var staged: [LibraryUpdateProgress.Book] = []
-    private var savedBooks: [LibraryUpdateProgress.Book] = []
-    private var saveFailures: [LibraryUpdateProgress.Failure] = []
+    private var saved = LibraryUpdateProgress.SavedBatches()
 
     init(container: ModelContainer) {
         self.context = ModelContext(container)
@@ -88,25 +87,17 @@ actor LibraryUpdateMerger {
     /// Keep the existing ten-title batching; a failed batch must not appear as
     /// newly available or be silently retried by the next unrelated save.
     private func saveBatch() {
-        guard !staged.isEmpty else { return }
-        defer { staged.removeAll(keepingCapacity: true) }
-        do {
-            try context.save()
-            savedBooks.append(contentsOf: staged.filter { !$0.chapters.isEmpty })
-        } catch {
-            context.rollback()
-            saveFailures.append(contentsOf: staged.map {
-                .init(title: $0.title, source: $0.source, message: error.localizedDescription)
-            })
-        }
+        let ctx = context
+        saved.commit(staged, save: { try ctx.save() }, rollback: { ctx.rollback() })
+        staged.removeAll(keepingCapacity: true)
     }
 
     func finish() -> (books: [LibraryUpdateProgress.Book], failures: [LibraryUpdateProgress.Failure]) {
         saveBatch()
-        return (savedBooks.sorted {
+        return (saved.books.sorted {
             let order = $0.title.localizedStandardCompare($1.title)
             return order == .orderedSame ? $0.source < $1.source : order == .orderedAscending
-        }, saveFailures)
+        }, saved.failures)
     }
 }
 
@@ -139,8 +130,10 @@ final class LibraryManager {
         updateProgress?.isCancelling = true
     }
 
-    func dismissUpdateSummary() {
-        if !isUpdating { updateProgress = nil }
+    /// Dismissing is purely presentational: the same run keeps merging, and
+    /// late taps from a previous notice cannot hide a newer run.
+    func dismissUpdateNotice(id: UUID) {
+        updateProgress?.dismissNotice(id: id)
     }
 
     /// A refresh the user started keeps going when they leave the app, with its
@@ -488,9 +481,10 @@ final class LibraryManager {
 
         if UserDefaults.standard.object(forKey: "general.updateOnWifiOnly") as? Bool ?? true {
             await NetworkMonitor.shared.waitForPath()
+            guard !isUpdating else { return }
             if !NetworkMonitor.shared.isOnWiFi() {
                 print("📶 Library update skipped: Wi-Fi only setting is enabled and current network is cellular.")
-                var skipped = LibraryUpdateProgress(total: 0, automatic: automatic)
+                var skipped = LibraryUpdateProgress(total: 0, automatic: automatic, storeID: ObjectIdentifier(context.container))
                 skipped.note = "Skipped: updates are set to Wi-Fi only and this device is not on Wi-Fi."
                 skipped.finishedAt = .now
                 updateProgress = skipped
@@ -502,6 +496,7 @@ final class LibraryManager {
         guard !isUpdating else { return }
         isUpdating = true
         updateCancelRequested = false
+        updateProgress = LibraryUpdateProgress(total: 0, automatic: automatic, storeID: ObjectIdentifier(context.container))
         defer {
             if !automatic { LibraryMaintenance.finishContinuation(.libraryUpdate) }
             isUpdating = false
@@ -509,9 +504,13 @@ final class LibraryManager {
         }
 
         let predicate = #Predicate<Entry> { $0.inLibrary }
-        guard let entries = try? context.fetch(FetchDescriptor(predicate: predicate)),
-              !entries.isEmpty
-        else { return }
+        let entries: [Entry]
+        do { entries = try context.fetch(FetchDescriptor(predicate: predicate)) }
+        catch {
+            updateProgress?.errorMessage = "Couldn’t read the library: " + error.localizedDescription
+            return
+        }
+        guard !entries.isEmpty else { return }
 
         // Fetch sources concurrently (network-bound, 4 at a time) and apply each
         // result to the store off the main actor, so new chapters arrive without
@@ -552,9 +551,8 @@ final class LibraryManager {
             )
             pending.append(UpdateWork(source: source, job: job))
         }
-        var progress = LibraryUpdateProgress(total: pending.count, automatic: automatic)
-        progress.notInstalled = notInstalled
-        updateProgress = progress
+        updateProgress?.total = pending.count
+        updateProgress?.notInstalled = notInstalled
         guard !pending.isEmpty else { return }
         if !automatic { keepRunningInBackground() }
 
@@ -685,45 +683,6 @@ final class LibraryManager {
         }.value
         LibraryChapterCounts.shared.invalidate()
     }
-}
-
-// MARK: - Update progress
-
-/// A snapshot of a library update, shown by `LibraryUpdateBanner`.
-struct LibraryUpdateProgress: Equatable {
-    struct Book: Equatable, Identifiable, Sendable {
-        let id: PersistentIdentifier
-        let title: String
-        let source: String
-        let chapters: [RefreshChapter]
-    }
-
-    struct Failure: Equatable, Identifiable, Sendable {
-        let id = UUID()
-        let title: String
-        let source: String
-        let message: String
-    }
-
-    var total: Int
-    var automatic: Bool
-    var completed = 0
-    var books: [Book] = []
-    var newChapters: Int { books.reduce(0) { $0 + $1.chapters.count } }
-    var titlesWithNewChapters: Int { books.count }
-    var failures: [Failure] = []
-    /// Titles being fetched right now.
-    var inFlight: [String] = []
-    /// Library titles skipped because their source is not installed.
-    var notInstalled = 0
-    var isCancelling = false
-    var wasCancelled = false
-    var note: String?
-    let startedAt = Date()
-    var finishedAt: Date?
-
-    var isFinished: Bool { finishedAt != nil }
-    var fraction: Double { total == 0 ? 1 : Double(completed) / Double(total) }
 }
 
 // MARK: - Shared network path monitor
