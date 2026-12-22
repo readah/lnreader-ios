@@ -203,6 +203,10 @@ struct ReaderView: View {
                 }
             } message: { Text(ttsErrorMessage ?? "") }
             .onReceive(ttsBridge.paragraphScrollPublisher) { position in
+                // A Find jump isn't reading progress (it can land on the last paragraph).
+                #if os(iOS)
+                guard ttsBridge.webView?.findInteraction?.isFindNavigatorVisible != true else { return }
+                #endif
                 // Only update progress when TTS is not active (TTS updates it automatically)
                 guard !isCurrentSpeech, let chapter = currentChapter else { return }
                 libraryManager.recordReadingPosition(
@@ -273,13 +277,8 @@ struct ReaderView: View {
                     highlightColorHex: highlightColorHex,
                     highlightOpacity: highlightOpacity,
                     justifyText: justifyText,
-                    commentsHtml: "",
-                    hasMoreComments: false,
                     onTap: { toggleControls() },
-                    onParagraphTap: { _ in },
-                    onLoadMoreComments: nil,
-                    onLikeComment: nil,
-                    onDislikeComment: nil
+                    onParagraphTap: { _ in }
                 )
                 .ignoresSafeArea(.all)
                 .opacity(ttsBridge.isReady ? 1 : 0)

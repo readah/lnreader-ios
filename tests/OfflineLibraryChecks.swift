@@ -59,6 +59,7 @@ import SwiftData
         precondition(merged[0].tracks[0].lastChapterRead == 20)
         try checkOfflineFiles()
         checkQueuePlanning()
+        checkNetworkQueueTransitions()
         precondition(!LibraryUpdatePolicy.permits(strategy: .never, hasFetched: false, status: .ongoing,
             hasUnread: true, skipUnread: false, skipCompleted: false))
         precondition(!LibraryUpdatePolicy.permits(strategy: .onlyFetchOnce, hasFetched: true, status: .ongoing,
@@ -71,6 +72,26 @@ import SwiftData
             hasUnread: true, skipUnread: true, skipCompleted: false))
         print("PASS: backup encryption/authentication, wrong-key/tamper rejection, traversal rejection, full-state restore, idempotent non-destructive merge, offline manifests and missing files")
     }
+    static func checkNetworkQueueTransitions() {
+        func action(_ state: DownloadState, connected: Bool = true, wifi: Bool, wifiOnly: Bool = true) -> DownloadConnectionAction {
+            .evaluate(hasWork: state == .queued || state == .downloading,
+                      connected: connected, onWiFi: wifi, wifiOnly: wifiOnly)
+        }
+        precondition(action(.queued, wifi: true) == .resume)
+        precondition(action(.downloading, wifi: false) == .waitForWiFi)
+        let autoPaused = DownloadState.downloading.afterInterruption
+        precondition(autoPaused == .queued && action(autoPaused, wifi: false) == .waitForWiFi)
+        precondition(action(autoPaused, wifi: true) == .resume && action(autoPaused, wifi: false, wifiOnly: false) == .resume)
+        precondition(action(autoPaused, connected: false, wifi: false, wifiOnly: false) == .waitForNetwork)
+        // A user action racing the interrupted worker wins: paused, failed and completed
+        // chapters never auto-resume; a deliberate retry remains queued.
+        for state in [DownloadState.paused, .failed, .completed] {
+            precondition(state.afterInterruption == state && action(state, wifi: true) == .idle)
+        }
+        precondition(DownloadState.queued.afterInterruption == .queued)
+        print("PASS: Wi-Fi loss, offline, policy change, recovery and manual pause/retry transitions")
+    }
+
     /// Exercise the same cursor and retry policy the download worker uses, including
     /// live pause/removal, reordering, a newly queued item, and a large stable drain.
     static func checkQueuePlanning() {
