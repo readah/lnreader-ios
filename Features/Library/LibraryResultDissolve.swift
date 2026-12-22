@@ -1,5 +1,6 @@
 // LibraryResultDissolve.swift
 // A category/filter change keeps the original scroll view and live cover cells.
+import CoreGraphics
 import Foundation
 
 enum LibraryResultViewport {
