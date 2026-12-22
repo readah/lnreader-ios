@@ -12,6 +12,7 @@ final class ChapterDownloadManager {
     private var worker: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
     private var active: PersistentIdentifier?
+    @ObservationIgnored private var pendingFileRemoval: Task<Void, Never>?
     @ObservationIgnored private var queueRevision: UInt64 = 0
     @ObservationIgnored private var stateCounts: [DownloadState: Int] = [:]
     private var backgroundID: UIBackgroundTaskIdentifier = .invalid
@@ -204,10 +205,17 @@ final class ChapterDownloadManager {
         }
         if deletedAny || !deferred.isEmpty {
             do { try context.save() }
-            catch { message = error.localizedDescription }
+            catch {
+                // Keep the durable bytes if the model removal couldn't be committed.
+                if !deferred.isEmpty { worker?.cancel() }
+                message = error.localizedDescription
+                return
+            }
         }
         if !foldersToDelete.isEmpty {
-            Task.detached(priority: .utility) {
+            let previous = pendingFileRemoval
+            pendingFileRemoval = Task.detached(priority: .utility) {
+                await previous?.value
                 for folder in foldersToDelete {
                     try? FileManager.default.removeItem(at: folder)
                 }
@@ -312,6 +320,10 @@ final class ChapterDownloadManager {
             guard let manga = sources.mangaSource(forKey: entry.sourceKey) else { throw CocoaError(.fileNoSuchFile) }
             source = .manga(manga)
         }
+        // A chapter removed and immediately re-enqueued must not lose its new
+        // files to an older asynchronous deletion of the same folder.
+        await pendingFileRemoval?.value
+        try Task.checkCancellation()
         let key = key(item)
         try await Self.fetch(job, from: source) { @MainActor [weak self] fraction in
             if let key { self?.liveProgress[key] = fraction }
@@ -381,7 +393,7 @@ final class ChapterDownloadManager {
                         let request = try await source.imageRequest(page)
                         guard let url = request.url else { throw CocoaError(.fileReadCorruptFile) }
                         let imagePage = SourcePage(index: index, url: url.absoluteString, headers: request.allHTTPHeaderFields ?? [:])
-                        let data = try await loader.image(for: imagePage, sourceKey: job.sourceKey)
+                        let data = try await loader.bytesForDownload(imagePage, sourceKey: job.sourceKey)
                         try Task.checkCancellation()
                         guard let probe = CGImageSourceCreateWithData(data as CFData, nil),
                               CGImageSourceGetCount(probe) > 0 else {

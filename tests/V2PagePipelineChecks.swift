@@ -21,6 +21,7 @@ struct V2PagePipelineChecks {
         try await checkLoaderDeduplicates()
         try await checkLoaderServesFromCache()
         try await checkLoaderReadsFileURLs()
+        try await checkDownloadBytesAndCancellation()
         try await checkCancelledRequestDoesNotEnterPipeline()
         checkMangaProgress()
         print("PASS: chapter cache (round-trip, LRU eviction, hit refresh, removal), "
@@ -293,6 +294,37 @@ struct V2PagePipelineChecks {
             preconditionFailure("deleted local files must not be resurrected from cache")
         } catch { }
         precondition(counter.count == 0, "file pages must not go to the network")
+    }
+
+    private static func checkDownloadBytesAndCancellation() async throws {
+        let (cache, directory) = try makeCache()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hit = SourcePage(index: 0, url: "https://fixture.invalid/hit")
+        let miss = SourcePage(index: 1, url: "https://fixture.invalid/miss")
+        let existing = Data([1]), remote = Data([2])
+        await cache.store(existing, for: hit.url)
+        let calls = FetchCounter()
+        let loader = PageLoader(cache: cache, fetcher: { _, _ in calls.increment(); return remote })
+        let fromDisk = try await loader.bytesForDownload(hit, sourceKey: "sample")
+        let fetched = try await loader.bytesForDownload(miss, sourceKey: "sample")
+        let duplicate = await cache.contains(miss.url)
+        precondition(fromDisk == existing && fetched == remote && calls.count == 1 && !duplicate,
+                     "offline bytes reuse hits without caching a duplicate of the durable copy")
+
+        let signal = AsyncStream<Void>.makeStream()
+        let slow = PageLoader(cache: cache, fetcher: { _, _ in
+            signal.continuation.yield(())
+            try await Task.sleep(for: .seconds(2))
+            return remote
+        })
+        let transfer = Task { try await slow.bytesForDownload(miss, sourceKey: "sample") }
+        for await _ in signal.stream { break }
+        transfer.cancel()
+        signal.continuation.finish()
+        do {
+            _ = try await transfer.value
+            preconditionFailure("pausing must cancel the in-flight offline request")
+        } catch is CancellationError { }
     }
 
     /// Fails locally if the client tries to adapt the request; never opens a socket.

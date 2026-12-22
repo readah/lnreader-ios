@@ -75,6 +75,20 @@ actor PageLoader {
         return try await task.value
     }
 
+    /// The download worker owns a durable destination and has at most three page
+    /// tasks. Use an existing reader cache hit, but don't write a second copy of a
+    /// new page. Run the fetch in the caller's task so Pause/expiration propagates
+    /// to URLSession instead of waiting on an independent display/prefetch task.
+    func bytesForDownload(_ page: SourcePage, sourceKey: String) async throws -> Data {
+        try Task.checkCancellation()
+        if let url = URL(string: page.url), url.isFileURL {
+            return try Data(contentsOf: url, options: .mappedIfSafe)
+        }
+        if let data = await cache.data(for: page.url) { return data }
+        try Task.checkCancellation()
+        return try await fetcher(page, sourceKey)
+    }
+
     /// Start loading the pages around `current` without waiting for them.
     ///
     /// Failures are ignored on purpose: prefetching is an optimisation, and a
