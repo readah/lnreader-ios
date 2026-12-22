@@ -13,6 +13,7 @@ struct V2PagePipelineChecks {
         try await checkCacheEviction()
         try await checkCacheHitRefreshesRecency()
         try await checkCacheRemoval()
+        try await checkReplacementsDoNotEvictUnrelatedPages()
         checkPrefetchOrder()
         checkPrefetchEdges()
         checkNextChapterTrigger()
@@ -111,6 +112,19 @@ struct V2PagePipelineChecks {
         let untouched = await cache.contains(urls[1])
         precondition(read, "a page that was just read must not be evicted")
         precondition(!untouched, "the untouched page becomes the oldest and is evicted")
+    }
+
+    private static func checkReplacementsDoNotEvictUnrelatedPages() async throws {
+        let (cache, directory) = try makeCache(limit: 2000)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        await cache.store(payload(950, seed: 1), for: "a")
+        await cache.store(payload(950, seed: 2), for: "b")
+        for i in 1...20 { await cache.store(payload(950, seed: UInt8(i)), for: "a") }
+        let keptA = await cache.data(for: "a")
+        let keptB = await cache.data(for: "b")
+        let bytes = await cache.currentSizeBytes()
+        precondition(keptA == payload(950, seed: 20) && keptB == payload(950, seed: 2))
+        precondition(bytes == 1900, "replacements must not trip an eviction below capacity")
     }
 
     private static func checkCacheRemoval() async throws {
@@ -266,6 +280,17 @@ struct V2PagePipelineChecks {
         let data = try await loader.image(for: page, sourceKey: "builtin:sample")
 
         precondition(data == payload, "file pages are read from disk")
+        let duplicate = await cache.contains(file.absoluteString)
+        precondition(!duplicate, "already-local pages must not be written into the page cache")
+        let replacement = Data([1, 2, 3])
+        try replacement.write(to: file, options: .atomic)
+        let updated = try await loader.image(for: page, sourceKey: "builtin:sample")
+        precondition(updated == replacement, "replacing local media takes effect immediately")
+        try FileManager.default.removeItem(at: file)
+        do {
+            _ = try await loader.image(for: page, sourceKey: "builtin:sample")
+            preconditionFailure("deleted local files must not be resurrected from cache")
+        } catch { }
         precondition(counter.count == 0, "file pages must not go to the network")
     }
 
