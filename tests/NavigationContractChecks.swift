@@ -1,6 +1,24 @@
 import Foundation
 @main struct NavigationContractChecks {
     static func main() {
+        let suite = "LNReader.navigation." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        precondition(AppTab.openingTab(in: prefs) == .library)
+        for tab in AppTab.allCases {
+            prefs.set(tab.rawValue, forKey: AppTab.openingKey)
+            precondition(AppTab.openingTab(in: prefs) == tab)
+        }
+        AppTab.remember(.more, in: prefs)
+        precondition(prefs.string(forKey: AppTab.lastKey) == nil)
+        prefs.set(AppTab.lastUsedChoice, forKey: AppTab.openingKey)
+        precondition(AppTab.openingTab(in: prefs) == .library)
+        AppTab.remember(.history, in: prefs)
+        precondition(AppTab.openingTab(in: prefs) == .history)
+        prefs.set("removed", forKey: AppTab.lastKey)
+        precondition(AppTab.openingTab(in: prefs) == .library)
+        prefs.set("removed", forKey: AppTab.openingKey)
+        precondition(AppTab.openingTab(in: prefs) == .library)
         for total in [0, 1, 49, 50, 51, 999, 1000, 1003, 10000] {
             let pages = (0..<ChapterPages.count(total: total)).flatMap { Array(ChapterPages.bounds(total: total, page: $0)) }
             precondition(pages == Array(0..<total), "Every chapter must appear once, including the final partial page")

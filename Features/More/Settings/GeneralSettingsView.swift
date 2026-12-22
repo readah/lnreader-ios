@@ -10,6 +10,8 @@ struct GeneralSettingsView: View {
     @AppStorage("general.defaultSortDirection") private var defaultSortDirectionRaw = SortDirection.descending.rawValue
     @AppStorage("general.defaultDisplayMode") private var defaultDisplayModeRaw = DisplayMode.comfortable.rawValue
 
+    @AppStorage(AppTab.openingKey) private var openingTab = AppTab.library.rawValue
+
     @AppStorage("general.confirmRemove") private var confirmRemove = true
     @AppStorage("general.showUnreadBadges") private var showUnreadBadges = true
     @AppStorage("general.showDownloadBadges") private var showDownloadBadges = false
@@ -57,6 +59,19 @@ struct GeneralSettingsView: View {
                 Toggle("Source language", isOn: $showLanguageBadges)
             } header: {
                 Text("Library badges")
+            }
+
+            Section {
+                AppPicker("Open to", selection: $openingTab) {
+                    ForEach(AppTab.allCases) { tab in
+                        Text(tab.title).tag(tab.rawValue)
+                    }
+                    Text("Last used tab").tag(AppTab.lastUsedChoice)
+                }
+            } header: {
+                Text("On launch")
+            } footer: {
+                Text("Applies when LNReader starts. Minimal Mode still opens its shelf, and book links open the requested book.")
             }
 
             Section("Library") {
