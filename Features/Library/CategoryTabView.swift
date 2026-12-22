@@ -6,13 +6,13 @@ import SwiftUI
 
 struct CategoryTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.noLiquidGlass) private var classic
     let categories: [Category]
     @Binding var selectedCategory: Category?
     var isUpdating = false
     var onUpdate: (Category) -> Void = { _ in }
     var onToggleUpdates: (Category) -> Void = { _ in }
-    @Namespace private var namespace
+    @Namespace private var glassIDs
+    @Namespace private var selectionIndicator
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             AppGlassEffectContainer(spacing: 8) {
@@ -24,7 +24,7 @@ struct CategoryTabView: View {
                 ) {
                     selectedCategory = nil
                 }
-                .glassEffectID("all", in: namespace)
+                .glassEffectID("all", in: glassIDs)
 
                 ForEach(categories) { category in
                     categoryPill(
@@ -35,9 +35,13 @@ struct CategoryTabView: View {
                         selectedCategory = category
                     }
                     .appContextMenu { actionsMenu(for: category) }
-                    .glassEffectID(category.id, in: namespace)
+                    .glassEffectID(category.id, in: glassIDs)
                 }
               }
+              // The transaction belongs only to the chip rail, never to the
+              // collection it filters. Retargeting mid-flight keeps one pill.
+              .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12),
+                         value: selectedCategory?.persistentModelID)
               .padding(.horizontal)
             }
         }
@@ -63,29 +67,35 @@ struct CategoryTabView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            withAnimation(AppMotion.tabSwitch(reduceMotion: reduceMotion)) { action() }
+            if !isSelected { action() }
         } label: {
             HStack(spacing: 4) {
-                Text(title)
+                // Reserve the selected width so neighboring chips do not
+                // shuffle when a different title becomes semibold.
+                ZStack {
+                    Text(title).fontWeight(.semibold).hidden().accessibilityHidden(true)
+                    Text(title).fontWeight(isSelected ? .semibold : .regular)
+                }
                 if isExcluded {
                     AppIcon(systemName: "pause.circle", size: 13, relativeTo: .footnote)
                         .accessibilityLabel("Excluded from updates")
                 }
             }
                 .font(Typography.caption)
-                .fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .background {
+                    if isSelected {
+                        let tint = Capsule().fill(Color.primary.opacity(0.18))
+                        if reduceMotion { tint }
+                        else { tint.matchedGeometryEffect(id: "active", in: selectionIndicator) }
+                    }
+                }
         }
-        // A tinted glass pill reads as selected in any colour scheme; weight and
-        // colour alone were too subtle against the other pills.
-        .appGlassEffect(
-            isSelected ? .regular.tint(Color.primary.opacity(0.28)).interactive() : .regular.interactive(),
-            in: .capsule,
-            frostTint: !classic && isSelected ? Color.primary.opacity(0.14) : nil)
+        .appGlassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
