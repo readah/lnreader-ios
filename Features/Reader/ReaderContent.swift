@@ -1354,6 +1354,8 @@ extension ReaderContent {
         }
 
         window.applyLazyBionicReading = function() {
+            if (window.__lnrBionicInstalled) return;
+            window.__lnrBionicInstalled = true;
             if (!window.IntersectionObserver) {
                 window.applyBionicReading();
                 return;

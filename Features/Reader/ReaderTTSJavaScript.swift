@@ -25,7 +25,10 @@ enum ReaderTTSJavaScript {
         }
         return false;
     };
-    window.ttsTextMap = function(element) {
+    // Chapter extraction needs normalized text only. Only a paragraph addressed by
+    // word timing needs a source-node/UTF-16 offset per character.
+    window.ttsTextMap = function(element, withOffsets) {
+        var offsets = withOffsets !== false;
         var walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
             acceptNode: function(node) {
                 if (node.nodeType === 1) return node.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
@@ -35,16 +38,16 @@ enum ReaderTTSJavaScript {
                 return NodeFilter.FILTER_ACCEPT;
             }
         });
-        var text = '', map = [], node, pending = null;
+        var text = '', map = offsets ? [] : null, node, pending = null;
         while ((node = walker.nextNode())) {
-            if (node.nodeType === 1) { if (text.length && !pending) pending = map[map.length - 1]; continue; }
+            if (node.nodeType === 1) { if (text.length && !pending) pending = offsets ? map[map.length - 1] : true; continue; }
             for (var i = 0; i < node.nodeValue.length; i++) {
                 var character = node.nodeValue[i];
                 if (/\s/.test(character)) {
-                    if (text.length && !pending) pending = {node: node, offset: i};
+                    if (text.length && !pending) pending = offsets ? {node: node, offset: i} : true;
                 } else {
-                    if (pending) { text += ' '; map.push(pending); pending = null; }
-                    text += character; map.push({node: node, offset: i});
+                    if (pending) { text += ' '; if (offsets) map.push(pending); pending = null; }
+                    text += character; if (offsets) map.push({node: node, offset: i});
                 }
             }
         }
@@ -65,7 +68,7 @@ enum ReaderTTSJavaScript {
     window.ttsExtractBlocks = function() {
         var blocks = [];
         window.ttsParagraphNodes().forEach(function(node) {
-            var text = window.ttsTextMap(node).text;
+            var text = window.ttsTextMap(node, false).text;
             node.setAttribute('data-tts-index', text ? String(blocks.length) : '-1');
             if (text) blocks.push(text);
         });
@@ -95,16 +98,35 @@ enum ReaderTTSJavaScript {
     window.setTTSSpeechMode = function(value) {
         window.__ttsSpeechMode = value;
         document.body.classList.toggle('tts-speech-mode', value);
-        if (!value) window.clearTTSActive();
+        if (!value) { window.ttsReleaseWordMap(); window.clearTTSActive(); }
     };
     window.setTTSControlsVisible = function(value) {
         window.__ttsControlsVisible = value;
         // Chrome visibility changes only the overlay, never document geometry or following.
     };
+    // Keep only the active paragraph. Lazy bionic markup can replace its text
+    // nodes without changing a single character. Drain pending mutation records
+    // too: seek can follow a rewrite synchronously, before the observer callback.
+    var wordTarget = null, wordMap = null, wordObserver = null;
+    window.ttsReleaseWordMap = function() {
+        if (wordObserver) wordObserver.disconnect();
+        wordObserver = null; wordTarget = null; wordMap = null;
+    };
+    function mapForWord(target) {
+        if (wordTarget !== target) {
+            window.ttsReleaseWordMap();
+            wordTarget = target;
+            wordObserver = new MutationObserver(function() { wordMap = null; });
+            wordObserver.observe(target, {subtree: true, childList: true, characterData: true,
+                attributes: true, attributeFilter: ['href', 'role', 'epub:type', 'id']});
+        }
+        if (wordObserver.takeRecords().length) wordMap = null;
+        return wordMap || (wordMap = window.ttsTextMap(target));
+    }
     window.ttsRange = function(word) {
         var target = document.querySelector('[data-tts-index="' + word.paragraphIndex + '"]');
         if (!target) return null;
-        var mapped = window.ttsTextMap(target);
+        var mapped = mapForWord(target);
         var start = mapped.map[word.sourceStart], end = mapped.map[word.sourceEnd - 1];
         if (!start || !end) return null;
         var range = document.createRange();

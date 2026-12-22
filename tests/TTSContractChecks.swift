@@ -123,5 +123,70 @@ struct ChapterDisplay { let path: String; let name: String; let position: Int }
         let restored = try await webView.evaluateJavaScript("window.__ttsControlsVisible && !window.__ttsFollowing && getComputedStyle(document.body).paddingBottom === '190px'") as? Bool
         precondition(restored == true, "Showing controls must preserve a manually detached reading position")
         print("PASS: listening focus toggle, control insets, double-tap word seek, and detached follow state in real WKWebView")
+        let mappingChecks = try await webView.evaluateJavaScript(#"""
+        (() => {
+            const root = document.createElement('article');
+            root.innerHTML = '<p> Read   <em>🌟</em><br>after <a role="doc-noteref">42</a> tea. </p>'
+                + '<p>another paragraph</p><p>' + 'lantern '.repeat(120) + '</p>';
+            document.body.replaceChildren(root);
+            const nodes = root.querySelectorAll('p'), map = window.ttsTextMap;
+            let textOnly = 0, full = 0;
+            window.ttsTextMap = function(node, offsets) {
+                const result = map(node, offsets);
+                if (offsets === false && result.map === null) textOnly++;
+                else full++;
+                return result;
+            };
+            function read(para, start, end) {
+                const mapped = window.ttsRange({paragraphIndex:para, sourceStart:start, sourceEnd:end});
+                return mapped && mapped.range.toString();
+            }
+            const blocks = window.ttsExtractBlocks();
+            if (textOnly !== 3 || full !== 0 || blocks[0] !== 'Read 🌟 after tea.' ||
+                blocks[0] !== map(nodes[0]).text) throw Error('Text-only extraction parity');
+            for (let i=0; i<100; i++) {
+                if (read(0,8,13) !== 'after' || read(0,5,7) !== '🌟') throw Error('UTF-16/backward seek');
+            }
+            if (full !== 1) throw Error('Expected one mapping across 200 spoken words');
+            const replacement = document.createElement('strong');
+            replacement.textContent = '🌟';
+            nodes[0].querySelector('em').replaceWith(replacement);
+            const m = window.ttsRange({paragraphIndex:0, sourceStart:5, sourceEnd:7});
+            if (full !== 2 || m.range.startContainer !== replacement.firstChild) throw Error('Stale DOM node after bionic markup');
+            replacement.firstChild.data = '✨';
+            if (read(0,7,12) !== 'after' || full !== 3) throw Error('Character-data rewrite');
+            if (read(1,0,7) !== 'another' || read(0,5,6) !== '✨' || full !== 5) throw Error('Reverse paragraph / bounded map');
+            window.setTTSSpeechMode(false);
+            if (read(0,5,6) !== '✨' || full !== 6) throw Error('Stop retained mapping');
+            // A synthetic, same-WebKit workload: 120 words in a paragraph, visit
+            // the next 100 word ranges. Report medians; never gate on wall time.
+            const word = {paragraphIndex:2, sourceStart:0, sourceEnd:7};
+            function uncached() {
+                const t = document.querySelector('[data-tts-index="2"]'), u = map(t).map;
+                const r = document.createRange(), a = u[word.sourceStart], b = u[word.sourceEnd-1];
+                r.setStart(a.node, a.offset); r.setEnd(b.node, b.offset+1); return r;
+            }
+            const before = [], after = [];
+            function sample(useCache) {
+                window.ttsReleaseWordMap();
+                const t = performance.now();
+                for (let i=0; i<100; i++) {
+                    word.sourceStart=i*8; word.sourceEnd=word.sourceStart+7;
+                    const r = useCache ? window.ttsRange(word).range : uncached();
+                    if (r.toString() !== 'lantern') throw Error('Timing fixture differs');
+                }
+                return performance.now()-t;
+            }
+            sample(false); sample(true);
+            for (let i=0;i<7;i++) {
+                if (i%2) { after.push(sample(true)); before.push(sample(false)); }
+                else { before.push(sample(false)); after.push(sample(true)); }
+            }
+            window.ttsTextMap = map;
+            return '100 words / 120-word paragraph, old ' + before.sort((a,b)=>a-b)[3] + ' ms; cached ' + after.sort((a,b)=>a-b)[3] + ' ms';
+        })()
+        """#) as? String
+        guard let mappingChecks else { fatalError("Missing word-map measurements") }
+        print("PASS: UTF-16 word-offset cache, DOM mutation, reverse seek and text-only extraction; " + mappingChecks)
     }
 }
