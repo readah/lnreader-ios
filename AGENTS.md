@@ -99,6 +99,7 @@ brackets); `docs/V2_PROGRESS.md` has status.
   text. Toggles take `controlFill` from `AppToggleStyle` at the root: never add a root `.tint` (it
   beats button roles). Use `AppTheme` tokens, `.primaryActionStyle()`, and `foregroundStyle` —
   never `foregroundColor` or `Color.gray.opacity(…)`.
+- Prefer overdamped SwiftUI springs (`bounce < 0`) for large surfaces that should settle without overshoot; preserve intentional tactile, hero, and celebratory bounce, and respect Reduce Motion.
 - Text uses `Typography`; animation goes through `AppMotion` (nil under Reduce Motion). Settings
   screens use `.settingsScreen(_:)`; reader settings are sheets at `.medium`/`.large`, opening at
   `.large`, with the novel and manga versions changing together. Other sheets stay partial-height.
