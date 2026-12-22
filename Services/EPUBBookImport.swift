@@ -39,6 +39,9 @@ enum EPUBBookImport {
         try fm.createDirectory(at: books, withIntermediateDirectories: true)
         let staging = documents.appendingPathComponent(".import-\(id)", isDirectory: true)
         let destination = books.appendingPathComponent(id, isDirectory: true)
+        guard !fm.fileExists(atPath: staging.path), !fm.fileExists(atPath: destination.path) else {
+            throw Failure("Could not allocate a new local book. Try importing again.")
+        }
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         var ownBook = false, ownCover: URL?, saved = false
         defer {
@@ -76,7 +79,13 @@ enum EPUBBookImport {
             let covers = documents.appendingPathComponent("Covers", isDirectory: true)
             try fm.createDirectory(at: covers, withIntermediateDirectories: true)
             let file = covers.appendingPathComponent("\(id).jpg")
-            try fm.copyItem(at: destination.appendingPathComponent(cover), to: file)
+            // Copy to an exclusively owned temporary file first. A failed
+            // copy/save cannot leave a published thumbnail or overwrite one.
+            let scratch = books.appendingPathComponent(".cover-\(id)")
+            guard !fm.fileExists(atPath: scratch.path) else { throw Failure("Could not allocate a new cover file.") }
+            defer { try? fm.removeItem(at: scratch) }
+            try fm.copyItem(at: destination.appendingPathComponent(cover), to: scratch)
+            try fm.moveItem(at: scratch, to: file)
             ownCover = file
             novel.thumbnailURL = "local://Covers/\(id).jpg"
         }

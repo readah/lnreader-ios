@@ -57,5 +57,25 @@ def book(edition):
 
 book(2)
 book(3)
+# Some Files providers vend an expanded EPUB package. Build one from our own
+# synthetic members; UTF-16 XHTML references assets using normal relative URLs.
+with zipfile.ZipFile(ROOT / "fixture3.epub") as bookzip:
+    package = ROOT / "provider.epub"
+    for item in bookzip.namelist():
+        data = bookzip.read(item)
+        if item.endswith("book.opf"):
+            data = data.replace(b"Field Notes 3", b"Files Package")
+            data = data.replace(b"</opf:manifest>", b'<opf:item id="css" href="Styles/reader.css" media-type="text/css"/></opf:manifest>')
+        elif item.endswith("Café One.xhtml"):
+            html = data.decode("utf-8").replace("UTF-8", "UTF-16")
+            html = html.replace("</head>", '<link rel="stylesheet" href="../Styles/reader.css"/></head>')
+            html = html.replace("</body>", '<a href="Two.xhtml#last">Continue</a><img alt="" src="../Art/blue%20tile.png"/></body>')
+            data = html.encode("utf-16")
+        target = package / item
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    stylesheet = package / "Volumes/Leaf/Styles/reader.css"
+    stylesheet.parent.mkdir(parents=True, exist_ok=True)
+    stylesheet.write_bytes(b"body { line-height: 1.45; }\n")
 # Plain incomplete file a library user might pick accidentally: should leave no stored book or orphaned files.
 archive("incomplete.epub", {"META-INF/container.xml": container})

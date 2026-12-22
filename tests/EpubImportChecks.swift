@@ -56,7 +56,7 @@ enum EpubImportChecks {
             try check(ordered.map(\.sourceOrder) == Array(0..<names.count), "Reader order is not contiguous")
             for (chapter, marker) in zip(ordered, markers) {
                 let path = library.appendingPathComponent(id, isDirectory: true).appendingPathComponent(chapter.url)
-                let content = try String(contentsOf: path, encoding: .utf8)
+                let content = try EPUBBookImport.chapterText(at: path)
                 try check(content.contains(marker), "Persisted chapter does not resolve to its actual content")
                 try check(!chapter.url.contains("#"), "Stored chapter URLs must resolve to files, not fragments")
             }
@@ -78,6 +78,33 @@ enum EpubImportChecks {
         }
         print("PASS: independent deflated EPUB 2/3 via picker import, prefixed OPF/NCX, percent-encoded chapter/cover paths, spine order and real files in fresh SwiftData contexts")
 
+        let opf = "Volumes/Leaf/book.opf"
+        try check(EPUBBookImport.resolve("Text/Caf%C3%A9%20One.xhtml#first", relativeTo: opf)
+                  == "Volumes/Leaf/Text/Café One.xhtml", "URI percent/fragment handling")
+        try check(EPUBBookImport.resolve("../A%23B%2520.css", relativeTo: opf)
+                  == "Volumes/A#B%20.css", "Resolve URI once, keep literal percent/hash")
+        for bad in ["bad%GG.xhtml", "../../../../Unrelated", "A/%2e%2e/B", "A%2fB", "/outside"] {
+            try check(EPUBBookImport.resolve(bad, relativeTo: opf) == nil, "Rejected invalid or ambiguous URI")
+        }
+        print("PASS: relative hrefs decode exactly once, reject malformed/escaping references")
+
+        let provided = root.appendingPathComponent("provider.epub", isDirectory: true)
+        let providerTitle = try EPUBBookImport.importPickedFile(at: provided, context: ModelContext(store), documents: documents)
+        try check(providerTitle == "Files Package", "Could not import an expanded Files package")
+        try readBack(providerTitle, author: "F. Author", names: ["First stop", "Last stop"],
+                     markers: ["chapter-first-3", "chapter-last-3"], cover: Data(contentsOf: root.appendingPathComponent("cover.png")))
+        let readContext = ModelContext(store)
+        let importedEntry = try unwrap(try readContext.fetch(FetchDescriptor<Entry>()).first { $0.title == providerTitle }, providerTitle)
+        let providerRoot = library.appendingPathComponent(String(importedEntry.url.dropFirst("local://".count)))
+        for relative in ["Volumes/Leaf/Text/Café One.xhtml", "Volumes/Leaf/Styles/reader.css", "Volumes/Leaf/Art/blue tile.png"] {
+            try check(try Data(contentsOf: provided.appendingPathComponent(relative))
+                    == Data(contentsOf: providerRoot.appendingPathComponent(relative)), "Changed original chapter/asset bytes")
+        }
+        let html = try EPUBBookImport.chapterText(at: providerRoot.appendingPathComponent("Volumes/Leaf/Text/Café One.xhtml"))
+        try check(html.contains("../Styles/reader.css") && html.contains("Two.xhtml#last") && html.contains("../Art/blue%20tile.png"),
+                  "Relative chapter links, anchors and assets were not preserved")
+        print("PASS: Files directory package, UTF-16 readback, untouched HTML fragments, stylesheet and image bytes")
+
         let bytes = try EpubExporter.epubData(for: .init(title: "Export Round Trip", author: "Writer",
             chapters: [.init(title: "Start", html: "<p>marker-rt-first</p>"),
                        .init(title: "Ending", html: "<p>marker-rt-last</p>")]))
@@ -89,7 +116,7 @@ enum EpubImportChecks {
                      markers: ["marker-rt-first", "marker-rt-last"], cover: nil)
         print("PASS: native exported EPUB re-imports with both chapters readable in order")
 
-        let beforeFiles = try files(library), beforeCovers = try files(covers)
+        let beforeFiles = try files(library), beforeCovers = try files(covers), beforeRoot = try files(documents)
         let beforeCount = try ModelContext(store).fetchCount(FetchDescriptor<Entry>())
         var rejected = false
         do { _ = try EPUBBookImport.importPickedFile(at: root.appendingPathComponent("incomplete.epub"),
@@ -98,8 +125,8 @@ enum EpubImportChecks {
         try check(rejected, "Incomplete package reported success")
         let afterCount = try ModelContext(store).fetchCount(FetchDescriptor<Entry>())
         try check(afterCount == beforeCount, "Incomplete import left a database record")
-        let afterFiles = try files(library), afterCovers = try files(covers)
-        try check(afterFiles == beforeFiles && afterCovers == beforeCovers, "Incomplete import left book/cover files")
+        let afterFiles = try files(library), afterCovers = try files(covers), afterRoot = try files(documents)
+        try check(afterFiles == beforeFiles && afterCovers == beforeCovers && afterRoot == beforeRoot, "Incomplete import left book/cover files")
         print("PASS: incomplete EPUB leaves existing books intact and no orphaned book or cover")
     }
 }

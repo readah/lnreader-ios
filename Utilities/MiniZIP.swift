@@ -60,7 +60,10 @@ final class MiniZIP {
             let local = Int(data.u32(pos + 42)), mode = data.u32(pos + 38) >> 16
             guard flags & 0x0041 == 0, method == 0 || method == 8,
                   data.u16(pos + 34) == 0 else { throw Failure.unsupported }
-            guard [0, 0x4000, 0x8000].contains(mode & 0xf000) else { throw Failure.path }
+            let creator = data.u16(pos + 4) >> 8
+            if creator == 3 || creator == 19 {
+                guard [0, 0x4000, 0x8000].contains(mode & 0xf000) else { throw Failure.path }
+            }
             expanded += plain
             guard plain <= Self.memberLimit, expanded <= Self.expandedLimit else { throw Failure.limit }
             guard next <= end, nameEnd > nameStart, nameEnd - nameStart <= 4096,
@@ -82,7 +85,7 @@ final class MiniZIP {
     static func validMember(_ name: String) -> Bool {
         let raw = name.hasSuffix("/") ? String(name.dropLast()) : name
         let parts = raw.split(separator: "/", omittingEmptySubsequences: false)
-        return !raw.isEmpty && !raw.contains("\\") && !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        return !raw.isEmpty && raw.utf8.count <= 4096 && !raw.contains("\\") && !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             && !(parts.first?.contains(":") ?? true)
             && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && $0.utf8.count <= 255 }
     }
