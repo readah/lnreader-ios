@@ -21,6 +21,8 @@ jobs:
           persist-credentials: false
       - run: xcodebuild -version
       - run: plutil -lint LNReader.xcodeproj/project.pbxproj Info.plist
+      - run: python3 scripts/check-target.py
+      - run: python3 tests/ReleaseArchiveChecks.py
       - run: xcodebuild -resolvePackageDependencies -project LNReader.xcodeproj -scheme LNReader
       - run: ./scripts/build-ipa.sh release
   headless-checks:

@@ -40,6 +40,8 @@ jobs:
         id: v
         run: |
           VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -74,6 +76,8 @@ jobs:
         run: |
           V=${{ steps.v.outputs.version }}
           mv "LNReader-$V-unsigned.ipa" "LNReader-$V.ipa"
+          unzip -p "LNReader-$V.ipa" Payload/LNReader.app/Info.plist > "$RUNNER_TEMP/Packaged-Info.plist"
+          echo "minimum_os=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$RUNNER_TEMP/Packaged-Info.plist")" >> "$GITHUB_OUTPUT"
           echo "path=LNReader-$V.ipa" >> "$GITHUB_OUTPUT"
           echo "size=$(stat -f%z "LNReader-$V.ipa")" >> "$GITHUB_OUTPUT"
 
@@ -88,18 +92,19 @@ jobs:
 
       - name: Add the version to the source
         run: |
+          # main can advance while Xcode builds. Keep feed metadata bound to the released archive.
           git fetch origin main
           git checkout -B main origin/main
           V=${{ steps.v.outputs.version }}
           TAG=${{ steps.v.outputs.tag }}
-          jq --arg v "$V" --arg b "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)" \
-             --arg d "$(date -u +%Y-%m-%d)" --rawfile notes "$RUNNER_TEMP/notes.txt" \
+          jq --arg v "$V" --arg b "${{ steps.v.outputs.build }}" \
+             --arg os "${{ steps.ipa.outputs.minimum_os }}" --arg d "$(date -u +%Y-%m-%d)" --rawfile notes "$RUNNER_TEMP/notes.txt" \
              --arg url "https://github.com/${{ github.repository }}/releases/download/$TAG/LNReader-$V.ipa" \
              --argjson size "${{ steps.ipa.outputs.size }}" '
             .apps[0].versions |= ([{
               version: $v, buildVersion: $b, date: $d,
               localizedDescription: ($notes | rtrimstr("\n")),
-              downloadURL: $url, size: $size, minOSVersion: "26.0"
+              downloadURL: $url, size: $size, minOSVersion: $os
             }] + map(select(.version != $v)))' \
             altstore/apps.json > altstore/apps.json.new
           mv altstore/apps.json.new altstore/apps.json
