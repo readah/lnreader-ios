@@ -31,8 +31,8 @@ struct LibraryView: View {
     @GestureState private var isKindDragging = false
     @State private var resultDissolve = LibraryResultDissolve()
     @State private var searchText = ""
-    @State private var isSearchExpanded = false
-    @FocusState private var searchFocused: Bool
+    @Environment(\.noLiquidGlass) private var classic
+    private var pageSearch: AppPageSearch { AppPageSearch(text: $searchText, prompt: "Search library") }
     @State private var selectedCategory: Category?
     @AppStorage("general.defaultSortOrder") private var defaultSortOrder: SortOrder = .lastRead
     @AppStorage("general.defaultSortDirection") private var defaultSortDirection: SortDirection = .descending
@@ -79,14 +79,17 @@ struct LibraryView: View {
         AppNavigationStack(path: $navigationPath) {
             Group {
                 if libraryIsEmpty {
-                    emptyLibraryState
+                    ScrollView {
+                        if classic { pageSearch.field }
+                        emptyLibraryState.containerRelativeFrame(.vertical) { height, _ in
+                            max(0, height - (classic ? 52 : 0))
+                        }
+                    }
                 } else {
                     libraryPager
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                librarySearch
-            }
+            .appPageSearch(pageSearch)
             .appNavigationTitle("Library", onTitleVerticalSwipe: {
                 Haptics.shared.selection()
                 withAnimation(AppMotion.tabSwitch(reduceMotion: reduceMotion)) {
@@ -242,14 +245,6 @@ struct LibraryView: View {
         )
     }
 
-    // MARK: - Search
-
-    private var librarySearch: some View {
-        AppExpandableSearchBar(text: $searchText, prompt: "Search library")
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-    }
-
     // MARK: - Content
 
     /// Only the selected kind is built; the custom selector and the swipe both
@@ -353,7 +348,7 @@ struct LibraryView: View {
         let items = pageItems(for: kind)
 
         return ScrollView {
-
+            if classic { pageSearch.field }
             if !categories.isEmpty {
                 CategoryTabView(
                     categories: categories,

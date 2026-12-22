@@ -405,8 +405,8 @@ struct AppTabChrome: ViewModifier {
 
 /// Reserves bottom safe area inside each `AppNavigationStack` root and pushed
 /// destination for the overlaid tab bar (and any active update banner). Applying
-/// it inside the navigation stack ensures Forms, Lists, ScrollViews, and screen
-/// bottom insets like `AppExpandableSearchBar` always sit above the tab bar.
+/// it inside the navigation stack keeps scrolling content and bottom actions
+/// above the tab bar.
 struct AppTabBarBottomInset: ViewModifier {
     @Environment(\.classicTabBarHeight) private var tabBarHeight
 
