@@ -63,6 +63,21 @@ struct CoverPipelineChecks {
         precondition(requests == 1)
         precondition(disk.read(url)?.data == bytes)
 
+        // First hero frame is the already-drawn poster; the larger independent
+        // decode later takes precedence. Never borrow art from another URL/role.
+        let thumb = try await loader.image(for: url, maxPixelSize: CoverDecode.defaultMaxPixelSize)
+        let heroSize = CoverDecode.heroMaxPixelSize
+        precondition(ImageCache.displayImage(for: url, maxPixelSize: heroSize) === thumb)
+        precondition(ImageCache.cached(url, maxPixelSize: heroSize) == nil)
+        let different = URL(string: host + "/other-book")!
+        precondition(ImageCache.displayImage(for: different, maxPixelSize: heroSize) == nil)
+        precondition(ImageCache.displayImage(for: url, maxPixelSize: 320) == nil)
+        let hero = try await loader.image(for: url, maxPixelSize: heroSize)
+        precondition(ImageCache.displayImage(for: url, maxPixelSize: heroSize) === hero)
+        let afterHero = await transport.calls
+        precondition(afterHero == 1)
+        print("PASS: same-cover thumbnail paints first, hero refines without fetching, other books stay isolated")
+
         // After memory eviction a normal hit uses disk, not transport.
         ImageCache.shared.removeAllObjects()
         _ = try await loader.image(for: url, maxPixelSize: 101)

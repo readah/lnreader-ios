@@ -99,6 +99,15 @@ final class ImageCache {
         shared.object(forKey: key(for: url, maxPixelSize: maxPixelSize))
     }
 
+    /// A detail hero can display the exact decoded cover the user just tapped
+    /// immediately. This is a memory-only display fallback, never a pipeline hit:
+    /// the larger decode still runs, and thumbnail eviction never causes an extra fetch.
+    static func displayImage(for url: URL, maxPixelSize: Int) -> PlatformImage? {
+        if let exact = cached(url, maxPixelSize: maxPixelSize) { return exact }
+        guard maxPixelSize == CoverDecode.heroMaxPixelSize else { return nil }
+        return cached(url)
+    }
+
     static func store(_ image: PlatformImage, for url: URL, maxPixelSize: Int = CoverDecode.defaultMaxPixelSize) {
         shared.setObject(
             image,
@@ -333,7 +342,7 @@ struct CustomAsyncImage: View {
     /// A memory hit is known at construction, so a cell that scrolls back into
     /// view never renders the loading state first.
     private static func cachedPhase(for url: URL?, maxPixelSize: Int) -> AsyncImagePhase {
-        guard let url, let image = ImageCache.cached(url, maxPixelSize: maxPixelSize) else { return .empty }
+        guard let url, let image = ImageCache.displayImage(for: url, maxPixelSize: maxPixelSize) else { return .empty }
         return .success(Image(platformImage: image))
     }
 
@@ -349,7 +358,12 @@ struct CustomAsyncImage: View {
                     rendered = (key, .success(Image(platformImage: image)))
                 } catch {
                     guard !Task.isCancelled else { return }
-                    rendered = (key, .failure(error))
+                    // A failed refinement is not a reason to blank the thumbnail.
+                    if case .success(let image) = Self.cachedPhase(for: url, maxPixelSize: key.size) {
+                        rendered = (key, .success(image))
+                    } else {
+                        rendered = (key, .failure(error))
+                    }
                 }
             }
     }
