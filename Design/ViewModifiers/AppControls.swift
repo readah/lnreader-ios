@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Settings share the same cards in a full screen and in a classic sheet.
 /// Data-heavy lists keep List's reuse and editing behavior instead.
@@ -584,6 +585,106 @@ private struct AppSearchModifier: ViewModifier {
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
             }
         } else { content.searchable(text: $text, placement: placement, prompt: prompt) }
+    }
+}
+
+/// Page-owned query and submit action. Standard navigation owns its search
+/// drawer; classic hides that navigation bar, so the screen inserts `field`
+/// as the first row of its existing scroll container instead.
+struct AppPageSearch {
+    let text: Binding<String>
+    let prompt: String
+    var submit: () -> Void = {}
+
+    var field: some View {
+        ClassicPageSearchBar(search: self)
+            .padding(.horizontal, 8)
+            .accessibilityIdentifier("page-search-field")
+    }
+}
+
+extension View {
+    func appPageSearch(_ search: AppPageSearch) -> some View {
+        modifier(PageSearchModifier(search: search))
+    }
+}
+
+private struct PageSearchModifier: ViewModifier {
+    @Environment(\.noLiquidGlass) private var classic
+    let search: AppPageSearch
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if classic {
+            content
+        } else {
+            content
+                .searchable(text: search.text, placement: .navigationBarDrawer(displayMode: .automatic),
+                            prompt: Text(search.prompt))
+                .onSubmit(of: .search, search.submit)
+        }
+    }
+}
+
+/// Native input, clear control, Cancel, VoiceOver semantics and IME handling.
+/// Its owner supplies only the pre-existing page query; no private query copy.
+private struct ClassicPageSearchBar: UIViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let search: AppPageSearch
+
+    func makeCoordinator() -> Coordinator { Coordinator(search: search) }
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar()
+        bar.searchBarStyle = .minimal
+        bar.autocapitalizationType = .none
+        bar.autocorrectionType = .no
+        bar.returnKeyType = .search
+        bar.searchTextField.font = .preferredFont(forTextStyle: .body)
+        bar.searchTextField.adjustsFontForContentSizeCategory = true
+        bar.delegate = context.coordinator
+        return bar
+    }
+
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        context.coordinator.search = search
+        context.coordinator.reduceMotion = reduceMotion
+        bar.placeholder = search.prompt
+        bar.searchTextField.accessibilityLabel = search.prompt
+        // Do not replace a marked range while the user composes text.
+        if bar.text != search.text.wrappedValue, bar.searchTextField.markedTextRange == nil {
+            bar.text = search.text.wrappedValue
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let lineHeight = uiView.searchTextField.font?.lineHeight ?? 20
+        return CGSize(width: width, height: max(52, ceil(lineHeight) + 24))
+    }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        var search: AppPageSearch
+        var reduceMotion = false
+        init(search: AppPageSearch) { self.search = search }
+
+        func searchBar(_ bar: UISearchBar, textDidChange text: String) {
+            if search.text.wrappedValue != text { search.text.wrappedValue = text }
+        }
+        func searchBarTextDidBeginEditing(_ bar: UISearchBar) {
+            bar.setShowsCancelButton(true, animated: !reduceMotion)
+        }
+        func searchBarTextDidEndEditing(_ bar: UISearchBar) {
+            bar.setShowsCancelButton(false, animated: !reduceMotion)
+        }
+        func searchBarCancelButtonClicked(_ bar: UISearchBar) {
+            bar.text = ""
+            search.text.wrappedValue = ""
+            bar.resignFirstResponder()
+        }
+        func searchBarSearchButtonClicked(_ bar: UISearchBar) {
+            bar.resignFirstResponder()
+            search.submit()
+        }
     }
 }
 
