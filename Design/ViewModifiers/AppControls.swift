@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Settings share the same cards in a full screen and in a classic sheet.
 /// Data-heavy lists keep List's reuse and editing behavior instead.
@@ -587,110 +588,112 @@ private struct AppSearchModifier: ViewModifier {
     }
 }
 
-/// An overlay, not a refresh-control inset: it cannot pin or resize the grid
-/// while the independently owned update task publishes library changes.
-/// Expandable bottom-bar search shared by Library, Browse and History.
-/// Collapsed it is a trailing capsule; expanded it fills the inset and owns
-/// its focus, with a 44pt clear and close target. Both states share one
-/// geometry identity so the morph is smooth instead of a frame jump.
-struct AppExpandableSearchBar: View {
-    @Binding var text: String
+/// Page-owned query and submit action. Standard navigation owns its search
+/// drawer; classic hides that navigation bar, so the screen inserts `field`
+/// as the first row of its existing scroll container instead.
+struct AppPageSearch {
+    let text: Binding<String>
     let prompt: String
-    var onSearch: (() -> Void)? = nil
-    @State private var expanded = false
-    @FocusState private var focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var morph
+    var submit: () -> Void = {}
 
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            if expanded {
-                HStack(spacing: 0) {
-                    AppIcon(systemName: "magnifyingglass", size: 17, relativeTo: .body)
-                        .padding(.leading, 16)
-                        .padding(.trailing, 10)
-                        .accessibilityHidden(true)
-
-                    TextField(prompt, text: $text)
-                        .font(Typography.body)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($focused)
-                        .accessibilityLabel(prompt)
-                        .onSubmit {
-                            focused = false
-                            onSearch?()
-                        }
-
-                    if !text.isEmpty {
-                        Button {
-                            Haptics.shared.selection()
-                            text = ""
-                            // Refocus after the window tap recognizer's turn.
-                            DispatchQueue.main.async { focused = true }
-                        } label: {
-                            AppIcon(systemName: "xmark.circle.fill", size: 17, relativeTo: .body)
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
-                        }
-                        .accessibilityLabel("Clear search")
-                    }
-
-                    Button(action: collapse) {
-                        AppIcon(systemName: "chevron.down", size: 17, relativeTo: .body)
-                            .frame(width: 44, height: 44)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel("Close search")
-                    .accessibilityHint("Clears the search and shows the full list.")
-                }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .appGlassEffect(.regular, in: .capsule)
-                .matchedGeometryEffect(id: "expandableSearch", in: morph)
-            } else {
-                Button(action: expand) {
-                    AppLabel(prompt, systemName: "magnifyingglass", size: 17, relativeTo: .body)
-                        .font(Typography.body)
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 46)
-                        .contentShape(.capsule)
-                }
-                .accessibilityHint("Expands a search field to filter this screen.")
-                .appGlassEffect(.regular, in: .capsule)
-                .matchedGeometryEffect(id: "expandableSearch", in: morph)
-            }
-        }
-        .buttonStyle(AppPlainButtonStyle())
-        .foregroundStyle(.primary)
-        .animation(AppMotion.glassMorph(reduceMotion: reduceMotion), value: expanded)
-        .accessibilityAction(.escape, collapse)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.bottom, 8)
+    var field: some View {
+        ClassicPageSearchBar(search: self)
+            .padding(.horizontal, 8)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
+}
 
-    /// The capsule and the field it becomes share one tap, and that tap also reaches the app's
-    /// window-level keyboard-dismiss recognizer — it resigns whatever it finds focused. Taking
-    /// focus on the next main-queue turn puts the request after that recognizer's turn, which is
-    /// the same one the Clear button waits out, instead of racing it and losing the keyboard
-    /// every so often.
-    private func expand() {
-        Haptics.shared.selection()
-        withAnimation(AppMotion.glassMorph(reduceMotion: reduceMotion)) { expanded = true }
-        DispatchQueue.main.async { focused = true }
+extension View {
+    func appPageSearch(_ search: AppPageSearch) -> some View {
+        modifier(PageSearchModifier(search: search))
     }
+}
 
-    private func collapse() {
-        Haptics.shared.selection()
-        withAnimation(AppMotion.glassMorph(reduceMotion: reduceMotion)) {
-            text = ""
-            focused = false
-            expanded = false
+private struct PageSearchModifier: ViewModifier {
+    @Environment(\.noLiquidGlass) private var classic
+    let search: AppPageSearch
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if classic {
+            content
+        } else {
+            content
+                .searchable(text: search.text, placement: .navigationBarDrawer(displayMode: .automatic),
+                            prompt: Text(search.prompt))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onSubmit(of: .search, search.submit)
         }
     }
 }
 
+/// Native input, clear control, Cancel, VoiceOver semantics and IME handling.
+/// Its owner supplies only the pre-existing page query; no private query copy.
+private struct ClassicPageSearchBar: UIViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let search: AppPageSearch
+
+    func makeCoordinator() -> Coordinator { Coordinator(search: search) }
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar()
+        bar.searchBarStyle = .minimal
+        bar.autocapitalizationType = .none
+        bar.autocorrectionType = .no
+        bar.returnKeyType = .search
+        bar.searchTextField.font = .preferredFont(forTextStyle: .body)
+        bar.searchTextField.adjustsFontForContentSizeCategory = true
+        bar.searchTextField.accessibilityIdentifier = "page-search-field"
+        bar.delegate = context.coordinator
+        return bar
+    }
+
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        context.coordinator.search = search
+        context.coordinator.reduceMotion = reduceMotion
+        bar.placeholder = search.prompt
+        bar.searchTextField.accessibilityLabel = search.prompt
+        // Do not replace a marked range while the user composes text.
+        if bar.text != search.text.wrappedValue, bar.searchTextField.markedTextRange == nil {
+            bar.text = search.text.wrappedValue
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let lineHeight = uiView.searchTextField.font?.lineHeight ?? 20
+        return CGSize(width: width, height: max(52, ceil(lineHeight) + 24))
+    }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        var search: AppPageSearch
+        var reduceMotion = false
+        init(search: AppPageSearch) { self.search = search }
+
+        func searchBar(_ bar: UISearchBar, textDidChange text: String) {
+            if search.text.wrappedValue != text { search.text.wrappedValue = text }
+        }
+        func searchBarTextDidBeginEditing(_ bar: UISearchBar) {
+            bar.setShowsCancelButton(true, animated: !reduceMotion)
+        }
+        func searchBarTextDidEndEditing(_ bar: UISearchBar) {
+            bar.setShowsCancelButton(false, animated: !reduceMotion)
+        }
+        func searchBarCancelButtonClicked(_ bar: UISearchBar) {
+            bar.text = ""
+            search.text.wrappedValue = ""
+            bar.resignFirstResponder()
+        }
+        func searchBarSearchButtonClicked(_ bar: UISearchBar) {
+            bar.resignFirstResponder()
+            search.submit()
+        }
+    }
+}
+
+/// An overlay, not a refresh-control inset: the pull never resizes a live grid.
 private struct AppRefreshModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let enabled: Bool

@@ -169,6 +169,7 @@ private struct DownloadQueueRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Button {
+                Haptics.shared.selection()
                 if isActive { downloads.pause(item) } else { downloads.retry(item) }
             } label: { stateIcon.frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(AppPlainButtonStyle())
@@ -197,23 +198,15 @@ private struct DownloadQueueRow: View {
         }
     }
 
-    @ViewBuilder private var stateIcon: some View {
-        switch item.state {
-        case .downloading:
-            DownloadProgressRing(progress: progress).frame(width: 25, height: 25)
-        case .paused:
-            AppIcon(systemName: "pause.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(.primary)
-        case .failed:
-            AppIcon(systemName: "arrow.clockwise.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(AppTheme.warning)
-        default:
-            AppIcon(systemName: "ellipsis.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(.primary)
-        }
+    private var transferStatus: ChapterDownloadStatus {
+        .init(queueState: item.state, progress: item.state == .downloading ? progress : 0)
     }
+    private var stateIcon: some View { ChapterTransferGlyph(status: transferStatus) }
 
     private var status: String {
         switch item.state {
         case .queued: "Waiting"
-        case .downloading: progress > 0 ? "Downloading · \(Int(progress * 100))%" : "Downloading"
+        case .downloading: transferStatus.measuredFraction.map { "Downloading · \(Int($0 * 100))%" } ?? "Downloading"
         case .paused: "Paused"
         case .failed: item.error ?? "Failed"
         case .completed: "Downloaded"

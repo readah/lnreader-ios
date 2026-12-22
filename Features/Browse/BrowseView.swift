@@ -36,6 +36,8 @@ struct BrowseView: View {
 
     @AppStorage("browse.kind") private var kindRaw = BrowseKind.novels.rawValue
     @State private var searchText = ""
+    @Environment(\.noLiquidGlass) private var classic
+    private var pageSearch: AppPageSearch { AppPageSearch(text: $searchText, prompt: searchPrompt) }
     @State private var swipeInteraction = LibrarySwipeInteraction()
     @GestureState private var isKindDragging = false
     @State private var showDisplay = false
@@ -75,11 +77,7 @@ struct BrowseView: View {
             content
                 .appNavigationTitle("Browse")
                 .navigationBarTitleDisplayMode(.large)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    AppExpandableSearchBar(text: $searchText, prompt: searchPrompt)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                }
+                .appPageSearch(pageSearch)
                 .appToolbar { toolbarContent }
                 .appSheet(isPresented: $showDisplay) {
                     AppNavigationStack {
@@ -145,6 +143,7 @@ struct BrowseView: View {
     /// Search and catalogue selection stay together above one shared source list.
     private var content: some View {
         AppForm {
+            if classic { Section { pageSearch.field } }
             sourcesContent
         }
         // The band every row measures itself against while it scrolls.

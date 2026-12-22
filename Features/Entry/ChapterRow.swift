@@ -148,8 +148,9 @@ struct ChapterRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(chapter.name)
                         .font(Typography.body)
-                        .foregroundStyle(chapter.unread ? .primary : .secondary)
+                        .foregroundStyle(chapter.unread ? Color.primary : Color.secondary)
                         .lineLimit(2)
+                        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chapter.unread)
 
                     if hasMetadata {
                         HStack(spacing: 8) {
@@ -200,6 +201,17 @@ struct ChapterRow: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .overlay(alignment: .leading) {
+                // Fixed gutter, not another HStack column: long chapter titles keep their width.
+                // A mounted row draws/retracts its ink; newly mounted rows already have the
+                // correct model value. No onAppear pulse, delayed callback or replay on reuse.
+                ChapterInkStroke(arrow: 0, check: 1)
+                    .trim(from: 0, to: chapter.unread ? 0 : 1)
+                    .stroke(.secondary, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                    .frame(width: 15, height: 15)
+                    .opacity(chapter.unread || isSelecting ? 0 : 1)
+                    .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chapter.unread)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
                 leadingIndicator
                     .padding(.leading, 16)
             }
@@ -228,19 +240,29 @@ struct ChapterDownloadControl: View {
     private var item: DownloadItem? { downloads.storedItem(chapter.path, in: entry) }
 
     var body: some View {
-        Group {
-            if status == .none {
+        let state = status
+        // Keep the artwork independent of the Button → Menu identity change. The
+        // actual 44pt control handles hit-testing, VoiceOver and popup anchoring.
+        ZStack {
+            if state == .none {
                 Button {
                     Haptics.shared.impact(.light)
                     downloads.download(chapter.path, in: entry)
-                } label: { icon }
+                } label: { hitTarget }
+                    .buttonStyle(AppPlainButtonStyle())
+                    .accessibilityLabel(label(for: state))
             } else {
-                AppMenu { menuItems } label: { icon }
+                AppMenu { menuItems } label: { hitTarget }
+                    .accessibilityLabel(label(for: state))
             }
+            ChapterTransferGlyph(status: state)
+                .allowsHitTesting(false)
         }
         .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
-        .accessibilityLabel(label)
+    }
+
+    private var hitTarget: some View {
+        Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     @ViewBuilder private var menuItems: some View {
@@ -264,28 +286,11 @@ struct ChapterDownloadControl: View {
         }
     }
 
-    @ViewBuilder private var icon: some View {
-        switch status {
-        case .none:
-            AppIcon(systemName: "arrow.down.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(.primary)
-        case .queued:
-            AppIcon(systemName: "ellipsis.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(.primary)
-        case .paused:
-            AppIcon(systemName: "pause.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(.primary)
-        case .failed:
-            AppIcon(systemName: "exclamationmark.circle", size: 25, relativeTo: .body).font(.system(size: 25, weight: .light)).foregroundStyle(AppTheme.warning)
-        case .downloaded:
-            AppIcon(systemName: "checkmark.circle.fill", size: 25, relativeTo: .body).font(.system(size: 25)).foregroundStyle(.primary)
-        case .downloading(let progress):
-            DownloadProgressRing(progress: progress).frame(width: 25, height: 25)
-        }
-    }
-
-    private var label: String {
+    private func label(for status: ChapterDownloadStatus) -> String {
         switch status {
         case .none: "Download chapter"
         case .queued: "Download queued"
-        case .downloading(let progress): "Downloading, \(Int(progress * 100)) percent"
+        case .downloading: status.measuredFraction.map { "Downloading, \(Int($0 * 100)) percent" } ?? "Downloading"
         case .paused: "Download paused"
         case .failed: "Download failed"
         case .downloaded: "Downloaded"
@@ -293,23 +298,89 @@ struct ChapterDownloadControl: View {
     }
 }
 
-/// A ring that fills as pages arrive; a spinner while nothing has (novels have
-/// no page count to report).
-struct DownloadProgressRing: View {
-    let progress: Double
+/// The same three ink points form the bottom of the arrow and the final check.
+/// During a transfer the points gather at their common center; a reversed state
+/// simply changes their endpoints. No independent phase clocks or matched views.
+private struct ChapterInkStroke: Shape {
+    var arrow: CGFloat
+    var check: CGFloat
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(arrow, check) }
+        set { arrow = newValue.first; check = newValue.second }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        func point(_ ax: CGFloat, _ ay: CGFloat, _ cx: CGFloat, _ cy: CGFloat) -> CGPoint {
+            CGPoint(x: rect.midX + side * (ax * arrow + cx * check),
+                    y: rect.midY + side * (ay * arrow + cy * check))
+        }
+        return Path { p in
+            p.move(to: point(-0.16, 0.00, -0.25, 0.00))
+            p.addLine(to: point(0, 0.17, -0.075, 0.17))
+            p.addLine(to: point(0.16, 0.00, 0.25, -0.18))
+            if arrow > 0 {
+                p.move(to: point(0, -0.20, 0, 0))
+                p.addLine(to: point(0, 0.15, 0, 0))
+            }
+        }
+    }
+}
+
+/// One stationary 25pt face shared by the chapter row and the Downloads queue.
+/// Only actual changes to the transfer phase or measured page count can animate.
+struct ChapterTransferGlyph: View {
+    let status: ChapterDownloadStatus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(IconPack.storageKey) private var iconPack = IconPack.swiftIcons.rawValue
+
+    private var phase: ChapterDownloadStatus.Phase { status.phase }
+    private var themed: Bool { iconPack != IconPack.swiftIcons.rawValue }
+    private var ink: Color { phase == .failed ? AppTheme.warning : .primary }
 
     var body: some View {
         ZStack {
-            Circle().stroke(.quaternary, lineWidth: 2.5)
-            if progress > 0 {
-                Circle()
-                    .trim(from: 0, to: min(progress, 1))
-                    .stroke(.primary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                AppIcon(systemName: "stop.fill", size: 8, relativeTo: .body).font(.system(size: 8)).foregroundStyle(.primary)
-            } else {
-                ProgressView().controlSize(.small)
+            // One rim stays centered when a button becomes a menu or a download
+            // becomes a check. Reduce Motion shows the same truthful steady states.
+            Circle().inset(by: 1.5)
+                .stroke(ink.opacity(phase == .transferring ? 0.22 : 0.78), lineWidth: 1.6)
+            Circle().inset(by: 1.5)
+                .trim(from: 0, to: phase == .complete ? 1 : (status.measuredFraction ?? 0))
+                .stroke(ink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .opacity(phase == .complete || (phase == .transferring && status.measuredFraction != nil) ? 1 : 0)
+                .animation(reduceMotion ? nil : .linear(duration: 0.12), value: status.measuredFraction)
+            if !themed {
+                ChapterInkStroke(arrow: phase == .available ? 1 : 0, check: phase == .complete ? 1 : 0)
+                    .stroke(ink, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    .opacity(phase == .available || phase == .complete ? 1 : 0)
             }
+            if let symbol {
+                AppIcon(systemName: symbol, size: 12, relativeTo: .body)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ink)
+                    .id(symbol)
+                    .transition(reduceMotion ? .identity : .scale(scale: 0.84).combined(with: .opacity))
+            }
+        }
+        .frame(width: 25, height: 25)
+        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: phase)
+        .transaction { transaction in
+            // Do not inherit list insertion/reordering animations on fresh cells.
+            transaction.animation = nil
+            if reduceMotion { transaction.disablesAnimations = true }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var symbol: String? {
+        switch phase {
+        case .available: themed ? "arrow.down.circle" : nil
+        case .queued: "ellipsis"
+        case .transferring: "arrow.down.to.line"
+        case .paused: "pause.fill"
+        case .failed: "exclamationmark"
+        case .complete: themed ? "checkmark" : nil
         }
     }
 }
@@ -588,8 +659,12 @@ struct ChapterSelectionToolbar: ViewModifier {
 
     private func setRead(_ read: Bool) {
         let twins = entry.map(ChapterTwins.hasTwins) ?? false
-        for chapter in picked { apply(read: read, to: chapter, twins: twins) }
-        if read { ChapterDownloadManager.shared.chaptersMarkedRead(picked) }
+        let chapters = picked
+        // A single quiet cue for the explicit bulk action, never a haptic per
+        // row or on a background sync/scroll that happens to reveal a read item.
+        if chapters.contains(where: { $0.read != read }) { Haptics.shared.impact(.soft, intensity: 0.55) }
+        for chapter in chapters { apply(read: read, to: chapter, twins: twins) }
+        if read { ChapterDownloadManager.shared.chaptersMarkedRead(chapters) }
         finish()
     }
 

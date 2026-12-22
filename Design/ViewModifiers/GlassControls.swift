@@ -87,7 +87,7 @@ struct GlassMenuButton<Content: View>: View {
 
 /// One tappable segment of a capsule: an icon on a fixed height, with the same
 /// horizontal inset everywhere so two segments read as equal.
-private struct GlassSegment: View {
+struct GlassSegment: View {
     let symbol: String
     let label: String
     var enabled = true
@@ -110,7 +110,7 @@ private struct GlassSegment: View {
 
 /// The hairline between two segments. Decorative, so it stays out of the
 /// accessibility tree.
-private struct GlassSegmentDivider: View {
+struct GlassSegmentDivider: View {
     var body: some View {
         Rectangle()
             .fill(.separator)

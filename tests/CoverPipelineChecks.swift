@@ -26,6 +26,30 @@ private actor Transport {
 @main
 struct CoverPipelineChecks {
     static func main() async throws {
+        // Portrait, landscape and square artwork: the zoom maps the same image
+        // pixels at the same uniform scale on both axes; the frame isn't stretched.
+        let heroFrame = CGRect(x: 10, y: 80, width: 390, height: 520)
+        for image in [CGSize(width: 600, height: 900), CGSize(width: 1200, height: 600), CGSize(width: 300, height: 300)] {
+            for tile in [CGSize(width: 60, height: 86), CGSize(width: 160, height: 228), CGSize(width: 65, height: 97.5)] {
+                let r = CoverCrop.alignmentRect(image: image, source: tile, hero: heroFrame)!
+                precondition(abs(r.width / tile.width - r.height / tile.height) < 0.000001)
+                precondition(abs(r.midX - heroFrame.midX) < 0.000001 && abs(r.midY - heroFrame.midY) < 0.000001)
+                let start = max(tile.width / image.width, tile.height / image.height)
+                let end = max(heroFrame.width / image.width, heroFrame.height / image.height)
+                precondition(abs(start * r.width / tile.width - end) < 0.000001)
+            }
+        }
+        precondition(CoverCrop.alignmentRect(image: .zero, source: CGSize(width: 60, height: 86), hero: heroFrame) == nil)
+        let tapped = UUID(), otherTile = UUID()
+        precondition(CoverTileID(tile: tapped, artwork: "a") != CoverTileID(tile: otherTile, artwork: "a"))
+        precondition(CoverTileID(tile: tapped, artwork: "a") != CoverTileID(tile: tapped, artwork: "b"))
+        precondition(CoverTileID(tile: tapped, artwork: "a") == CoverTileID(tile: tapped, artwork: "a"))
+        let visible = CGRect(x: 0, y: 100, width: 390, height: 600)
+        precondition(CoverCrop.fullyVisible(CGRect(x: 20, y: 110, width: 60, height: 86), within: visible))
+        precondition(!CoverCrop.fullyVisible(CGRect(x: 20, y: 90, width: 60, height: 86), within: visible))
+        precondition(!CoverCrop.fullyVisible(CGRect(x: 0, y: 710, width: 60, height: 86), within: visible))
+        precondition(!CoverCrop.fullyVisible(.zero, within: visible))
+        print("PASS: thumbnail-to-hero crop alignment stays uniform for all nine aspect combinations")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let pixels = CGContext(data: nil, width: 400, height: 600, bitsPerComponent: 8,
@@ -62,6 +86,21 @@ struct CoverPipelineChecks {
         let requests = await transport.calls
         precondition(requests == 1)
         precondition(disk.read(url)?.data == bytes)
+
+        // First hero frame is the already-drawn poster; the larger independent
+        // decode later takes precedence. Never borrow art from another URL/role.
+        let thumb = try await loader.image(for: url, maxPixelSize: CoverDecode.defaultMaxPixelSize)
+        let heroSize = CoverDecode.heroMaxPixelSize
+        precondition(ImageCache.displayImage(for: url, maxPixelSize: heroSize) === thumb)
+        precondition(ImageCache.cached(url, maxPixelSize: heroSize) == nil)
+        let different = URL(string: host + "/other-book")!
+        precondition(ImageCache.displayImage(for: different, maxPixelSize: heroSize) == nil)
+        precondition(ImageCache.displayImage(for: url, maxPixelSize: 320) == nil)
+        let hero = try await loader.image(for: url, maxPixelSize: heroSize)
+        precondition(ImageCache.displayImage(for: url, maxPixelSize: heroSize) === hero)
+        let afterHero = await transport.calls
+        precondition(afterHero == 1)
+        print("PASS: same-cover thumbnail paints first, hero refines without fetching, other books stay isolated")
 
         // After memory eviction a normal hit uses disk, not transport.
         ImageCache.shared.removeAllObjects()

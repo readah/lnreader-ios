@@ -24,6 +24,7 @@ struct EntryDetailView: View {
     /// Source-side entry, when opened from browse/search.
     let sourceEntry: SourceEntry?
     let sourceKey: String
+    let coverFlight: BookCoverFlight?
     /// Swap this screen for another entry, supplied by the stack that pushed it.
     /// `nil` where there is nothing to swap (a browse result).
     let onReplace: ((Entry) -> Void)?
@@ -109,7 +110,8 @@ struct EntryDetailView: View {
     ///   showing the new one *in its place* keeps Back pointing at the library
     ///   instead of at a book that is no longer in it. A stack that does not pass
     ///   one gets the old behaviour, a plain pop.
-    init(entry: Entry, onReplace: ((Entry) -> Void)? = nil) {
+    init(entry: Entry, coverFlight: BookCoverFlight? = nil, onReplace: ((Entry) -> Void)? = nil) {
+        self.coverFlight = coverFlight
         self.entry = entry
         self.sourceEntry = nil
         self.sourceKey = entry.sourceKey
@@ -121,7 +123,8 @@ struct EntryDetailView: View {
     }
 
     /// View an entry discovered from browse/search.
-    init(sourceEntry: SourceEntry) {
+    init(sourceEntry: SourceEntry, coverFlight: BookCoverFlight? = nil) {
+        self.coverFlight = coverFlight
         self.entry = nil
         self.sourceEntry = sourceEntry
         self.sourceKey = sourceEntry.sourceKey
@@ -145,6 +148,7 @@ struct EntryDetailView: View {
                     author: displayAuthor,
                     artist: localEntry?.displayArtist ?? details?.artist,
                     cover: displayCover,
+                    tappedCover: coverFlight,
                     status: localEntry?.status ?? details?.status ?? .unknown,
                     source: sourceName,
                     hasStartedReading: hasStartedReading,
@@ -166,6 +170,7 @@ struct EntryDetailView: View {
                         onAudio: { showAudioDownloads = true }
                     )
                 }
+                .background { BookHeroAnchor() }
                 .padding(.bottom, 16)
 
                 if isLoading && localEntry == nil {
@@ -351,6 +356,7 @@ struct EntryDetailView: View {
         } message: {
             Text(exportError ?? "")
         }
+        .modifier(BookCoverZoom(flight: coverFlight, artwork: displayCover))
     }
 
     // MARK: - Fetch status
@@ -864,21 +870,17 @@ struct EntryDetailView: View {
             let fetchedDetails = try await pendingDetails
             let chapters = try await pendingChapters
 
+            if let localEntry {
+                // This is a single-book commit, not a batched library update.
+                // Publish fresh UI data only after the off-main save succeeds;
+                // the existing catch below keeps failed refreshes retryable.
+                let merger = LibraryUpdateMerger(container: modelContext.container)
+                try await merger.updateOne(id: localEntry.persistentModelID, details: fetchedDetails, chapters: chapters)
+            }
             details = fetchedDetails
-            // The boundary: a source may list newest-first, `sourceOrder` may not.
+            // The boundary: a source may list newest-first, sourceOrder may not.
             sourceChapters = ChapterOrder.normalized(chapters)
             fetchedAt = .now
-            if let localEntry {
-                // Merging walks every stored chapter and writes the new ones, so it
-                // runs on the merger's own context, not the main one. The chapter
-                // list below is read from a background context too, after the save.
-                let job = UpdateJob(
-                    id: localEntry.persistentModelID, sourceKey: localEntry.sourceKey, url: localEntry.url,
-                    kind: localEntry.kind, title: localEntry.title, sourceName: source.name)
-                let merger = LibraryUpdateMerger(container: modelContext.container)
-                _ = await merger.merge(UpdateResult(job: job, details: fetchedDetails, chapters: chapters, error: nil))
-                await merger.flush()
-            }
             isLoading = false
             refreshChapters()
         } catch {
@@ -1025,7 +1027,7 @@ struct EntryDetailScrollView<Content: View>: View {
                 // A cleared filter rebuilds the rows first; scroll once they exist.
                 Task { @MainActor in
                     await Task.yield()
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
+                    withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
                         proxy.scrollTo(request.id, anchor: .center)
                     }
                     try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 350))

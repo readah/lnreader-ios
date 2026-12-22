@@ -30,12 +30,12 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
         let highlightColorHex: String
         let highlightOpacity: Double
         let justifyText: Bool
-        var onTap: (() -> Void)? = nil
+        var onTap: ((ReaderChromeOrigin?) -> Void)? = nil
         var onParagraphTap: ((Int) -> Void)? = nil
 
         class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate {
             var parent: ReaderContent?
-            var onTap: (() -> Void)?
+            var onTap: ((ReaderChromeOrigin?) -> Void)?
             var onParagraphTap: ((Int) -> Void)?
             weak var bridge: ReaderContentBridge?
             
@@ -64,7 +64,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             private var detents = ScrollDetents()
             private var edgeBump = ScrollEdgeBump()
 
-            init(onTap: (() -> Void)?, bridge: ReaderContentBridge?) {
+            init(onTap: ((ReaderChromeOrigin?) -> Void)?, bridge: ReaderContentBridge?) {
                 self.onTap = onTap
                 self.bridge = bridge
             }
@@ -193,8 +193,9 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                           let errorBody = message.body as? String {
                     readerLog.error("JavaScript error: \(errorBody, privacy: .public)")
                 } else if message.name == "toggleControls" {
+                    let origin = ReaderChromeOrigin(message: message.body)
                     DispatchQueue.main.async { [weak self] in
-                        self?.onTap?()
+                        self?.onTap?(origin)
                     }
                 }
             }
@@ -472,7 +473,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
         let highlightColorHex: String
         let highlightOpacity: Double
         let justifyText: Bool
-        var onTap: (() -> Void)? = nil
+        var onTap: ((ReaderChromeOrigin?) -> Void)? = nil
         var onParagraphTap: ((Int) -> Void)? = nil
 
         class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -497,7 +498,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             var loadedJustifyText: Bool?
             weak var bridge: ReaderContentBridge?
             var onParagraphTap: ((Int) -> Void)?
-            var onTap: (() -> Void)?
+            var onTap: ((ReaderChromeOrigin?) -> Void)?
             var parent: ReaderContent?
 
             func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -518,8 +519,9 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                         self?.bridge?.onParagraphScroll(body)
                     }
                 } else if message.name == "toggleControls" {
+                    let origin = ReaderChromeOrigin(message: message.body)
                     DispatchQueue.main.async { [weak self] in
-                        self?.onTap?()
+                        self?.onTap?(origin)
                     }
                 }
             }

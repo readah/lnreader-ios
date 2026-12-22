@@ -214,7 +214,7 @@ private struct NativeCommentThread: View {
             cell(comment)
             if !replies.isEmpty {
                 Button {
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) { expanded.toggle() }
+                    withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) { expanded.toggle() }
                 } label: {
                     AppLabel(expanded ? "Hide replies" : "\(replies.count) replies", systemName: expanded ? "chevron.up" : "bubble.left.and.bubble.right", size: 15, relativeTo: .subheadline)
                         .font(.subheadline.weight(.medium))

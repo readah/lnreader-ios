@@ -75,6 +75,33 @@ enum CoverDecode {
     }
 }
 
+/// The same URL can appear in two cells; a recycled cell can show a different
+/// cover. A return flight must match *both* the original tile and its artwork.
+struct CoverTileID: Hashable {
+    let tile: UUID
+    let artwork: String
+}
+
+/// The source and hero both use a centred aspect-fill crop. Map the exact
+/// source crop into the hero's coordinate space using a *single* uniform scale.
+enum CoverCrop {
+    // Tolerate one point of subpixel rounding but don't fly a clipped or
+    // vanished tile. Scroll insets and ancestor clips are supplied by the UI.
+    static func fullyVisible(_ rect: CGRect, within viewport: CGRect) -> Bool {
+        !rect.isEmpty && !viewport.isEmpty && viewport.insetBy(dx: -1, dy: -1).contains(rect)
+    }
+
+    static func alignmentRect(image: CGSize, source: CGSize, hero: CGRect) -> CGRect? {
+        guard [image.width, image.height, source.width, source.height, hero.width, hero.height]
+            .allSatisfy({ $0.isFinite && $0 > 0 }), hero.midX.isFinite, hero.midY.isFinite else { return nil }
+        let thumbnailScale = max(source.width / image.width, source.height / image.height)
+        let heroScale = max(hero.width / image.width, hero.height / image.height)
+        let scale = heroScale / thumbnailScale
+        let w = source.width * scale, h = source.height * scale
+        return CGRect(x: hero.midX - w / 2, y: hero.midY - h / 2, width: w, height: h)
+    }
+}
+
 /// Simple in-memory cache to prevent redundant image downloads.
 ///
 /// Keyed by URL *and* decoded size: the hero asks for 1800 px where a grid
@@ -97,6 +124,15 @@ final class ImageCache {
 
     static func cached(_ url: URL, maxPixelSize: Int = CoverDecode.defaultMaxPixelSize) -> PlatformImage? {
         shared.object(forKey: key(for: url, maxPixelSize: maxPixelSize))
+    }
+
+    /// A detail hero can display the exact decoded cover the user just tapped
+    /// immediately. This is a memory-only display fallback, never a pipeline hit:
+    /// the larger decode still runs, and thumbnail eviction never causes an extra fetch.
+    static func displayImage(for url: URL, maxPixelSize: Int) -> PlatformImage? {
+        if let exact = cached(url, maxPixelSize: maxPixelSize) { return exact }
+        guard maxPixelSize == CoverDecode.heroMaxPixelSize else { return nil }
+        return cached(url)
     }
 
     static func store(_ image: PlatformImage, for url: URL, maxPixelSize: Int = CoverDecode.defaultMaxPixelSize) {
@@ -333,7 +369,7 @@ struct CustomAsyncImage: View {
     /// A memory hit is known at construction, so a cell that scrolls back into
     /// view never renders the loading state first.
     private static func cachedPhase(for url: URL?, maxPixelSize: Int) -> AsyncImagePhase {
-        guard let url, let image = ImageCache.cached(url, maxPixelSize: maxPixelSize) else { return .empty }
+        guard let url, let image = ImageCache.displayImage(for: url, maxPixelSize: maxPixelSize) else { return .empty }
         return .success(Image(platformImage: image))
     }
 
@@ -349,7 +385,12 @@ struct CustomAsyncImage: View {
                     rendered = (key, .success(Image(platformImage: image)))
                 } catch {
                     guard !Task.isCancelled else { return }
-                    rendered = (key, .failure(error))
+                    // A failed refinement is not a reason to blank the thumbnail.
+                    if case .success(let image) = Self.cachedPhase(for: url, maxPixelSize: key.size) {
+                        rendered = (key, .success(image))
+                    } else {
+                        rendered = (key, .failure(error))
+                    }
                 }
             }
     }

@@ -61,8 +61,19 @@ enum ReaderDim {
 }
 
 enum AppMotion {
+    // Text-bearing surfaces should approach their destination without crossing
+    // it. Keep the durations semantic; tiny controls and live finger tracking
+    // deliberately use their own more responsive springs below.
+    static func surfaceSpring(duration: TimeInterval) -> Spring {
+        Spring(duration: duration, bounce: -0.12)
+    }
+
+    static func layoutSettle(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .spring(surfaceSpring(duration: 0.30))
+    }
+
     static func onboardingPage(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .spring(response: 0.56, dampingFraction: 0.88)
+        reduceMotion ? nil : .spring(surfaceSpring(duration: 0.56))
     }
 
     static func onboardingControl(reduceMotion: Bool) -> Animation? {
@@ -103,7 +114,7 @@ enum AppMotion {
     static func pageSticky(speed: Double, distance: Double, reduceMotion: Bool) -> Animation? {
         guard !reduceMotion else { return nil }
         let fraction = min(1, max(0, abs(speed) / max(1, distance)))
-        return .interpolatingSpring(stiffness: 300, damping: 34, initialVelocity: fraction)
+        return .interpolatingSpring(surfaceSpring(duration: 0.36), initialVelocity: fraction)
     }
 
     /// The Minimal Mode page arriving on a swipe or a menu pick: it glides in
@@ -113,7 +124,7 @@ enum AppMotion {
     /// Reduce Motion keeps the exchange in place and fades instead: no offset,
     /// no blur, just a quick crossfade.
     static func pageReveal(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.12)
+        reduceMotion ? .easeOut(duration: 0.18) : .spring(surfaceSpring(duration: 0.42))
     }
 
     /// The page that left clears slightly faster than the incoming spring

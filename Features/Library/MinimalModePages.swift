@@ -298,19 +298,12 @@ struct MinimalModeView: View {
                 // Only the stack moves — the wash behind it stays put.
                 .offset(y: -safeTop)
 
-                // The bar and the toast sit above the stack and never move, so
+                // The bar sits above the stack and never moves, so
                 // a swipe changes the page behind them. A pushed book covers
                 // the page it came from, so the chrome steps out of its way.
                 if !pager.isPagePushed {
                     VStack(spacing: 10) {
                         Spacer(minLength: 0)
-                        if let tone = updateToast {
-                            MinimalUpdateToast(tone: tone) {
-                                libraryManager.dismissUpdateSummary()
-                            }
-                            .appReveal(edge: .bottom)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        }
                         MinimalLibraryBar(
                             resumeCoverURL: resumeEntry?.displayThumbnailURL,
                             canResume: resumeEntry != nil,
@@ -326,7 +319,6 @@ struct MinimalModeView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: updateToast)
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: pager.isPagePushed)
         }
         .environment(pager)
@@ -383,16 +375,6 @@ struct MinimalModeView: View {
 
     /// The book the resume chip offers.
     private var resumeEntry: Entry? { recent.first }
-
-    /// Only a finished run says anything, and only when there is something to
-    /// say. A toast with a count, not a card with a list: the chapters
-    /// themselves live on the Updates page, one swipe away.
-    private var updateToast: MinimalUpdateToast.Tone? {
-        guard let progress = libraryManager.updateProgress, progress.isFinished else { return nil }
-        if progress.newChapters > 0 { return .chapters(progress.newChapters) }
-        if !progress.failures.isEmpty { return .trouble(progress.failures.count) }
-        return nil
-    }
 
     /// The bar is on every page, so searching from Updates or History goes to
     /// the shelf first — otherwise the field would open out of sight.
@@ -1295,7 +1277,7 @@ struct MinimalHistoryPage: View {
 
     private func toggle(_ run: HistoryRun) {
         Haptics.shared.impact(.light, intensity: 0.8)
-        withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
+        withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
             if expandedRuns.remove(run.id) == nil { expandedRuns.insert(run.id) }
         }
     }
@@ -1419,86 +1401,5 @@ private struct ResumeChipSkin: ViewModifier {
         } else {
             content.appGlassEffect(.clear.interactive(), in: .capsule)
         }
-    }
-}
-
-// MARK: - Update toast
-
-/// The only thing Minimal Mode says about an update: a count, in a colour, for
-/// a moment. It appears when a run finishes — never while it is running, the
-/// bar's spinner owns that — and tapping or flicking it sideways clears it.
-private struct MinimalUpdateToast: View {
-    enum Tone: Equatable {
-        case chapters(Int)
-        case trouble(Int)
-
-        var text: String {
-            switch self {
-            case .chapters(let count): "\(count) new \(count == 1 ? "chapter" : "chapters")"
-            case .trouble(let count): "\(count) \(count == 1 ? "title" : "titles") failed"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .chapters: "sparkles"
-            case .trouble: "exclamationmark.triangle"
-            }
-        }
-
-        var tint: Color {
-            switch self {
-            case .chapters: AppTheme.accent
-            case .trouble: AppTheme.warning
-            }
-        }
-    }
-
-    let tone: Tone
-    let onDismiss: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var dragX: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 8) {
-            AppIcon(systemName: tone.symbol, size: 14)
-                .foregroundStyle(tone.tint)
-            Text(tone.text)
-                .font(Typography.caption.weight(.semibold))
-                .foregroundStyle(.white)
-            AppIcon(systemName: "xmark", size: 9)
-                .foregroundStyle(.white.opacity(0.4))
-                .padding(.leading, 2)
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 10)
-        .appGlassEffect(.regular.tint(tone.tint.opacity(0.28)).interactive(), in: .capsule)
-        .contentShape(.capsule)
-        // A sideways flick carries it off; a shorter one springs back. Vertical
-        // movement is the pager's, never the toast's.
-        .offset(x: dragX)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: dragX)
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .updating($dragX) { value, current, _ in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    current = value.translation.width
-                }
-                .onEnded { value in
-                    guard abs(value.translation.width) > 60,
-                          abs(value.translation.width) > abs(value.translation.height) else { return }
-                    dismiss()
-                }
-        )
-        .onTapGesture(perform: dismiss)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(tone.text)
-        .accessibilityHint("Double tap to dismiss")
-    }
-
-    private func dismiss() {
-        Haptics.shared.selection()
-        onDismiss()
     }
 }

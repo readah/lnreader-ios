@@ -39,8 +39,8 @@ compile_and_run_plain() {
 # The checks that take no arguments, in dependency order: the cheap layers
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
-reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup tts-contracts \
-sync migration cover-art continued-tasks cover-pipeline"
+reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export epub-import mihon-backup tts-contracts \
+sync migration cover-art continued-tasks cover-pipeline source-search surface-motion"
 
 usage() {
   cat <<'USAGE'
@@ -51,8 +51,8 @@ all                run every check that takes no arguments
 <check>            run one check
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
-        reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup
-        tts-contracts sync migration cover-art continued-tasks cover-pipeline native-comments player
+        reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export epub-import mihon-backup
+        tts-contracts sync migration cover-art continued-tasks cover-pipeline source-search surface-motion native-comments player
 
 Checks needing setup, not part of `all`:
   sync-network      needs LNREADER_SYNC_TEST_URL pointing at a disposable backend on 127.0.0.1
@@ -65,8 +65,17 @@ USAGE
 
 run() {
   case "$1" in
+    surface-motion)
+      compile_and_run_plain surface-motion Features/Reader/ReaderAppearance.swift tests/SurfaceMotionChecks.swift
+      ;;
+    source-search)
+      compile_and_run_plain source-search Features/Browse/SourceListingRequest.swift tests/SourceListingRequestChecks.swift
+      ;;
     continued-tasks)
       compile_and_run continued-tasks Services/ContinuedTaskRegistry.swift tests/ContinuedTaskRegistryChecks.swift
+      ;;
+    filter-viewport)
+      compile_and_run_plain filter-viewport Features/Library/LibraryResultDissolve.swift tests/LibraryResultViewportChecks.swift
       ;;
     navigation)
       compile_and_run_plain navigation Models/ReadingNavigation.swift tests/NavigationContractChecks.swift
@@ -111,6 +120,7 @@ run() {
       ;;
     chapter-sync)
       compile_and_run chapter-sync \
+        Models/LibraryUpdateProgress.swift \
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
@@ -283,6 +293,27 @@ run() {
         Services/OfflineChapters.swift \
         tests/OfflineLibraryChecks.swift
       ;;
+    epub-import)
+      compile_and_run epub-import \
+        Models/Schema/ContentKind.swift \
+        Models/Schema/EntryStatus.swift \
+        Models/Schema/UpdateStrategy.swift \
+        Models/Schema/DownloadState.swift \
+        Models/Schema/SchemaV1.swift \
+        Models/Schema/SchemaV2.swift \
+        Models/Schema/SchemaV3.swift \
+        Models/Schema/SchemaV4.swift \
+        Models/UserProfile.swift \
+        Services/Sources/SourceKey.swift \
+        Services/Sources/SourceModels.swift \
+        Services/ChapterOrder.swift \
+        Services/OfflineChapters.swift \
+        Services/EpubExporter.swift \
+        Utilities/MiniZIP.swift \
+        Services/EPUBBookImport.swift \
+        Utilities/TinyXMLParser.swift \
+        tests/EpubImportChecks.swift
+      ;;
     epub-export)
       compile_and_run epub-export \
         Models/Schema/ContentKind.swift \
@@ -333,6 +364,7 @@ run() {
         Features/Reader/ReaderHighlight.swift \
         Features/Reader/ReaderTTSJavaScript.swift \
         Features/Reader/ReaderContentBridge.swift \
+        Features/Reader/ReaderChromeState.swift \
         Services/TTSChapterSource.swift \
         tests/TTSContractChecks.swift
       ;;

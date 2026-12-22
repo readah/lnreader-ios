@@ -1,75 +1,76 @@
 import Foundation
 
-/// A simple node representing an XML element with attributes, text value, and children.
+/// EPUB chooses vocabularies by namespace URI, not a particular prefix.
 final class XMLNode {
     let name: String
+    let namespace: String
     let attributes: [String: String]
-    var value: String = ""
+    var value = ""
     var children: [XMLNode] = []
-    
-    init(name: String, attributes: [String: String]) {
+
+    init(name: String, namespace: String, attributes: [String: String]) {
         self.name = name
+        self.namespace = namespace
         self.attributes = attributes
     }
-    
-    func child(named name: String) -> XMLNode? {
-        children.first { $0.name.lowercased() == name.lowercased() }
-    }
-    
+
+    func child(named name: String) -> XMLNode? { children(named: name).first }
     func children(named name: String) -> [XMLNode] {
-        children.filter { $0.name.lowercased() == name.lowercased() }
+        let local = name.split(separator: ":").last.map(String.init) ?? name
+        return children.filter { $0.name.caseInsensitiveCompare(local) == .orderedSame }
+    }
+
+    func descendants(named local: String) -> [XMLNode] {
+        var result: [XMLNode] = []
+        func visit(_ node: XMLNode) {
+            if node.name.caseInsensitiveCompare(local) == .orderedSame { result.append(node) }
+            for child in node.children { visit(child) }
+        }
+        visit(self)
+        return result
+    }
+
+    // Metadata/TOC labels can contain spans, CDATA and split character events.
+    // Do not keep a second copy of a whole chapter at every depth.
+    fileprivate func append(_ text: String) {
+        let available = 4096 - value.utf8.count
+        if available > 0 { value += String(text.prefix(available)) }
     }
 }
 
-/// A lightweight XML parser delegate that parses files into a tree of XMLNodes.
-final class TinyXMLParser: NSObject, XMLParserDelegate {
+private final class TinyXMLParser: NSObject, XMLParserDelegate {
     var root: XMLNode?
     private var stack: [XMLNode] = []
-    private var currentValue = ""
-    
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        let node = XMLNode(name: elementName, attributes: attributeDict)
-        if let parent = stack.last {
-            parent.children.append(node)
-        } else {
-            root = node
-        }
+    private var nodes = 0
+    private(set) var rejected = false
+    private func reject(_ parser: XMLParser) { rejected = true; parser.abortParsing() }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                qualifiedName: String?, attributes: [String: String] = [:]) {
+        nodes += 1
+        guard stack.count < 96, nodes <= 100_000 else { reject(parser); return }
+        let node = XMLNode(name: name, namespace: namespaceURI ?? "", attributes: attributes)
+        if let parent = stack.last { parent.children.append(node) } else { root = node }
         stack.append(node)
-        currentValue = ""
     }
-    
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName: String?
-    ) {
-        if let last = stack.last {
-            // Trim whitespace and newlines from element text
-            last.value = currentValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if !stack.isEmpty {
-            stack.removeLast()
-        }
-        currentValue = ""
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        guard let node = stack.popLast() else { return }
+        stack.last?.append(node.value)
+        node.value = node.value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        currentValue += string
-    }
+    func parser(_ parser: XMLParser, foundCharacters text: String) { stack.last?.append(text) }
+    func parser(_ parser: XMLParser, foundCDATA data: Data) { stack.last?.append(String(decoding: data, as: UTF8.self)) }
+    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) { reject(parser) }
 }
 
-/// Convenience helper to parse XML data into an XMLNode tree.
 func parseXML(data: Data) -> XMLNode? {
-    let parser = XMLParser(data: data)
-    let delegate = TinyXMLParser()
+    guard data.count <= 16 * 1024 * 1024 else { return nil }
+    let parser = XMLParser(data: data), delegate = TinyXMLParser()
     parser.delegate = delegate
-    guard parser.parse() else { return nil }
+    parser.shouldProcessNamespaces = true
+    parser.shouldResolveExternalEntities = false
+    parser.externalEntityResolvingPolicy = .never
+    guard parser.parse(), parser.parserError == nil, !delegate.rejected else { return nil }
     return delegate.root
 }

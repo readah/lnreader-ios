@@ -59,6 +59,7 @@ import SwiftData
         precondition(merged[0].tracks[0].lastChapterRead == 20)
         try checkOfflineFiles()
         checkQueuePlanning()
+        checkTransferPresentation()
         checkNetworkQueueTransitions()
         precondition(!LibraryUpdatePolicy.permits(strategy: .never, hasFetched: false, status: .ongoing,
             hasUnread: true, skipUnread: false, skipCompleted: false))
@@ -72,6 +73,26 @@ import SwiftData
             hasUnread: true, skipUnread: true, skipCompleted: false))
         print("PASS: backup encryption/authentication, wrong-key/tamper rejection, traversal rejection, full-state restore, idempotent non-destructive merge, offline manifests and missing files")
     }
+    static func checkTransferPresentation() {
+        // The row and queue feed the same stable phase. Only a real page fraction
+        // is measurable; unknown progress must never animate a fabricated sweep.
+        let available = ChapterDownloadStatus.none
+        precondition(available.phase == .available && available.measuredFraction == nil)
+        for bad in [0.0, -0.1, Double.nan, Double.infinity] {
+            let transfer = ChapterDownloadStatus(queueState: .downloading, progress: bad)
+            precondition(transfer.phase == .transferring && transfer.measuredFraction == nil)
+        }
+        let series: [DownloadState] = [.queued, .downloading, .paused, .queued, .downloading, .completed]
+        let phases = series.map { ChapterDownloadStatus(queueState: $0, progress: 0.37).phase }
+        precondition(phases == [.queued, .transferring, .paused, .queued, .transferring, .complete])
+        precondition(ChapterDownloadStatus.downloading(0.37).measuredFraction == 0.37)
+        precondition(ChapterDownloadStatus.downloading(1.25).measuredFraction == 1)
+        for state in [DownloadState.queued, .paused, .failed, .completed] {
+            precondition(ChapterDownloadStatus(queueState: state, progress: 0.9).measuredFraction == nil)
+        }
+        print("PASS: chapter and queue transfer presentation, reverse/complete, finite real progress only")
+    }
+
     static func checkNetworkQueueTransitions() {
         func action(_ state: DownloadState, connected: Bool = true, wifi: Bool, wifiOnly: Bool = true) -> DownloadConnectionAction {
             .evaluate(hasWork: state == .queued || state == .downloading,

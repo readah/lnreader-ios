@@ -15,6 +15,10 @@ struct V2ChapterSyncChecks {
         checkChapterRecognition()
         try checkMerge()
         try checkNewestFirstSourceIsNormalized()
+        try checkRefreshNoticeIdentity()
+        try checkSavedRefreshBatch()
+        try checkSingleEntryRefresh()
+        try checkHiddenReceipt()
         try checkMissingChapterGuard()
         try checkReaddedChapterKeepsState()
         try checkTwinReads()
@@ -137,9 +141,10 @@ struct V2ChapterSyncChecks {
                 sourceChapter("3", "Chapter 3", number: 3),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
         precondition(initial.added == 3, "fresh merge adds every chapter")
+        precondition(initial.newChapters.map(\.id) == ["3", "2", "1"])
         precondition(initial.updated == 0 && initial.removed == 0)
         try context.save()
         precondition(entry.chapters.count == 3)
@@ -152,9 +157,11 @@ struct V2ChapterSyncChecks {
                 sourceChapter("4", "Chapter 4", number: 4),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
         precondition(second.added == 1, "chapter 4 is new")
+        precondition(second.newChapters == [.init(id: "4", name: "Chapter 4")],
+                     "A refresh receipt must omit old chapters, renamed rows and earlier receipts")
         precondition(second.updated == 1, "chapter 2 was renamed")
         precondition(second.removed == 1, "chapter 3 was dropped and is unread")
         try context.save()
@@ -170,8 +177,9 @@ struct V2ChapterSyncChecks {
                 sourceChapter("4", "Chapter 4", number: 4),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
+        precondition(third.newChapters.isEmpty)
         precondition(third.isNoOp, "identical lists are a no-op, got \(third)")
 
         // Duplicate URLs in one payload collapse to one chapter.
@@ -183,9 +191,9 @@ struct V2ChapterSyncChecks {
                 sourceChapter("4", "Chapter 4", number: 4),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
-        precondition(fourth.added == 0)
+        precondition(fourth.added == 0 && fourth.newChapters.isEmpty)
         precondition(entry.chapters.count == 3)
 
         // A chapter the source reports without a number gets one parsed.
@@ -204,8 +212,101 @@ struct V2ChapterSyncChecks {
         precondition(parsed?.chapterNumber == 12, "number parsed from the title")
     }
 
-    /// A source that lists newest-first must still store `sourceOrder` 0 = oldest,
-    /// or every screen that trusts it shows the book backwards.
+    private static func checkRefreshNoticeIdentity() throws {
+        let store = try makeContainer(), storeID = ObjectIdentifier(store)
+        let context = ModelContext(store)
+        let entry = Entry(kind: .novel, sourceKey: "test", url: "/n", title: "Sample")
+        context.insert(entry)
+        try context.save()
+        var first = LibraryUpdateProgress(total: 2, automatic: false, storeID: storeID)
+        let secondChapter = RefreshChapter(id: "/2", name: "Chapter 2")
+        first.dismissNotice(id: first.id)
+        precondition(first.noticeDismissed && !first.isFinished && !first.isCancelling && !first.wasCancelled)
+        first.completed = 2
+        first.books = [.init(id: entry.persistentModelID, title: entry.title, source: "Example", chapters: [secondChapter])]
+        precondition(first.receipt == nil, "A running job never offers a partial receipt")
+        first.finishedAt = .now
+        let snapshot = try unwrap(first.receipt)
+        precondition(first.noticeDismissed && first.newChapters == 1 && snapshot.books[0].chapters == [secondChapter])
+        var next = LibraryUpdateProgress(total: 2, automatic: false, storeID: storeID)
+        next.dismissNotice(id: first.id)
+        precondition(!next.noticeDismissed && next.receipt == nil && next.id != first.id)
+        next.completed = 2; next.finishedAt = .now
+        precondition(next.receipt == nil && next.detail == "No new chapters")
+        next.books = [.init(id: entry.persistentModelID, title: entry.title, source: "Example",
+                            chapters: [.init(id: "/3", name: "Chapter 3")])]
+        next.failures = [.init(title: "Second book", source: "Example", message: "Offline")]
+        precondition(next.newChapters == first.newChapters && next.receipt?.id != snapshot.id)
+        precondition(snapshot.books[0].chapters == [secondChapter] && next.headline.contains("issues"))
+        next.wasCancelled = true
+        precondition(next.headline.contains("stopped") && next.receipt?.books[0].chapters[0].id == "/3")
+        print("PASS: refresh notice dismissal is isolated from the job; equal-count runs have distinct immutable chapter receipts")
+    }
+
+    private static func checkSingleEntryRefresh() throws {
+        let store = try makeContainer(), writer = ModelContext(store)
+        let seed = Entry(kind: .novel, sourceKey: "fixture", url: "/one", title: "Original")
+        writer.insert(seed)
+        try writer.save()
+        let id = seed.persistentModelID
+        let details = SourceEntry(sourceKey: "fixture", kind: .novel, url: "/one", title: "Updated")
+        let update = try ChapterSourceSync.saveOne(id: id, details: details,
+            chapters: [sourceChapter("chapter-one", "Chapter 1")], context: ModelContext(store))
+        precondition(update.added == 1 && update.newChapters.isEmpty, "Detail refresh does not build a bulk receipt")
+        let observer = ModelContext(store)
+        let persisted = try unwrap(try observer.fetch(FetchDescriptor<Entry>()).first)
+        precondition(persisted.title == "Updated" && persisted.chapters.map(\.url) == ["chapter-one"])
+        observer.delete(persisted)
+        try observer.save()
+        do {
+            _ = try ChapterSourceSync.saveOne(id: id, details: details, chapters: [], context: ModelContext(store))
+            preconditionFailure("A deleted book cannot report a successful refresh")
+        } catch {
+            precondition((error as NSError).domain == "LNReader.LibraryUpdate")
+        }
+        print("PASS: manual detail refresh saves immediately without a bulk receipt and reports removed books")
+    }
+
+    private static func checkSavedRefreshBatch() throws {
+        let store = try makeContainer(), context = ModelContext(store)
+        let entry = Entry(kind: .manga, sourceKey: "x", url: "/m", title: "Test")
+        context.insert(entry)
+        try context.save()
+        func merge(_ names: [String]) -> LibraryUpdateProgress.Book {
+            let result = ChapterSourceSync.merge(names.map { sourceChapter($0, $0) }, into: entry, context: context,
+                                                 removeMissing: false, recordNewChapters: true)
+            return .init(id: entry.persistentModelID, title: entry.title, source: "Example", chapters: result.newChapters)
+        }
+        var saved = LibraryUpdateProgress.SavedBatches()
+        let good = merge(["chapter-1"])
+        saved.commit([good], save: { try context.save() }, rollback: { context.rollback() })
+        let bad = merge(["chapter-2"])
+        precondition(bad.chapters.map(\.id) == ["chapter-2"])
+        saved.commit([bad], save: { throw CheckFailure.missingValue }, rollback: { context.rollback() })
+        precondition(saved.books == [good] && saved.failures.count == 1)
+        let separate = ModelContext(store)
+        let actual = try separate.fetch(FetchDescriptor<Chapter>()).map(\.url)
+        precondition(actual == ["chapter-1"], "A rolled-back batch is neither stored nor reported")
+        print("PASS: a failed refresh save rolls back, never exposing uncommitted chapter names")
+    }
+
+    private static func checkHiddenReceipt() throws {
+        let store = try makeContainer(), context = ModelContext(store)
+        let entry = Entry(kind: .manga, sourceKey: "fixture", url: UUID().uuidString, title: "Visibility")
+        context.insert(entry)
+        let key = ScanlatorPreference.defaultsKey("\(entry.sourceKey)::\(entry.url)")
+        var rules = ScanlatorPreference()
+        rules.disabled = ["Hidden"]
+        UserDefaults.standard.set(try JSONEncoder().encode(rules), forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let result = ChapterSourceSync.merge([
+            SourceChapter(url: "h", name: "Hidden row", chapterNumber: 1, scanlator: "Hidden"),
+            SourceChapter(url: "v", name: "Visible row", chapterNumber: 2, scanlator: "Visible")
+        ], into: entry, context: context, recordNewChapters: true)
+        precondition(result.added == 2 && result.newChapters.map(\.id) == ["v"])
+    }
+
+    /// A source that lists newest-first must still store sourceOrder 0 = oldest.
     private static func checkNewestFirstSourceIsNormalized() throws {
         let container = try makeContainer()
         let context = ModelContext(container)
@@ -329,9 +430,10 @@ struct V2ChapterSyncChecks {
 
         // A late upload of an already-read chapter arrives read.
         a2.read = true
-        ChapterSourceSync.merge(
+        let twins = ChapterSourceSync.merge(
             [chapter("a2", 2, "A"), chapter("b2", 2, "B"), chapter("c2", 2, "C")],
-            into: entry, context: context, removeMissing: false)
+            into: entry, context: context, removeMissing: false, recordNewChapters: true)
+        precondition(twins.added == 1 && twins.newChapters.isEmpty)
         let c2 = try row("c2")
         precondition(c2.read && b2.read, "twins reconciled on merge")
 
@@ -390,10 +492,11 @@ struct V2ChapterSyncChecks {
 
         // A copy of a read chapter is not new, and a hidden one is not new either.
         entry.chapters.first { $0.url == "a1" }?.read = true
-        ChapterSourceSync.merge(
+        let delta = ChapterSourceSync.merge(
             [chapter("a1", 1, "A"), chapter("b1", 1, "B"), chapter("a2", 2, "A"), chapter("b2", 2, "B"),
-             chapter("c1", 1, "C"), chapter("c3", 3, "C")],
-            into: entry, context: context)
+             chapter("c1", 1, "C"), chapter("c3", 3, "C"), chapter("c3", 3, "C")],
+            into: entry, context: context, recordNewChapters: true)
+        precondition(delta.newChapters.map(\.id) == ["c3"], "No existing, duplicate or read-twin rows in the receipt")
         let c1 = try unwrap(entry.chapters.first { $0.url == "c1" })
         let c3 = try unwrap(entry.chapters.first { $0.url == "c3" })
         precondition(c1.read && c1.dateFetch == nil, "twin of a read chapter never enters Updates")

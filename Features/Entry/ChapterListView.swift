@@ -62,8 +62,10 @@ struct ChapterListView: View {
             .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
-    private var searchAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.14)
+    // Inserting the field reflows every visible chapter row. The glass search
+    // button keeps its press feedback; the list itself shouldn't rebound.
+    private var searchAnimation: Animation? {
+        reduceMotion ? nil : .spring(AppMotion.surfaceSpring(duration: 0.36))
     }
 
     private var searchButton: some View {

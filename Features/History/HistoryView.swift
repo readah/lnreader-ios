@@ -16,6 +16,8 @@ struct HistoryView: View {
     var resumeTrigger = 0
 
     @State private var searchText = ""
+    @Environment(\.noLiquidGlass) private var classic
+    private var pageSearch: AppPageSearch { AppPageSearch(text: $searchText, prompt: "Search history") }
     @State private var path = NavigationPath()
     @State private var showClearConfirmation = false
     /// Runs the user has opened, by `HistoryRun.id`.
@@ -35,36 +37,33 @@ struct HistoryView: View {
 
     var body: some View {
         AppNavigationStack(path: $path) {
-            Group {
-                if filteredHistory.isEmpty, !searchText.isEmpty {
-                    ScrollView {
-                        ContentUnavailableView.search(text: searchText)
-                            .frame(maxWidth: .infinity, minHeight: 300)
-                    }
-                } else if filteredHistory.isEmpty {
-                    ScrollView {
-                        EmptyStateView(
-                            icon: "clock",
-                            title: "No Reading History",
-                            subtitle: "Chapters you read will appear here."
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 300)
-                    }
-                } else {
-                    List {
-                        ForEach(groupedHistory, id: \.key) { date, runs in
-                            Section(date) {
-                                ForEach(runs) { run in
-                                    runRows(run)
-                                }
-                            }
-                            .listRowBackground(Color.clear)
+            // The same List (and the same classic input) survives a search
+            // going from many results to zero and back while typing.
+            List {
+                if classic { pageSearch.field }
+                if filteredHistory.isEmpty {
+                    Group {
+                        if searchText.isEmpty {
+                            EmptyStateView(icon: "clock", title: "No Reading History",
+                                           subtitle: "Chapters you read will appear here.")
+                        } else {
+                            ContentUnavailableView.search(text: searchText)
                         }
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: .infinity, minHeight: 300)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                } else {
+                    ForEach(groupedHistory, id: \.key) { date, runs in
+                        Section(date) {
+                            ForEach(runs) { run in runRows(run) }
+                        }
+                        .listRowBackground(Color.clear)
+                    }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .appRefreshable("Refresh history") {
                 libraryManager.flushProgress(context: modelContext)
                 held.items = nil
@@ -79,11 +78,7 @@ struct HistoryView: View {
                 .id(entry.persistentModelID)
             }
             .appNavigationTitle("History")
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                AppExpandableSearchBar(text: $searchText, prompt: "Search history")
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-            }
+            .appPageSearch(pageSearch)
             .onChange(of: resumeTrigger) { resumeLatest() }
             .appToolbar {
                 AppToolbarItemGroup(placement: .primaryAction) {
@@ -213,7 +208,7 @@ struct HistoryView: View {
 
     private func toggle(_ run: HistoryRun) {
         Haptics.shared.impact(.light, intensity: 0.8)
-        withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
+        withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
             if expandedRuns.remove(run.id) == nil { expandedRuns.insert(run.id) }
         }
     }

@@ -7,6 +7,12 @@
 import Foundation
 import SwiftData
 
+/// Value captured at insert time; no SwiftData model crosses the merge actor.
+struct RefreshChapter: Identifiable, Equatable, Sendable {
+    let id: String // source-relative chapter URL, unique within its book
+    let name: String
+}
+
 /// What a merge changed, for logging and for deciding whether to save.
 struct ChapterSyncResult: Equatable {
     var added = 0
@@ -14,12 +20,42 @@ struct ChapterSyncResult: Equatable {
     var removed = 0
     /// Of the added chapters, the ones that count as new: not hidden and not a
     /// duplicate of a chapter already read. What Updates and the banner show.
-    var fresh = 0
+    var newChapters: [RefreshChapter] = []
 
     var isNoOp: Bool { added == 0 && updated == 0 && removed == 0 }
 }
 
 enum ChapterSourceSync {
+
+    /// Common metadata + chapter edits for a bulk pass and a manual single-book refresh.
+    static func apply(details: SourceEntry, chapters: [SourceChapter], into entry: Entry,
+                      context: ModelContext, recordNewChapters: Bool = false) -> ChapterSyncResult {
+        if !details.title.isEmpty { entry.title = details.title }
+        if let thumbnail = details.thumbnailURL { entry.thumbnailURL = thumbnail }
+        if let summary = details.description, !summary.isEmpty { entry.summary = summary }
+        if let author = details.author { entry.author = author }
+        if let artist = details.artist { entry.artist = artist }
+        if !details.genres.isEmpty { entry.genres = details.genres }
+        entry.status = details.status
+        entry.lastUpdate = .now
+        return merge(chapters, into: entry, context: context, recordNewChapters: recordNewChapters)
+    }
+
+    /// Save one detail-screen refresh immediately, without staging or sorting a
+    /// library-wide receipt. Fetch by identity so a deleted book never becomes a fault.
+    static func saveOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
+                        context: ModelContext) throws -> ChapterSyncResult {
+        var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+        request.fetchLimit = 1
+        guard let entry = try context.fetch(request).first else {
+            throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
+        }
+        let result = apply(details: details, chapters: chapters, into: entry, context: context)
+        do { try context.save() }
+        catch { context.rollback(); throw error }
+        return result
+    }
 
     /// Merge `incoming` into `entry.chapters`.
     ///
@@ -38,7 +74,8 @@ enum ChapterSourceSync {
         _ incoming: [SourceChapter],
         into entry: Entry,
         context: ModelContext,
-        removeMissing: Bool = true
+        removeMissing: Bool = true,
+        recordNewChapters: Bool = false
     ) -> ChapterSyncResult {
         var result = ChapterSyncResult()
 
@@ -103,7 +140,13 @@ enum ChapterSourceSync {
         if !result.isNoOp { ChapterVisibility.reconcile(entry) }
         if result.added > 0 {
             ChapterTwins.reconcile(entry)
-            result.fresh = addedChapters.count { !$0.hidden && !$0.read }
+            if recordNewChapters {
+                // Already normalized oldest-first. The notification lists the
+                // newest first, excluding old rows, hidden copies and read twins.
+                result.newChapters = addedChapters.reversed().compactMap {
+                    $0.hidden || $0.read ? nil : RefreshChapter(id: $0.url, name: $0.name)
+                }
+            }
         }
 
         return result

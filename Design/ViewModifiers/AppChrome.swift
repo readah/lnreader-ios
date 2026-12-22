@@ -208,7 +208,7 @@ enum ClassicMotion {
     }
 
     static func sheetContent(reduceMotion: Bool, delay: Double = 0) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.08).delay(delay)
+        reduceMotion ? .easeOut(duration: 0.16) : .spring(AppMotion.surfaceSpring(duration: 0.36)).delay(delay)
     }
 }
 
@@ -405,8 +405,8 @@ struct AppTabChrome: ViewModifier {
 
 /// Reserves bottom safe area inside each `AppNavigationStack` root and pushed
 /// destination for the overlaid tab bar (and any active update banner). Applying
-/// it inside the navigation stack ensures Forms, Lists, ScrollViews, and screen
-/// bottom insets like `AppExpandableSearchBar` always sit above the tab bar.
+/// it inside the navigation stack keeps scrolling content and bottom actions
+/// above the tab bar.
 struct AppTabBarBottomInset: ViewModifier {
     @Environment(\.classicTabBarHeight) private var tabBarHeight
 

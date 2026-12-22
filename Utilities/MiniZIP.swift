@@ -1,193 +1,122 @@
-import Foundation
 import Compression
+import Foundation
+import zlib
 
-/// A lightweight, self-contained ZIP reader using Apple's built-in Compression framework.
+/// Single-disk OCF ZIP (stored / raw DEFLATE). Validate the directory before
+/// allocating member buffers; never treat a partly parsed archive as success.
 final class MiniZIP {
-    struct Entry {
-        let path: String
-        let compressionMethod: UInt16
-        let compressedSize: UInt32
-        let uncompressedSize: UInt32
-        let localHeaderOffset: UInt32
+    enum Failure: LocalizedError {
+        case invalid, limit, unsupported, path
+        var errorDescription: String? {
+            switch self {
+            case .invalid: return "The EPUB archive is incomplete or damaged."
+            case .limit: return "This EPUB exceeds the supported import size or file-count limit."
+            case .unsupported: return "This EPUB uses an unsupported ZIP format or encrypted files. Choose a DRM-free EPUB."
+            case .path: return "This EPUB contains an invalid or conflicting file path."
+            }
+        }
     }
-    
+    static let archiveLimit = 512 * 1024 * 1024
+    static let memberLimit = 64 * 1024 * 1024
+    static let expandedLimit = 1024 * 1024 * 1024
+    static let countLimit = 32_000
+
+    struct Entry {
+        let range: Range<Int>
+        let method: UInt16
+        let size: Int
+        let crc: UInt32
+    }
+
     private let data: Data
     private(set) var entries: [String: Entry] = [:]
-    
-    init?(data: Data) {
+
+    convenience init?(data: Data) {
+        do { try self.init(validating: data) } catch { return nil }
+    }
+
+    init(validating data: Data) throws {
+        guard data.count <= Self.archiveLimit else { throw Failure.limit }
         self.data = data
-        guard parse() else { return nil }
-    }
-    
-    private func parse() -> Bool {
         let size = data.count
-        print("🔍 [MiniZIP] Parsing zip archive of size \(size) bytes...")
-        guard size >= 22 else {
-            print("❌ [MiniZIP] Archive is too small (\(size) bytes)")
-            return false
+        guard size >= 22 else { throw Failure.invalid }
+        let start = max(0, size - 65_535 - 22)
+        guard let end = stride(from: size - 22, through: start, by: -1).first(where: {
+            data.u32($0) == 0x06054b50 && $0 + 22 + Int(data.u16($0 + 20)) == size
+        }) else { throw Failure.invalid }
+        let count = Int(data.u16(end + 10)), directory = Int(data.u32(end + 16))
+        guard data.u16(end + 4) == 0, data.u16(end + 6) == 0,
+              Int(data.u16(end + 8)) == count, count != 65_535 else { throw Failure.unsupported }
+        guard count > 0, directory + Int(data.u32(end + 12)) == end else { throw Failure.invalid }
+        guard count <= Self.countLimit else { throw Failure.limit }
+
+        var pos = directory, expanded = 0
+        for _ in 0..<count {
+            guard pos + 46 <= end, data.u32(pos) == 0x02014b50 else { throw Failure.invalid }
+            let flags = data.u16(pos + 8), method = data.u16(pos + 10)
+            let compressed = Int(data.u32(pos + 20)), plain = Int(data.u32(pos + 24))
+            let nameStart = pos + 46, nameEnd = nameStart + Int(data.u16(pos + 28))
+            let next = nameEnd + Int(data.u16(pos + 30)) + Int(data.u16(pos + 32))
+            let local = Int(data.u32(pos + 42)), mode = data.u32(pos + 38) >> 16
+            guard flags & 0x0041 == 0, method == 0 || method == 8,
+                  data.u16(pos + 34) == 0 else { throw Failure.unsupported }
+            let creator = data.u16(pos + 4) >> 8
+            if creator == 3 || creator == 19 {
+                guard [0, 0x4000, 0x8000].contains(mode & 0xf000) else { throw Failure.path }
+            }
+            expanded += plain
+            guard plain <= Self.memberLimit, expanded <= Self.expandedLimit else { throw Failure.limit }
+            guard next <= end, nameEnd > nameStart, nameEnd - nameStart <= 4096,
+                  let name = String(data: data[nameStart..<nameEnd], encoding: .utf8),
+                  Self.validMember(name), entries[name] == nil else { throw Failure.path }
+            guard local + 30 <= directory, data.u32(local) == 0x04034b50,
+                  data.u16(local + 6) == flags, data.u16(local + 8) == method,
+                  Int(data.u16(local + 26)) == nameEnd - nameStart else { throw Failure.invalid }
+            let localName = local + 30, localNameEnd = localName + nameEnd - nameStart
+            let from = localNameEnd + Int(data.u16(local + 28)), to = from + compressed
+            guard to <= directory, data[localName..<localNameEnd].elementsEqual(data[nameStart..<nameEnd]),
+                  method != 0 || compressed == plain, !name.hasSuffix("/") || plain == 0 else { throw Failure.invalid }
+            entries[name] = Entry(range: from..<to, method: method, size: plain, crc: data.u32(pos + 16))
+            pos = next
         }
-        var eocdOffset: Int?
-        
-        // Scan backwards from end of data to find the EOCD signature (0x06054b50)
-        let maxScan = min(size, 65535 + 22)
-        for i in 22...maxScan {
-            let offset = size - i
-            let sig = data.readUInt32(at: offset)
-            if sig == 0x06054b50 {
-                eocdOffset = offset
-                break
-            }
-        }
-        
-        guard let eocd = eocdOffset else {
-            print("❌ [MiniZIP] Failed to find End of Central Directory (EOCD) signature.")
-            return false
-        }
-        
-        let cdEntries = data.readUInt16(at: eocd + 10)
-        let cdSize = data.readUInt32(at: eocd + 12)
-        let cdOffset = data.readUInt32(at: eocd + 16)
-        print("🔍 [MiniZIP] Found EOCD at offset \(eocd). Entries count: \(cdEntries), CD Size: \(cdSize) bytes, CD Offset: \(cdOffset)")
-        
-        var currentOffset = Int(cdOffset)
-        for i in 0..<cdEntries {
-            guard currentOffset + 46 <= size else {
-                print("❌ [MiniZIP] Central directory parsed past end of data at entry \(i)")
-                break
-            }
-            let sig = data.readUInt32(at: currentOffset)
-            guard sig == 0x02014b50 else {
-                print("❌ [MiniZIP] Invalid CD entry signature: \(String(format: "0x%08X", sig)) at offset \(currentOffset) for entry index \(i)")
-                break
-            }
-            
-            let compressionMethod = data.readUInt16(at: currentOffset + 10)
-            let compressedSize = data.readUInt32(at: currentOffset + 20)
-            let uncompressedSize = data.readUInt32(at: currentOffset + 24)
-            let filenameLength = data.readUInt16(at: currentOffset + 28)
-            let extraLength = data.readUInt16(at: currentOffset + 30)
-            let commentLength = data.readUInt16(at: currentOffset + 32)
-            let localOffset = data.readUInt32(at: currentOffset + 42)
-            
-            let nameStart = currentOffset + 46
-            let nameEnd = nameStart + Int(filenameLength)
-            guard nameEnd <= size else {
-                print("❌ [MiniZIP] Entry name ends out of bounds at offset \(nameEnd)")
-                break
-            }
-            
-            let nameData = data.subdata(in: nameStart..<nameEnd)
-            if let name = String(data: nameData, encoding: .utf8) {
-                let entry = Entry(
-                    path: name,
-                    compressionMethod: compressionMethod,
-                    compressedSize: compressedSize,
-                    uncompressedSize: uncompressedSize,
-                    localHeaderOffset: localOffset
-                )
-                entries[name] = entry
-                print("🔍 [MiniZIP]   Parsed file: \"\(name)\" (Method: \(compressionMethod), Size: \(uncompressedSize) bytes, Compressed: \(compressedSize) bytes)")
-            } else {
-                print("⚠️ [MiniZIP] Entry index \(i) has invalid filename encoding")
-            }
-            
-            currentOffset = nameEnd + Int(extraLength) + Int(commentLength)
-        }
-        
-        print("🔍 [MiniZIP] Successfully parsed \(entries.count) entry records.")
-        return true
+        guard pos == end else { throw Failure.invalid }
     }
-    
+
+    static func validMember(_ name: String) -> Bool {
+        let raw = name.hasSuffix("/") ? String(name.dropLast()) : name
+        let parts = raw.split(separator: "/", omittingEmptySubsequences: false)
+        return !raw.isEmpty && raw.utf8.count <= 4096 && !raw.contains("\\") && !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            && !(parts.first?.contains(":") ?? true)
+            && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && $0.utf8.count <= 255 }
+    }
+
     func fileData(for path: String) -> Data? {
-        guard let entry = entries[path] else {
-            print("❌ [MiniZIP] File not found in archive entries: \"\(path)\"")
-            return nil
-        }
-        let localOffset = Int(entry.localHeaderOffset)
-        guard localOffset + 30 <= data.count else {
-            print("❌ [MiniZIP] Local file header offset out of bounds for \"\(path)\"")
-            return nil
-        }
-        
-        let sig = data.readUInt32(at: localOffset)
-        guard sig == 0x04034b50 else {
-            print("❌ [MiniZIP] Invalid local file header signature for \"\(path)\": \(String(format: "0x%08X", sig)) at offset \(localOffset)")
-            return nil
-        }
-        
-        let filenameLength = data.readUInt16(at: localOffset + 26)
-        let extraLength = data.readUInt16(at: localOffset + 28)
-        let dataStart = localOffset + 30 + Int(filenameLength) + Int(extraLength)
-        let dataEnd = dataStart + Int(entry.compressedSize)
-        
-        guard dataEnd <= data.count else {
-            print("❌ [MiniZIP] Compressed data ends out of bounds for \"\(path)\"")
-            return nil
-        }
-        let rawData = data.subdata(in: dataStart..<dataEnd)
-        
-        if entry.compressionMethod == 0 {
-            print("🔍 [MiniZIP] Extracting stored file \"\(path)\" (\(entry.uncompressedSize) bytes)")
-            return rawData
-        } else if entry.compressionMethod == 8 {
-            print("🔍 [MiniZIP] Decompressing file \"\(path)\" (Compressed: \(entry.compressedSize) -> Uncompressed: \(entry.uncompressedSize) bytes)")
-            let decompressed = decompressDeflate(compressedData: rawData, uncompressedSize: Int(entry.uncompressedSize))
-            if decompressed == nil {
-                print("❌ [MiniZIP] Failed to decompress file \"\(path)\"")
-            }
-            return decompressed
-        }
-        
-        print("❌ [MiniZIP] Unsupported compression method \(entry.compressionMethod) for file \"\(path)\"")
-        return nil
-    }
-    
-    private func decompressDeflate(compressedData: Data, uncompressedSize: Int) -> Data? {
-        if uncompressedSize == 0 { return Data() }
-        
-        var destinationBuffer = Data(count: uncompressedSize)
-        let decodedSize = decompress(compressedData: compressedData, uncompressedSize: uncompressedSize, algorithm: COMPRESSION_ZLIB, into: &destinationBuffer)
-        
-        if decodedSize == uncompressedSize {
-            return destinationBuffer
-        }
-        
-        print("❌ [MiniZIP] Decompression failed under DEFLATE (COMPRESSION_ZLIB) algorithm. Decoded size: \(decodedSize), expected: \(uncompressedSize)")
-        return nil
-    }
-    
-    private func decompress(compressedData: Data, uncompressedSize: Int, algorithm: compression_algorithm, into destinationBuffer: inout Data) -> Int {
-        destinationBuffer.withUnsafeMutableBytes { (destBytes: UnsafeMutableRawBufferPointer) -> Int in
-            compressedData.withUnsafeBytes { (srcBytes: UnsafeRawBufferPointer) -> Int in
-                guard let destAddress = destBytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                      let srcAddress = srcBytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                    return 0
+        guard let member = entries[path] else { return nil }
+        let bytes: Data
+        if member.method == 0 {
+            bytes = data.subdata(in: member.range)
+        } else {
+            // One byte of headroom detects output beyond the declared size.
+            var result = Data(count: member.size + 1)
+            let decoded = result.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+                data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+                    compression_decode_buffer(out.bindMemory(to: UInt8.self).baseAddress!, out.count,
+                        input.bindMemory(to: UInt8.self).baseAddress!.advanced(by: member.range.lowerBound),
+                        member.range.count, nil, COMPRESSION_ZLIB)
                 }
-                return compression_decode_buffer(
-                    destAddress,
-                    uncompressedSize,
-                    srcAddress,
-                    compressedData.count,
-                    nil,
-                    algorithm
-                )
             }
+            guard decoded == member.size else { return nil }
+            result.removeLast()
+            bytes = result
         }
+        let crc = bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            UInt32(crc32(0, raw.bindMemory(to: Bytef.self).baseAddress, uInt(raw.count)))
+        }
+        return crc == member.crc ? bytes : nil
     }
 }
 
-fileprivate extension Data {
-    func readUInt32(at offset: Int) -> UInt32 {
-        guard offset + 4 <= count else { return 0 }
-        return UInt32(self[offset]) |
-               (UInt32(self[offset + 1]) << 8) |
-               (UInt32(self[offset + 2]) << 16) |
-               (UInt32(self[offset + 3]) << 24)
-    }
-    
-    func readUInt16(at offset: Int) -> UInt16 {
-        guard offset + 2 <= count else { return 0 }
-        return UInt16(self[offset]) |
-               (UInt16(self[offset + 1]) << 8)
-    }
+private extension Data {
+    func u16(_ i: Int) -> UInt16 { UInt16(self[i]) | UInt16(self[i + 1]) << 8 }
+    func u32(_ i: Int) -> UInt32 { UInt32(u16(i)) | UInt32(u16(i + 2)) << 16 }
 }
