@@ -220,16 +220,7 @@ struct ContentView: View {
                                 onReselect: { tab in
                                     if tab == .history { historyResume += 1 }
                                 }
-                            ) {
-                                for tab in AppTab.allCases {
-                                    TabLabel(
-                                        value: tab,
-                                        activeSymbol: tab.activeImage,
-                                        inActiveSymbol: tab.inactiveImage,
-                                        accessibilityLabel: tab.title
-                                    )
-                                }
-                            }
+                            )
                             .padding(.horizontal, 16)
                             .padding(.bottom, -6)
                         }
