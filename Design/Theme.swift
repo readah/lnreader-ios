@@ -123,8 +123,8 @@ struct AppSlidingPicker<Selection: Hashable>: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var lensSpring: Animation {
-        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.32, bounce: 0.18)
+    private var lensSpring: Animation? {
+        reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)
     }
 
     var body: some View {
@@ -246,7 +246,7 @@ struct AppSlidingPicker<Selection: Hashable>: View {
                         }
                     }
             )
-            .animation(isDragging ? .interactiveSpring(response: 0.14, dampingFraction: 0.88) : lensSpring, value: lensX)
+            .animation(isDragging && !reduceMotion ? .interactiveSpring(response: 0.14, dampingFraction: 0.88) : lensSpring, value: lensX)
             .animation(lensSpring, value: selection)
         }
         .frame(height: barHeight)

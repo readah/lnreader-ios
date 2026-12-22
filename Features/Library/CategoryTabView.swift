@@ -12,7 +12,6 @@ struct CategoryTabView: View {
     var onUpdate: (Category) -> Void = { _ in }
     var onToggleUpdates: (Category) -> Void = { _ in }
     @Namespace private var glassIDs
-    @Namespace private var selectionIndicator
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             AppGlassEffectContainer(spacing: 8) {
@@ -38,10 +37,23 @@ struct CategoryTabView: View {
                     .glassEffectID(category.id, in: glassIDs)
                 }
               }
-              // The transaction belongs only to the chip rail, never to the
-              // collection it filters. Retargeting mid-flight keeps one pill.
-              .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12),
-                         value: selectedCategory?.persistentModelID)
+              // One capsule for the entire rail. A highlight drawn *inside*
+              // each separate glass button would disappear in the gap.
+              .overlayPreferenceValue(CategorySelectionBounds.self) { anchor in
+                  GeometryReader { proxy in
+                      if let anchor {
+                          let rect = proxy[anchor]
+                          Capsule()
+                              .fill(Color.primary.opacity(0.14))
+                              .frame(width: rect.width, height: rect.height)
+                              .position(x: rect.midX, y: rect.midY)
+                              .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12),
+                                         value: rect)
+                      }
+                  }
+                  .allowsHitTesting(false)
+                  .accessibilityHidden(true)
+              }
               .padding(.horizontal)
             }
         }
@@ -87,16 +99,19 @@ struct CategoryTabView: View {
                 .fixedSize()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background {
-                    if isSelected {
-                        let tint = Capsule().fill(Color.primary.opacity(0.18))
-                        if reduceMotion { tint }
-                        else { tint.matchedGeometryEffect(id: "active", in: selectionIndicator) }
-                    }
-                }
         }
         .appGlassEffect(.regular.interactive(), in: .capsule)
+        .anchorPreference(key: CategorySelectionBounds.self, value: .bounds) {
+            isSelected ? $0 : nil
+        }
         .contentShape(.capsule)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct CategorySelectionBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
     }
 }
