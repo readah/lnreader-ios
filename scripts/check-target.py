@@ -2,9 +2,9 @@
 """Catch tracked app sources silently omitted from Xcode's LNReader target."""
 from collections import Counter
 import json
+import posixpath
 from pathlib import PurePosixPath as Path
 import subprocess
-import sys
 
 
 def main():
@@ -19,7 +19,7 @@ def main():
     def visit(key, parent):
         obj = objects[key]
         path = (Path() if obj.get("sourceTree") == "SOURCE_ROOT" else parent) / obj.get("path", "")
-        paths[key] = path.as_posix()
+        paths[key] = posixpath.normpath(path.as_posix())
         for child in obj.get("children", []):
             visit(child, path)
 
