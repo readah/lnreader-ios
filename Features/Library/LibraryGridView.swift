@@ -111,8 +111,9 @@ struct NovelGridCell: View {
             .bookTransitionSource(novel.persistentModelID, in: transitionNamespace)
             // An overlay, not a sibling: it takes exactly the cover's size.
             .overlay {
-                if let badges = badges, !badges.isEmpty {
-                    LibraryCoverBadges(badges: badges)
+                let resolved = badges
+                if !resolved.isEmpty {
+                    LibraryCoverBadges(badges: resolved)
                 }
             }
 
@@ -136,9 +137,8 @@ struct NovelGridCell: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .task(id: LibraryCountsTaskID(id: novel.persistentModelID,
-                                      extras: badgePrefs.extras.rawValue,
-                                      revision: LibraryChapterCounts.shared.revision)) {
+        .task(id: countRequest) {
+            guard badgePrefs.settings.needsChapterCounts else { counts = nil; return }
             let extras = badgePrefs.extras
             if let cached = LibraryChapterCounts.shared.cached(novel.persistentModelID, extras: extras) {
                 counts = cached
@@ -150,11 +150,17 @@ struct NovelGridCell: View {
         }
     }
 
-    private var badges: LibraryBadges? {
-        guard let counts else { return nil }
+    private var countRequest: LibraryCountsTaskID? {
+        guard badgePrefs.settings.needsChapterCounts else { return nil }
+        return LibraryCountsTaskID(id: novel.persistentModelID, extras: badgePrefs.extras.rawValue,
+                                   revision: LibraryChapterCounts.shared.revision)
+    }
+
+    private var badges: LibraryBadges {
+        let settings = badgePrefs.settings
         return LibraryBadges.resolve(
-            unread: counts.unread, downloaded: counts.downloaded, new: counts.new,
-            lang: sourceManager.source(for: novel)?.lang, isLocal: novel.isLocal,
-            settings: badgePrefs.settings)
+            unread: counts?.unread ?? 0, downloaded: counts?.downloaded ?? 0, new: counts?.new ?? 0,
+            lang: settings.language ? sourceManager.source(for: novel)?.lang : nil, isLocal: novel.isLocal,
+            settings: settings)
     }
 }

@@ -21,6 +21,10 @@ struct LibraryBadgeChecks {
 
         var none = LibraryBadgeSettings(); none.unread = false
         check(LibraryBadges.resolve(unread: 4, downloaded: 2, new: 1, lang: "en", isLocal: false, settings: none).isEmpty, "all off is empty")
+        var languageOnly = none; languageOnly.language = true
+        check(!languageOnly.needsChapterCounts && !none.needsChapterCounts && all.needsChapterCounts,
+              "disabled and language-only covers skip the count engine")
+        check(LibraryBadges.resolve(unread: 0, downloaded: 0, new: 0, lang: "en", isLocal: false, settings: languageOnly).language == "EN", "language does not wait on counts")
         check(LibraryBadges().isEmpty && !LibraryBadges(unread: 1).isEmpty, "isEmpty")
 
         check(LibraryBadges.resolve(unread: 2, downloaded: 0, new: 9, lang: nil, isLocal: false, settings: all).new == 2, "new never exceeds unread")

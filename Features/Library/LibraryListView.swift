@@ -99,7 +99,7 @@ struct LibraryListRow: View {
                 }
 
                 HStack(spacing: 12) {
-                    AppLabel("\(counts?.total ?? 0)", systemName: "list.number", size: 17, relativeTo: .body)
+                    AppLabel(counts.map { String($0.total) } ?? "–", systemName: "list.number", size: 17, relativeTo: .body)
                     if let badges = badges {
                         if badges.unread > 0 { AppLabel("\(badges.unread)", systemName: "eye.slash", size: 17, relativeTo: .body) }
                         if badges.new > 0 { AppLabel("\(badges.new)", systemName: "sparkles", size: 17, relativeTo: .body) }
@@ -134,7 +134,7 @@ struct LibraryListRow: View {
         guard let counts else { return nil }
         return LibraryBadges.resolve(
             unread: counts.unread, downloaded: counts.downloaded, new: counts.new,
-            lang: sourceManager.source(for: novel)?.lang, isLocal: novel.isLocal,
+            lang: badgePrefs.settings.language ? sourceManager.source(for: novel)?.lang : nil, isLocal: novel.isLocal,
             settings: badgePrefs.settings)
     }
 }

@@ -9,6 +9,9 @@ struct LibraryBadgeSettings: Equatable, Sendable {
     var language = false
     var new = false
 
+    /// Language is entry metadata: a cover with only that badge needs no chapter queries.
+    var needsChapterCounts: Bool { unread || downloaded || new }
+
     /// Whether the cell needs the `.newCount` extra from `LibraryChapterCounts`.
     var needsNewCount: Bool { new }
 }
