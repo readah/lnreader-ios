@@ -40,6 +40,8 @@ private struct LibraryUpdateNotice: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(run.headline).font(Typography.headline)
                         Text(run.detail).font(Typography.caption).foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .accessibilityLabel(run.detail)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityElement(children: .combine)
