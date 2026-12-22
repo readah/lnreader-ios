@@ -27,6 +27,36 @@ struct ChapterSyncResult: Equatable {
 
 enum ChapterSourceSync {
 
+    /// Common metadata + chapter edits for a bulk pass and a manual single-book refresh.
+    static func apply(details: SourceEntry, chapters: [SourceChapter], into entry: Entry,
+                      context: ModelContext, recordNewChapters: Bool = false) -> ChapterSyncResult {
+        if !details.title.isEmpty { entry.title = details.title }
+        if let thumbnail = details.thumbnailURL { entry.thumbnailURL = thumbnail }
+        if let summary = details.description, !summary.isEmpty { entry.summary = summary }
+        if let author = details.author { entry.author = author }
+        if let artist = details.artist { entry.artist = artist }
+        if !details.genres.isEmpty { entry.genres = details.genres }
+        entry.status = details.status
+        entry.lastUpdate = .now
+        return merge(chapters, into: entry, context: context, recordNewChapters: recordNewChapters)
+    }
+
+    /// Save one detail-screen refresh immediately, without staging or sorting a
+    /// library-wide receipt. Fetch by identity so a deleted book never becomes a fault.
+    static func saveOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
+                        context: ModelContext) throws -> ChapterSyncResult {
+        var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+        request.fetchLimit = 1
+        guard let entry = try context.fetch(request).first else {
+            throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
+        }
+        let result = apply(details: details, chapters: chapters, into: entry, context: context)
+        do { try context.save() }
+        catch { context.rollback(); throw error }
+        return result
+    }
+
     /// Merge `incoming` into `entry.chapters`.
     ///
     /// Rules:

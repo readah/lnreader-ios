@@ -590,7 +590,7 @@ private struct AppSearchModifier: ViewModifier {
 /// An overlay, not a refresh-control inset: it cannot pin or resize the grid
 /// while the independently owned update task publishes library changes.
 /// Expandable bottom-bar search shared by Library, Browse and History.
-/// Collapsed it is an icon-only 46pt circle; expanded it fills the inset and owns
+/// Collapsed it is a trailing capsule; expanded it fills the inset and owns
 /// its focus, with a 44pt clear and close target. Both states share one
 /// geometry identity so the morph is smooth instead of a frame jump.
 struct AppExpandableSearchBar: View {
@@ -651,11 +651,12 @@ struct AppExpandableSearchBar: View {
                 .matchedGeometryEffect(id: "expandableSearch", in: morph)
             } else {
                 Button(action: expand) {
-                    AppIcon(systemName: "magnifyingglass", size: 17, relativeTo: .body)
-                        .frame(width: 46, height: 46)
-                        .contentShape(.circle)
+                    AppLabel(prompt, systemName: "magnifyingglass", size: 17, relativeTo: .body)
+                        .font(Typography.body)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 46)
+                        .contentShape(.capsule)
                 }
-                .accessibilityLabel(prompt)
                 .accessibilityHint("Expands a search field to filter this screen.")
                 .appGlassEffect(.regular, in: .capsule)
                 .matchedGeometryEffect(id: "expandableSearch", in: morph)

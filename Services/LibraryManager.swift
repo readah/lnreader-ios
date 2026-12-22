@@ -75,6 +75,13 @@ actor LibraryUpdateMerger {
         }
     }
 
+    /// A detail refresh commits just this book. It has no bulk receipt,
+    /// and reports a missing entry or failed save to the existing alert.
+    func updateOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter]) throws {
+        let result = try ChapterSourceSync.saveOne(id: id, details: details, chapters: chapters, context: context)
+        if !result.isNoOp { LibraryChapterCounts.notify([id]) }
+    }
+
     /// Add an entry with its chapters on this actor's context. Inserting a few
     /// thousand chapters and saving them is too much for the main thread; the
     /// caller gets the id back and resolves it on its own context.
@@ -633,17 +640,8 @@ final class LibraryManager {
         invalidatesCounts: Bool = true,
         recordNewChapters: Bool = false
     ) -> ChapterSyncResult {
-        if !details.title.isEmpty { entry.title = details.title }
-        if let thumbnail = details.thumbnailURL { entry.thumbnailURL = thumbnail }
-        if let summary = details.description, !summary.isEmpty { entry.summary = summary }
-        if let author = details.author { entry.author = author }
-        if let artist = details.artist { entry.artist = artist }
-        if !details.genres.isEmpty { entry.genres = details.genres }
-        entry.status = details.status
-        entry.lastUpdate = .now
-
-        let result = ChapterSourceSync.merge(chapters, into: entry, context: context,
-                                            recordNewChapters: recordNewChapters)
+        let result = ChapterSourceSync.apply(details: details, chapters: chapters, into: entry,
+                                            context: context, recordNewChapters: recordNewChapters)
         if invalidatesCounts, !result.isNoOp {
             LibraryChapterCounts.notify([entry.persistentModelID])
         }

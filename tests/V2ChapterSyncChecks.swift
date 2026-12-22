@@ -17,6 +17,7 @@ struct V2ChapterSyncChecks {
         try checkNewestFirstSourceIsNormalized()
         try checkRefreshNoticeIdentity()
         try checkSavedRefreshBatch()
+        try checkSingleEntryRefresh()
         try checkHiddenReceipt()
         try checkMissingChapterGuard()
         try checkReaddedChapterKeepsState()
@@ -240,6 +241,30 @@ struct V2ChapterSyncChecks {
         next.wasCancelled = true
         precondition(next.headline.contains("stopped") && next.receipt?.books[0].chapters[0].id == "/3")
         print("PASS: refresh notice dismissal is isolated from the job; equal-count runs have distinct immutable chapter receipts")
+    }
+
+    private static func checkSingleEntryRefresh() throws {
+        let store = try makeContainer(), writer = ModelContext(store)
+        let seed = Entry(kind: .novel, sourceKey: "fixture", url: "/one", title: "Original")
+        writer.insert(seed)
+        try writer.save()
+        let id = seed.persistentModelID
+        let details = SourceEntry(sourceKey: "fixture", kind: .novel, url: "/one", title: "Updated")
+        let update = try ChapterSourceSync.saveOne(id: id, details: details,
+            chapters: [sourceChapter("chapter-one", "Chapter 1")], context: ModelContext(store))
+        precondition(update.added == 1 && update.newChapters.isEmpty, "Detail refresh does not build a bulk receipt")
+        let observer = ModelContext(store)
+        let persisted = try unwrap(try observer.fetch(FetchDescriptor<Entry>()).first)
+        precondition(persisted.title == "Updated" && persisted.chapters.map(\.url) == ["chapter-one"])
+        observer.delete(persisted)
+        try observer.save()
+        do {
+            _ = try ChapterSourceSync.saveOne(id: id, details: details, chapters: [], context: ModelContext(store))
+            preconditionFailure("A deleted book cannot report a successful refresh")
+        } catch {
+            precondition((error as NSError).domain == "LNReader.LibraryUpdate")
+        }
+        print("PASS: manual detail refresh saves immediately without a bulk receipt and reports removed books")
     }
 
     private static func checkSavedRefreshBatch() throws {
