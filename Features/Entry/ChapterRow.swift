@@ -345,10 +345,10 @@ struct ChapterTransferGlyph: View {
             Circle().inset(by: 1.5)
                 .stroke(ink.opacity(phase == .transferring ? 0.22 : 0.78), lineWidth: 1.6)
             Circle().inset(by: 1.5)
-                .trim(from: 0, to: status.measuredFraction ?? 0)
+                .trim(from: 0, to: phase == .complete ? 1 : (status.measuredFraction ?? 0))
                 .stroke(ink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .opacity(phase == .transferring && status.measuredFraction != nil ? 1 : 0)
+                .opacity(phase == .complete || (phase == .transferring && status.measuredFraction != nil) ? 1 : 0)
                 .animation(reduceMotion ? nil : .linear(duration: 0.12), value: status.measuredFraction)
             if !themed {
                 ChapterInkStroke(arrow: phase == .available ? 1 : 0, check: phase == .complete ? 1 : 0)
