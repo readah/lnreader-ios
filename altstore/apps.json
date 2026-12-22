@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.5.1",
+          "buildVersion": "33",
+          "date": "2026-12-22",
+          "localizedDescription": "- Fixed EPUB imports from Files, including valid EPUB 2/3 books with namespaced metadata, encoded paths and expanded packages. Improved import progress, error feedback and safe rollback.\n- Native collapsible page-scoped search and a dismissible top library update notice with an explicit new-chapters list.\n- Refined connected cover, chapter completion, download, category and reader interactions; cushioned large-surface springs without removing expressive motion.\n- Fixed single-book refresh persistence and stale search results. Improved accessibility and reduced unnecessary offscreen work.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.5.1/LNReader-2.5.1.ipa",
+          "size": 21182243,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.0",
           "buildVersion": "32",
           "date": "2026-12-22",
