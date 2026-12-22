@@ -8,9 +8,15 @@ struct GlobalSearchView: View {
     @State private var searchText = ""
     @State private var results: [SourceSearchResult] = []
     @State private var isSearching = false
+    @State private var searchTask: Task<Void, Never>?
+    @Environment(\.noLiquidGlass) private var classic
+    private var pageSearch: AppPageSearch {
+        AppPageSearch(text: $searchText, prompt: "Search all sources", submit: submitSearch)
+    }
 
     var body: some View {
         List {
+            if classic { pageSearch.field }
             ForEach(results) { result in
                 if !result.entries.isEmpty {
                     SourceResultSection(result: result)
@@ -21,34 +27,46 @@ struct GlobalSearchView: View {
         .scrollContentBackground(.hidden)
         .appBackdrop()
         .overlay {
-            if results.isEmpty && !isSearching {
-                ContentUnavailableView(
-                    "Global Search",
-                    systemImage: "magnifyingglass",
-                    description: Text("Search across all installed sources at once.")
-                )
-            } else if isSearching && results.isEmpty {
-                LoadingView(message: "Searching \(sourceManager.novelSources.count) sources...")
+            Group {
+                if results.isEmpty && !isSearching {
+                    ContentUnavailableView(
+                        "Global Search",
+                        systemImage: "magnifyingglass",
+                        description: Text("Search across all installed sources at once.")
+                    )
+                } else if isSearching && results.isEmpty {
+                    LoadingView(message: "Searching \(sourceManager.novelSources.count) sources...")
+                }
             }
+            // Empty/loading messages are decorative, never a layer that
+            // intercepts taps on the classic field at the top of the List.
+            .allowsHitTesting(false)
         }
         .appNavigationTitle("Global Search")
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            AppExpandableSearchBar(text: $searchText, prompt: "Search all sources") {
-                Task { await performSearch() }
+        .appPageSearch(pageSearch)
+        .onChange(of: searchText) { _, text in
+            if text.isEmpty {
+                searchTask?.cancel()
+                searchTask = nil
+                results = []
+                isSearching = false
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
     }
 
     // MARK: - Search
 
-    private func performSearch() async {
-        guard !searchText.isEmpty else { return }
+    private func submitSearch() {
+        let query = searchText
+        guard !query.isEmpty else { return }
+        searchTask?.cancel()
         isSearching = true
         results = []
+        searchTask = Task { await performSearch(query: query) }
+    }
 
-        let query = searchText
+    private func performSearch(query: String) async {
+        guard !Task.isCancelled else { return }
         let sources = sourceManager.novelSources
 
         await withTaskGroup(of: SourceSearchResult?.self) { group in
@@ -68,12 +86,14 @@ struct GlobalSearchView: View {
             }
 
             for await result in group {
+                guard !Task.isCancelled else { group.cancelAll(); return }
                 if let result, !result.entries.isEmpty {
                     results.append(result)
                 }
             }
         }
 
+        guard !Task.isCancelled else { return }
         results.sort { $0.entries.count > $1.entries.count }
         isSearching = false
     }

@@ -14,9 +14,19 @@ struct SourceDetailView: View {
 
     @State private var entries: [SourceEntry] = []
     @State private var searchText = ""
+    @Environment(\.noLiquidGlass) private var classic
+    @State private var committedQuery: String?
+    @State private var listingRevision = 0
+    @State private var pagingRevision: Int?
+    private var pageSearch: AppPageSearch {
+        AppPageSearch(text: $searchText, prompt: "Search \(title)") {
+            let query = searchText
+            guard !query.isEmpty else { return }
+            startListing(query: query)
+        }
+    }
     @State private var currentPage = 1
     @State private var isLoading = false
-    @State private var isSearching = false
     @State private var hasMore = true
     @State private var filterDefinitions: [SourceFilter] = []
     @State private var filtersLoaded = false
@@ -66,12 +76,12 @@ struct SourceDetailView: View {
         if displayMode == .list {
             LazyVStack(spacing: 0) {
                 ForEach(entries) { entryLink($0) }
-                if hasMore && !entries.isEmpty { loadMoreFooter }
+                if hasMore && !isLoading && !entries.isEmpty { loadMoreFooter }
             }
         } else {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(entries) { entryLink($0) }
-                if hasMore && !entries.isEmpty { loadMoreFooter }
+                if hasMore && !isLoading && !entries.isEmpty { loadMoreFooter }
             }
             .padding(.horizontal)
         }
@@ -88,45 +98,19 @@ struct SourceDetailView: View {
 
     var body: some View {
         ScrollView {
-            entriesLayout
+            if classic { pageSearch.field }
+            if entries.isEmpty {
+                // Keep the input tappable, including Retry and zero results.
+                // A full-page overlay would sit above the scrolling field.
+                listingStatus.frame(maxWidth: .infinity, minHeight: 300)
+            } else {
+                entriesLayout
+            }
         }
         .appNavigationTitle(title)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            AppExpandableSearchBar(text: $searchText, prompt: "Search \(title)") {
-                Task { await search() }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
-        .onChange(of: searchText) { _, newValue in
-            if newValue.isEmpty {
-                isSearching = false
-                Task { await loadPopular() }
-            }
-        }
-        .overlay {
-            if isLoading && entries.isEmpty {
-                LoadingView(message: "Loading...")
-            } else if entries.isEmpty && !isLoading {
-                if isSearching {
-                    ContentUnavailableView.search(text: searchText)
-                } else if let loadError {
-                    EmptyStateView(
-                        icon: "exclamationmark.triangle",
-                        title: "Couldn't Load",
-                        subtitle: "The source did not answer as expected.",
-                        detail: loadError,
-                        actionTitle: "Try Again",
-                        prominent: true
-                    ) { Task { await loadPopular() } }
-                } else {
-                    ContentUnavailableView(
-                        "No Results",
-                        systemImage: "books.vertical",
-                        description: Text("This source is not installed, or returned nothing.")
-                    )
-                }
-            }
+        .appPageSearch(pageSearch)
+        .onChange(of: searchText) { _, text in
+            if text.isEmpty { startListing(query: nil) }
         }
         .task { await loadPopular() }
         .task { await loadFilterDefinitions() }
@@ -189,6 +173,30 @@ struct SourceDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private var listingStatus: some View {
+        if isLoading {
+            LoadingView(message: "Loading...")
+        } else if let loadError {
+            EmptyStateView(
+                icon: "exclamationmark.triangle",
+                title: "Couldn't Load",
+                subtitle: "The source did not answer as expected.",
+                detail: loadError,
+                actionTitle: "Try Again",
+                prominent: true
+            ) { Task { await loadPopular() } }
+        } else if let query = committedQuery {
+            ContentUnavailableView.search(text: query)
+        } else {
+            ContentUnavailableView(
+                "No Results",
+                systemImage: "books.vertical",
+                description: Text("This source is not installed, or returned nothing.")
+            )
+        }
+    }
+
     // MARK: - Data Loading
 
     /// Shown straight away; hidden only once the source reports it has nothing to filter.
@@ -236,15 +244,24 @@ struct SourceDetailView: View {
     /// Re-runs the current listing (search or browse) from the first page.
     private func reload() async {
         entries = []
-        if isSearching { await search() } else { await loadPopular() }
+        await loadPopular()
+    }
+
+    /// Search is submitted, not live. Paging and applied filters use the
+    /// last committed query, never the unsubmitted text still being typed.
+    private func startListing(query: String?) {
+        committedQuery = query
+        listingRevision &+= 1
+        let revision = listingRevision
+        Task { await loadFirstPage(revision: revision) }
     }
 
     /// One page of whatever the screen is showing. A search always carries the filters. Browsing
     /// carries them only once changed, through `popular` for sources that read them there and
     /// through an empty search for the rest.
     private func fetchPage(_ page: Int, from source: any CatalogSource) async throws -> EntriesPage {
-        if isSearching {
-            return try await source.search(query: searchText, page: page, filters: filterState)
+        if let committedQuery {
+            return try await source.search(query: committedQuery, page: page, filters: filterState)
         }
         if filterState.isModified(for: filterDefinitions) {
             return source.filtersApplyToPopular
@@ -255,7 +272,12 @@ struct SourceDetailView: View {
     }
 
     private func loadPopular() async {
-        guard let source else { return }
+        listingRevision &+= 1
+        await loadFirstPage(revision: listingRevision)
+    }
+
+    private func loadFirstPage(revision: Int) async {
+        guard revision == listingRevision, let source else { return }
         isLoading = true
         currentPage = 1
         hasMore = true
@@ -263,21 +285,27 @@ struct SourceDetailView: View {
 
         do {
             let page = try await fetchPage(1, from: source)
+            guard revision == listingRevision else { return }
             entries = page.entries
             hasMore = page.hasNextPage
         } catch {
-            print("⚠️ Failed to load popular entries: \(error)")
+            guard revision == listingRevision else { return }
+            print("⚠️ Failed to load source entries: \(error)")
             loadError = error.localizedDescription
         }
         isLoading = false
     }
 
     private func loadMore() async {
-        guard let source, hasMore else { return }
+        let revision = listingRevision
+        guard let source, hasMore, !isLoading, pagingRevision != revision else { return }
+        pagingRevision = revision
+        defer { if pagingRevision == revision { pagingRevision = nil } }
         currentPage += 1
 
         do {
             let page = try await fetchPage(currentPage, from: source)
+            guard revision == listingRevision else { return }
             if page.entries.isEmpty {
                 hasMore = false
             } else {
@@ -285,29 +313,11 @@ struct SourceDetailView: View {
                 hasMore = page.hasNextPage
             }
         } catch {
+            guard revision == listingRevision else { return }
             hasMore = false
             if entries.isEmpty { loadError = error.localizedDescription }
         }
     }
-
-    private func search() async {
-        guard let source, !searchText.isEmpty else { return }
-        isLoading = true
-        isSearching = true
-        currentPage = 1
-        loadError = nil
-
-        do {
-            let page = try await fetchPage(1, from: source)
-            entries = page.entries
-            hasMore = page.hasNextPage
-        } catch {
-            print("⚠️ Search failed: \(error)")
-            loadError = error.localizedDescription
-        }
-        isLoading = false
-    }
-
 }
 
 // MARK: - Browse Entry Cell
