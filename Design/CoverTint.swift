@@ -124,32 +124,30 @@ struct EntryAtmosphericBackdrop: View {
 /// raw average is almost always washed out, though, because most of a cover is
 /// background, so saturation and brightness are lifted into a range that still
 /// reads as a tint behind text.
-@MainActor
-enum CoverTint {
-
-    /// Colours already worked out, keyed by cover URL. Extraction renders a
-    /// Core Image filter, so it happens once per cover rather than per redraw.
-    private static var cache: [String: Color] = [:]
+actor CoverTint {
+    private static let shared = CoverTint()
+    #if canImport(UIKit)
+    private let context = CIContext(options: [.workingColorSpace: NSNull()])
+    private let cache: NSCache<NSURL, UIColor> = {
+        let cache = NSCache<NSURL, UIColor>()
+        cache.countLimit = 256
+        return cache
+    }()
+    #endif
 
     static func color(for urlString: String?) async -> Color? {
         guard let urlString, !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
-        if let cached = cache[urlString] { return cached }
-        guard let image = await image(for: url), let color = color(from: image) else { return nil }
-        cache[urlString] = color
-        return color
+        return await shared.color(for: url)
     }
 
-    /// The already-decoded cover when one is on screen, the disk cache next, and
-    /// the network only as a last resort.
-    private static func image(for url: URL) async -> PlatformImage? {
-        if let decoded = ImageCache.cached(url) { return decoded }
-        if let stored = CoverDiskCache.read(url), let decoded = CoverDecode.image(from: stored.data) { return decoded }
-        guard let data = try? await HTTPClient.covers.send(HTTPRequest(url: url)).data else { return nil }
-        return CoverDecode.image(from: data)
-    }
-
-    static func color(from image: PlatformImage) -> Color? {
+    private func color(for url: URL) async -> Color? {
         #if canImport(UIKit)
+        if let cached = cache.object(forKey: url as NSURL) { return Color(uiColor: cached) }
+        // Same 320px decode as the atmospheric backdrop. Computing the average
+        // and rendering its one pixel run on this actor, never on the main actor.
+        guard let image = try? await CoverPipeline.shared.image(for: url, maxPixelSize: 320),
+              !Task.isCancelled else { return nil }
+        if let cached = cache.object(forKey: url as NSURL) { return Color(uiColor: cached) }
         guard let cgImage = image.cgImage else { return nil }
         let input = CIImage(cgImage: cgImage)
         guard let filter = CIFilter(name: "CIAreaAverage") else { return nil }
@@ -159,7 +157,7 @@ enum CoverTint {
 
         var pixel = [UInt8](repeating: 0, count: 4)
         // No colour management: the average should stay in the cover's own space.
-        CIContext(options: [.workingColorSpace: NSNull()]).render(
+        context.render(
             output, toBitmap: &pixel, rowBytes: 4,
             bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
             format: .RGBA8, colorSpace: nil)
@@ -175,6 +173,7 @@ enum CoverTint {
             saturation: min(max(saturation * 1.8, 0.35), 0.80),
             brightness: min(max(brightness, 0.45), 0.85),
             alpha: 1)
+        cache.setObject(lifted, forKey: url as NSURL)
         return Color(uiColor: lifted)
         #else
         return nil

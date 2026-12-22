@@ -154,7 +154,9 @@ struct ReaderView: View {
             // The sheets draw the book's atmosphere; extract its colour once
             // per cover instead of per redraw, exactly as the manga reader does.
             .task(id: tintDetails ? (displayCover ?? "") : "") {
-                coverTint = tintDetails ? await CoverTint.color(for: displayCover) : nil
+                let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
+                guard !Task.isCancelled else { return }
+                coverTint = result
             }
             .onChange(of: ttsBridge.isReady) { _, ready in handleBridgeReady(ready) }
             .onReceive(ttsManager.$currentBlockIndex) { newIndex in handleBlockIndex(newIndex) }
