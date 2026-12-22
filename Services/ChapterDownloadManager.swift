@@ -75,7 +75,7 @@ final class ChapterDownloadManager {
         guard !isConfigured else { resume(); return }
         networkTask = Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: Notification.Name("LNReaderNetworkChanged")) {
-                self?.resume()
+                self?.networkPolicyChanged()
             }
         }
         do {
@@ -231,6 +231,23 @@ final class ChapterDownloadManager {
             }
         }
     }
+    private var networkWaitMessage: String? {
+        guard NetworkMonitor.shared.isConnected() else { return "Waiting for a network connection." }
+        let wifiOnly = UserDefaults.standard.object(forKey: "downloads.wifiOnly") as? Bool ?? true
+        return wifiOnly && !NetworkMonitor.shared.isOnWiFi() ? "Waiting for Wi-Fi." : nil
+    }
+    /// The transport may change mid-chapter, not just between two queued items.
+    /// Cancel the active chapter on loss of an allowed path; cancellation returns
+    /// it to queued (never changes a user-paused item). The next path event resumes.
+    func networkPolicyChanged() {
+        guard isRunning || stateCounts[.queued, default: 0] > 0 else { return }
+        if let waiting = networkWaitMessage {
+            message = waiting
+            worker?.cancel()
+        } else {
+            resume()
+        }
+    }
     func resume() {
         if let stopping = worker, stopping.isCancelled {
             Task { [weak self] in await stopping.value; self?.resume() }
@@ -264,9 +281,7 @@ final class ChapterDownloadManager {
             }
             do {
                 while !Task.isCancelled {
-                    guard NetworkMonitor.shared.isConnected() else { message = "Waiting for a network connection."; break }
-                    if UserDefaults.standard.object(forKey: "downloads.wifiOnly") as? Bool ?? true,
-                       !NetworkMonitor.shared.isOnWiFi() { message = "Waiting for Wi-Fi. Tap Resume when connected."; break }
+                    if let waiting = networkWaitMessage { message = waiting; break }
                     message = nil
                     let next = try queue.next(revision: queueRevision) {
                         // Exclude completed history once per order revision, not once per chapter.

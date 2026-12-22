@@ -66,7 +66,7 @@ struct OfflineLibraryView: View {
         Section {
             LabeledContent("Downloaded", value: "\(completed.count) chapters")
             LabeledContent("Storage used", value: storageBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
-            Toggle("Wi-Fi only", isOn: $wifiOnly).onChange(of: wifiOnly) { _, _ in downloads.resume() }
+            Toggle("Wi-Fi only", isOn: $wifiOnly).onChange(of: wifiOnly) { _, _ in downloads.networkPolicyChanged() }
             let failed = pending.count { $0.state == .failed }
             if failed > 0 {
                 AppMenuButton("Retry failed (\(failed))", systemImage: "arrow.clockwise") {
