@@ -65,3 +65,41 @@ enum DownloadConnectionAction: Equatable {
         }
     }
 }
+
+/// What a chapter row shows for its download.
+enum ChapterDownloadStatus: Equatable {
+    case none, queued, downloading(Double), paused, failed, downloaded
+}
+
+extension ChapterDownloadStatus {
+    /// Identity is independent of progress: updating bytes/pages never replays a state change.
+    enum Phase: Equatable { case available, queued, transferring, paused, failed, complete }
+
+    var phase: Phase {
+        switch self {
+        case .none: .available
+        case .queued: .queued
+        case .downloading: .transferring
+        case .paused: .paused
+        case .failed: .failed
+        case .downloaded: .complete
+        }
+    }
+
+    /// A zero from the worker means no measured pages yet (also the case for novels).
+    /// No fabricated sweep, spinner, or timestamp-driven progress.
+    var measuredFraction: Double? {
+        guard case .downloading(let value) = self, value.isFinite, value > 0 else { return nil }
+        return min(value, 1)
+    }
+
+    init(queueState: DownloadState, progress: Double) {
+        switch queueState {
+        case .queued: self = .queued
+        case .paused: self = .paused
+        case .failed: self = .failed
+        case .completed: self = .downloaded
+        case .downloading: self = .downloading(progress)
+        }
+    }
+}
