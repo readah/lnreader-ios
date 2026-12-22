@@ -243,6 +243,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             config.userContentController = userContentController
 
             let webView = WKWebView(frame: .zero, configuration: config)
+            webView.isFindInteractionEnabled = true
             let uiColor = UIColor(hex: backgroundColorHex) ?? UIColor(AppTheme.readerBackground)
             webView.isOpaque = false
             webView.underPageBackgroundColor = uiColor
