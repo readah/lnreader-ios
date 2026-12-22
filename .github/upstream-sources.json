@@ -50,18 +50,6 @@
       ]
     },
     {
-      "id": "kagane",
-      "name": "Kagane",
-      "repo": "keiyoushi/extensions-source",
-      "branch": "main",
-      "path": "src/all/kagane",
-      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
-      "ported_at": "2026-12-07",
-      "files": [
-        "Services/Sources/Native/KaganeSource.swift"
-      ]
-    },
-    {
       "id": "mangafire",
       "name": "MangaFire",
       "repo": "keiyoushi/extensions-source",

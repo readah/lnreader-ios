@@ -48,6 +48,24 @@ struct NativeSourceDriftChecks {
             preconditionFailure("A silently ignored chapter filter must be reported")
         } catch SourceError.parseFailed { }
 
+        // Independently-generated synthetic HMAC and AES-GCM/raw-DEFLATE fixtures;
+        // no live credentials, network, or WebKit are needed for the codecs.
+        let keys = try MangaFireVrf.Keys(prefix: "test", sign: "0102030405060708090a0b0c0d0e0f10", data: "00112233445566778899aabbccddeeff")
+        let target = MangaFireVrf.target(path: "/api/v2/titles", params: [
+            ("keyword", "A+B & C"), ("genres_in[]", "7")
+        ])
+        precondition(target == "/api/v2/titles?keyword=A%2BB%20%26%20C&genres_in%5B%5D=7")
+        precondition(MangaFireVrf.signature(target: target, keys: keys, epochSeconds: 1_800_000_000) == "test.1satc.gFNmtlWF8-ZrJb5b")
+        let fixture = Data(base64Encoded: "AAECAwQFBgcICQoLgIN9jYLe29IVln9VXNzzv0cr2ZglmyehRhffPD05rWJ8AoDBe2s8ZAD+yj94hOfydNP3SihO29t5IeJDjk5IBRhcnGtthEGoXd6Dk1W4pQ==")!
+        let decoded = try MangaFireVrf.decodeEncrypted(fixture, keys: keys)
+        precondition(String(data: decoded, encoding: .utf8) == #"{"data":[{"id":"a1","title":"Fixture"}],"meta":{"has_more":false}}"#)
+        var corrupt = fixture
+        corrupt[corrupt.endIndex - 1] ^= 1
+        do {
+            _ = try MangaFireVrf.decodeEncrypted(corrupt, keys: keys)
+            preconditionFailure("A corrupt GCM tag must be rejected")
+        } catch { }
+
         print("PASS native-source-drift fixtures")
     }
 }

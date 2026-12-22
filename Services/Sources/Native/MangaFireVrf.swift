@@ -1,94 +1,186 @@
-// MangaFireVrf.swift - MangaFire's `vrf` request signature, ported byte for byte from VrfSigner.kt.
+// MangaFireVrf.swift - MangaFire's v2 public client protocol, as ported from
+// keiyoushi/extensions-source src/all/mangafire/VrfSigner.kt (d39460e).
 //
-// Three substitution stages over the path plus its sorted query string, then URL-safe base64.
-// The tables and keys are upstream's constants, not a secret.
+// The site's public JavaScript imports the signing and response keys when it boots.
+// Discover that configuration using WebKit, cache it in memory, and use the site's
+// current protocol. No hardcoded stale tables, persistence, or external key service.
 
 import Foundation
+import CryptoKit
+import Compression
 
-enum MangaFireVrf {
+actor MangaFireVrf {
+    struct Keys: Equatable, Sendable {
+        let prefix: String
+        let sign: Data
+        let data: Data
 
-    private struct Stage {
-        let table: [UInt8]
-        let key: [UInt8]
-        let iv: UInt8
-
-        init(table: String, key: String, iv: UInt8) {
-            self.table = [UInt8](Data(base64Encoded: table) ?? Data())
-            self.key = [UInt8](Data(base64Encoded: key) ?? Data())
-            self.iv = iv
+        init(prefix: String, sign: String, data: String) throws {
+            guard !prefix.isEmpty, prefix.count < 128,
+                  let signingKey = Self.hex(sign), !signingKey.isEmpty,
+                  let dataKey = Self.hex(data), [16, 24, 32].contains(dataKey.count) else {
+                throw SourceError.parseFailed("Invalid MangaFire client configuration")
+            }
+            self.prefix = prefix
+            self.sign = signingKey
+            self.data = dataKey
         }
 
-        func encrypt(_ data: [UInt8]) -> [UInt8] {
-            var previous = iv
-            return data.enumerated().map { index, byte in
-                previous = table[Int(byte ^ key[index % key.count] ^ previous)]
-                return previous
+        private static func hex(_ value: String) -> Data? {
+            let chars = Array(value.utf8)
+            guard chars.count.isMultiple(of: 2), chars.count <= 512 else { return nil }
+            var bytes = Data()
+            for index in stride(from: 0, to: chars.count, by: 2) {
+                guard let pair = String(bytes: chars[index...index+1], encoding: .utf8),
+                      let byte = UInt8(pair, radix: 16) else { return nil }
+                bytes.append(byte)
             }
+            return bytes
         }
     }
 
-    private static let stages = [
-        Stage(
-            table: "yINlmUNho8VYJT+ibTIP+9ESiULpVEtMOoD6U6lRE0R/xwXo/Xp9NrUgC4cw/Lmo33vUyjUE40kUoEWIr/fxfNNcq2s79ShQ5NhNrFnJ4hXPwOu/SuXzIbuTQKGFvfm08E9jvCfqAtoDqvQq3dVWPQFmJjgvkISBeXY3BgANR+yVnjGbcxZ47d6kLNfZPIayTq3/YGySb1KuVZodWp/WGNAO5pfMcpaK53Hhs0allBszaMaxuouOwdxbwgxIw6YunSsXjI05Yi0j9j4eHKfSXR8Ifo/Od+8iamRfCXTyvm7NGRGYdcQ0ywcK/u6RXhrbcCm4t2eCtrDgQVecJGkQ+A==",
-            key: "0Ec58JOY3uBzJK9m3zqIOpdlF7UFiax9DmA=", iv: 0x5A
-        ),
-        Stage(
-            table: "IUFltCxD3Oc2cwCgkJffthaOg9cgPUb0LgW6H/VtfcF0kc5F25t+aWj6JH9VOhOaY0rAFdUxlDnl5BLNvwEJvQtP5qcw7vdb/K+chnbwnspSHT8mz5lqwz41TezG0hkO06FTjJZhsyNuFLDpD2ZZxQj/QIRcF90zpmQ7Byu483WsQqUE0C342HL+JXngRB6fRzxRyVTaKu83h7UYTJ0QMt6ixFh6S3F8gqkKwrGTL3jHNBsD45UnifK8+RGtishQV2K3rujLKEkiZxpr2dYcudFW4oFsDKhad3CLBvuyTqsCo4B7mL5IKQ1vXo/MOOvq1I1d8ar9X6Ttu5KF4fZgiA==",
-            key: "AAdjb1iPY8CiDmq9H34tKTBF8a3oDQ==", iv: 0x35
-        ),
-        Stage(
-            table: "NQHlu1/wVO5EmkwQymF810qqY2xG1k2obcas4Z9mCsPEIFl9pRIjFxbJ7ybMHbBckT5Ton85E0FOeHezbh/mjlEYpmpnlXOS8dgrqeq2KfxImTh1YK9y0PeMNhzA1OQzSY9brYOJq/l2QnE/hwOeZIhPixVSKIUlDb5vLcH6RWKxkIEMuP0bDwIqQ71AJJaEaMJL7A6YtyIwoRT+L5v4aZzodN/0+3nOGsfblFjgxSfPzVDjNFeNl5P26+kEC/8AHgdrpAbt3hHz3HrRN1Y6e+JHgF7ncFWnoF0y3THL1S71WgWGCa6KtSzTCCG58n68nTyj2T3Sshk7utqCtMi/ZQ==",
-            key: "DELOJgPsVaCcblDtTGMdHzM=", iv: 0xBA
-        ),
-    ]
+    private var keys: Keys?
+    private var pending: Task<Keys, Error>?
 
-    private static let cacheLock = NSLock()
-    private nonisolated(unsafe) static var signCache: [String: String] = [:]
-
-    static func sign(_ path: String) -> String {
-        cacheLock.lock()
-        if let cached = signCache[path] {
-            cacheLock.unlock()
-            return cached
+    func request(site: SiteClient, path: String, params: [(String, String)]) async throws -> Data {
+        let target = Self.target(path: path, params: params)
+        let first = try await configuration(site: site)
+        do {
+            return try await send(site: site, target: target, keys: first)
+        } catch HTTPError.badStatus(let code, _) where code == 403 {
+            // The shared HTTP client deliberately doesn't expose a non-success response body.
+            // A plain 403 can mean a retired configuration; refresh once, not in a retry loop.
+            // Cloudflare challenges are a different error and are not intercepted here.
+            if keys == first { keys = nil }
+            let fresh = try await configuration(site: site)
+            return try await send(site: site, target: target, keys: fresh)
         }
-        cacheLock.unlock()
+    }
 
-        let data = stages.reduce([UInt8](path.utf8)) { $1.encrypt($0) }
-        let signed = Data(data).base64EncodedString()
+    private func configuration(site: SiteClient) async throws -> Keys {
+        if let keys { return keys }
+        if let pending { return try await pending.value }
+        let task = Task { try await Self.readConfiguration(site: site) }
+        pending = task
+        defer { pending = nil }
+        let loaded = try await task.value
+        keys = loaded
+        return loaded
+    }
+
+    private func send(site: SiteClient, target: String, keys: Keys) async throws -> Data {
+        let vrf = Self.signature(target: target, keys: keys)
+        let separator = target.contains("?") ? "&" : "?"
+        let response = try await site.send(target + separator + "vrf=" + vrf, headers: [
+            "X-Requested-With": "XMLHttpRequest"
+        ])
+        guard response.header("x-enc") == "1" else { return response.data }
+        return try Self.decodeEncrypted(response.data, keys: keys)
+    }
+
+    /// One canonical request target; sign exactly the bytes sent on the wire, including /api/v2.
+    static func target(path: String, params: [(String, String)]) -> String {
+        let query = params.map { "\(escape($0.0))=\(escape($0.1))" }.joined(separator: "&")
+        return path + (query.isEmpty ? "" : "?" + query)
+    }
+
+    static func signature(target: String, keys: Keys, epochSeconds: Int64 = Int64(Date().timeIntervalSince1970)) -> String {
+        let period = String(epochSeconds / 600, radix: 36)
+        let input = Data("\(period)\n\(target)".utf8)
+        let mac = HMAC<SHA256>.authenticationCode(for: input, using: SymmetricKey(data: keys.sign))
+        let encoded = Data(mac).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-
-        cacheLock.lock()
-        if signCache.count >= 512 { signCache.removeAll(keepingCapacity: true) }
-        signCache[path] = signed
-        cacheLock.unlock()
-        return signed
+        return "\(keys.prefix).\(period).\(encoded.prefix(16))"
     }
 
-    /// The query string for an `/api/<path>` request: the sorted params percent-encoded, then `vrf`.
-    ///
-    /// The signed string uses raw values, and numbers each run of a `key[]` as `key[0]`, `key[1]`, ...
-    /// while the wire keeps `key[]`, as the upstream interceptor does.
-    static func query(path: String, sortedParams: [(String, String)]) -> String {
-        var lastKey = ""
-        var index = 0
-        let signed = sortedParams.map { key, value -> String in
-            guard key.hasSuffix("[]") else { return "\(key)=\(value)" }
-            if lastKey != key { index = 0 }
-            lastKey = key
-            defer { index += 1 }
-            return "\(key.replacingOccurrences(of: "[]", with: "[\(index)]"))=\(value)"
-        }.joined(separator: "&")
+    /// Wire response: 12-byte nonce, ciphertext, then 16-byte GCM authentication tag.
+    /// The authenticated plaintext is a raw DEFLATE stream.
+    static func decodeEncrypted(_ bytes: Data, keys: Keys) throws -> Data {
+        guard bytes.count > 28 else { throw SourceError.parseFailed("Truncated encrypted MangaFire response") }
+        let nonce = try AES.GCM.Nonce(data: bytes.prefix(12))
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: bytes.dropFirst(12).dropLast(16), tag: bytes.suffix(16))
+        let compressed = try AES.GCM.open(box, using: SymmetricKey(data: keys.data))
+        return try inflate(compressed)
+    }
 
-        let wire = sortedParams.map { "\(escape($0.0))=\(escape($0.1))" }
-        let vrf = "vrf=" + sign(path + (signed.isEmpty ? "" : "?" + signed))
-        return (wire + [vrf]).joined(separator: "&")
+    private static func inflate(_ compressed: Data) throws -> Data {
+        // COMPRESSION_ZLIB is raw DEFLATE, as in EpubExporter. Grow only if necessary;
+        // a damaged/decompression-bomb response cannot allocate unlimited memory.
+        let maximum = 32 * 1024 * 1024
+        guard !compressed.isEmpty, compressed.count <= maximum else {
+            throw SourceError.parseFailed("Invalid compressed MangaFire response")
+        }
+        var capacity = min(maximum, max(4096, compressed.count * 3))
+        while true {
+            var output = [UInt8](repeating: 0, count: capacity)
+            let count = compressed.withUnsafeBytes { raw -> Int in
+                guard let source = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_decode_buffer(&output, capacity, source, compressed.count, nil, COMPRESSION_ZLIB)
+            }
+            if count > 0, count < capacity { return Data(output.prefix(count)) }
+            guard capacity < maximum else {
+                throw SourceError.parseFailed("Invalid or oversized MangaFire response")
+            }
+            capacity = min(maximum, capacity * 2)
+        }
+    }
+
+    private static func readConfiguration(site: SiteClient) async throws -> Keys {
+        // Read only the module URL selected by the public website, never an arbitrary caller URL.
+        let home = try await site.text("/", headers: ["Accept": "text/html"])
+        let pattern = try NSRegularExpression(pattern: #"https:[^"\s<>]+/polyfill-[^"\s<>]+\.js"#)
+        guard let match = pattern.firstMatch(in: home, range: NSRange(home.startIndex..., in: home)),
+              let range = Range(match.range, in: home) else {
+            throw SourceError.parseFailed("MangaFire client module not found")
+        }
+        let module = String(home[range])
+        guard let url = URL(string: module), url.scheme == "https", url.host() != nil,
+              let literal = try? JSONEncoder().encode(module),
+              let encoded = String(data: literal, encoding: .utf8) else {
+            throw SourceError.parseFailed("MangaFire client module URL is invalid")
+        }
+
+        // Match the upstream module initialization. This is the normal client-side configuration
+        // distributed by the website; do not attempt to solve a site verification challenge.
+        let html = """
+        <!doctype html><meta charset="utf-8"><script type="module">
+        try {
+            const keys = {};
+            const original = SubtleCrypto.prototype.importKey;
+            SubtleCrypto.prototype.importKey = function(format, key, algorithm) {
+                const name = algorithm.name ?? algorithm;
+                if (name === "HMAC" || name === "AES-GCM") {
+                    const bytes = ArrayBuffer.isView(key)
+                        ? new Uint8Array(key.buffer, key.byteOffset, key.byteLength) : new Uint8Array(key);
+                    keys[name] = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+                }
+                return original.apply(this, arguments);
+            };
+            const site = await import(\(encoded));
+            const sign = Object.values(site).find(value => typeof value === "function" && value.length === 2);
+            if (!sign) throw new Error("Missing signing function");
+            const { url } = await sign({ url: location.origin + "/api/v2/me" }, config => config.url);
+            const prefix = new URL(url).searchParams.get("vrf").split(".")[0];
+            window.__lnrPost(JSON.stringify({prefix, sign: keys.HMAC, data: keys["AES-GCM"]}));
+        } catch (_) {
+            window.__lnrPost(JSON.stringify({error: true}));
+        }
+        </script>
+        """
+        let result = try await WebViewCapture.capture(WebViewCaptureOptions(
+            url: site.baseURL + "/", html: html, timeoutMs: 20_000
+        ))
+        struct Config: Decodable { let prefix: String; let sign: String; let data: String }
+        guard let config = try? JSONDecoder().decode(Config.self, from: Data(result.utf8)) else {
+            throw SourceError.parseFailed("MangaFire client configuration could not be loaded")
+        }
+        return try Keys(prefix: config.prefix, sign: config.sign, data: config.data)
     }
 
     private static func escape(_ text: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-_.!~*'()[]")
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        // Use RFC 3986 unreserved ASCII only; percent encoding must match URL's wire form.
         return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
     }
 }
