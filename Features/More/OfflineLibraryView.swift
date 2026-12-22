@@ -43,8 +43,12 @@ struct OfflineLibraryView: View {
         .settingsScreen("Downloads")
         .environment(\.editMode, $editMode)
         .appToolbar { toolbarItems }
-        .task(id: completed.count) {
-            storageBytes = await Task.detached(priority: .utility) { ChapterDownloadManager.storageBytes() }.value
+        .task(id: downloads.isRunning ? nil : Optional(completed.count)) {
+            // A long download batch shouldn't walk every page file after each chapter.
+            guard !downloads.isRunning else { return }
+            let scan = Task.detached(priority: .utility) { ChapterDownloadManager.storageBytes() }
+            let bytes = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+            if !Task.isCancelled { storageBytes = bytes }
         }
         .appConfirmationDialog("Cancel every pending download?", isPresented: $confirmCancelAll, titleVisibility: .visible) {
             Button("Cancel \(pending.count) downloads", role: .destructive) { downloads.cancelAll() }
@@ -62,7 +66,13 @@ struct OfflineLibraryView: View {
         Section {
             LabeledContent("Downloaded", value: "\(completed.count) chapters")
             LabeledContent("Storage used", value: storageBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
-            Toggle("Wi-Fi only", isOn: $wifiOnly).onChange(of: wifiOnly) { _, _ in downloads.resume() }
+            Toggle("Wi-Fi only", isOn: $wifiOnly).onChange(of: wifiOnly) { _, _ in downloads.networkPolicyChanged() }
+            let failed = pending.count { $0.state == .failed }
+            if failed > 0 {
+                AppMenuButton("Retry failed (\(failed))", systemImage: "arrow.clockwise") {
+                    downloads.retryFailed()
+                }
+            }
             if !pending.isEmpty {
                 AppMenuButton(hasRunning ? "Pause all" : "Resume all", systemImage: hasRunning ? "pause.fill" : "play.fill") {
                     if hasRunning { downloads.pauseAll() } else { downloads.resumeAll() }
@@ -120,7 +130,7 @@ struct OfflineLibraryView: View {
                     LabeledContent(row.entry.displayTitle, value: "\(row.items.count)")
                 }
                     .swipeActions {
-                        Button("Delete", role: .destructive) { for item in row.items { downloads.remove(item) } }
+                        Button("Delete", role: .destructive) { downloads.removeBatch(row.items) }
                     }
             }
         }

@@ -15,6 +15,7 @@ struct ContentView: View {
     @Environment(SyncManager.self) private var syncManager
     @Environment(SourceManager.self) private var sourceManager
     @Environment(\.modelContext) private var modelContext
+    @AppStorage(AppTab.openingKey) private var openingPreference = AppTab.library.rawValue
     @AppStorage("general.autoUpdateOnLaunch") private var autoUpdateOnLaunch = false
     @AppStorage(MinimalMode.enabledKey) private var minimalMode = false
     @AppStorage(ChromeAppearance.noLiquidGlassKey) private var noLiquidGlass = false
@@ -23,7 +24,12 @@ struct ContentView: View {
     @State private var classicTabBarHidden = false
     @State private var measuredTabBarHeight: CGFloat = 0
     @State private var keyboardVisible = false
-    @State private var selectedTab: AppTab = .library
+    @State private var selectedTab: AppTab
+
+    init() {
+        // Seed state before the first body, never flash Library and jump a frame later.
+        _selectedTab = State(initialValue: AppTab.openingTab())
+    }
     @State private var readerRouter = ReaderRouter()
     /// Bumped when the History tab is tapped while already showing; resumes the top entry.
     @State private var historyResume = 0
@@ -67,6 +73,14 @@ struct ContentView: View {
             }
         }
         .environment(readerRouter)
+        .onChange(of: openingPreference) { _, choice in
+            if choice != AppTab.lastUsedChoice { UserDefaults.standard.removeObject(forKey: AppTab.lastKey) }
+            else if !IncognitoMode.shared.isOn { AppTab.remember(selectedTab) }
+        }
+        .onChange(of: selectedTab) { _, tab in
+            // Incognito history does not leak into the next public launch.
+            if !IncognitoMode.shared.isOn { AppTab.remember(tab) }
+        }
         .environment(\.isReaderPresented, readerRouter.request != nil)
         // A `lnreader://entry` link (see `EntryLink`) opens in the library stack,
         // so Back lands there. The reader is closed first, or the entry would be
@@ -112,7 +126,8 @@ struct ContentView: View {
                 // the main actor. Starting it inside the launch task means the
                 // first scroll of the session competes with it. Give the first
                 // frame and the first tap a clear run.
-                try? await Task.sleep(for: .seconds(2))
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard !Task.isCancelled else { return }
                 await libraryManager.updateLibrary(context: modelContext, sourceManager: sourceManager, automatic: true)
             }
         }
@@ -205,16 +220,7 @@ struct ContentView: View {
                                 onReselect: { tab in
                                     if tab == .history { historyResume += 1 }
                                 }
-                            ) {
-                                for tab in AppTab.allCases {
-                                    TabLabel(
-                                        value: tab,
-                                        activeSymbol: tab.activeImage,
-                                        inActiveSymbol: tab.inactiveImage,
-                                        accessibilityLabel: tab.title
-                                    )
-                                }
-                            }
+                            )
                             .padding(.horizontal, 16)
                             .padding(.bottom, -6)
                         }
@@ -327,36 +333,7 @@ private struct UpdateBannerHost: ViewModifier {
 
 // MARK: - Tab Definition
 
-/// All available tabs in the main navigation
-enum AppTab: String, CaseIterable, Identifiable {
-    case library
-    case updates
-    case history
-    case browse
-    case more
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .library: "Library"
-        case .updates: "Updates"
-        case .history: "History"
-        case .browse: "Browse"
-        case .more: "More"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .library: "books.vertical"
-        case .updates: "bell"
-        case .history: "clock"
-        case .browse: "safari"
-        case .more: "ellipsis"
-        }
-    }
-
+extension AppTab {
     var activeAssetName: String { "tab_\(rawValue)_active" }
     var inactiveAssetName: String { "tab_\(rawValue)_inactive" }
 

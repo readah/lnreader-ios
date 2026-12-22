@@ -100,8 +100,8 @@ Add to `sources`:
 `id` is the marker in the issue body and the name you pass to `--bump`; `files` is what the
 issue tells you to edit. Manga ports point at `keiyoushi/extensions-source` (`src/<lang>/<name>`
 for one site, `lib-multisrc/<name>` for a family), novel ports at
-`lnreader/lnreader-plugins` (`plugins/multisrc/<template>`). Every port has an entry; a source
-written from scratch would not.
+`lnreader/lnreader-plugins` (`plugins/multisrc/<template>`). Track ports with an active upstream
+implementation; independently maintained sources are not tracked.
 
 When you have ported a change, record the new commit — the open issue closes itself on the
 next run:
@@ -117,3 +117,15 @@ short sha from `git log` or the repo HEAD is resolved rather than written down a
 `--dry-run` reports what would happen without touching issues; `--only <id>` checks one entry.
 Locally a check needs `GH_TOKEN` (any token with `issues: write`) and `GITHUB_REPOSITORY`;
 `--bump` needs neither and runs unauthenticated.
+
+### When upstream withdraws a port
+
+A deletion is not a port update: do not record the deletion commit as `ported_sha`. If LNReader
+retains the native implementation independently, retire its drift entry and record the last real
+baseline and the upstream removal here. Keep the registered source key and persisted URLs intact.
+
+- **Kagane** was ported from [`3a59f85`](https://github.com/keiyoushi/extensions-source/commit/3a59f85357ad901be3c1ff16bba5c0196a836051).
+  Keiyoushi deleted `src/all/kagane` at [`e518070`](https://github.com/keiyoushi/extensions-source/commit/e518070d0fdb608680da68a9af60c976c786026c),
+  so there is no active upstream implementation to compare. LNReader retains `builtin:kagane`
+  and its existing URLs to preserve library entries, downloads and backup mappings. This tracking
+  change does not verify current online access: the live check received a Cloudflare challenge.

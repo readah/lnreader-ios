@@ -561,7 +561,7 @@ struct LibraryView: View {
     /// changes — and when a write dropped a count, so a finished chapter shows
     /// up in the badges and in an unread sort without a relaunch.
     private var filterCountsKey: String {
-        "\(needsChapterCounts)|\(needsChapterDates)|\(libraryCount)|\(scenePhase == .active)"
+        "\(needsChapterCounts)|\(countExtras.rawValue)|\(libraryCount)|\(scenePhase == .active)"
             + "|\(LibraryChapterCounts.shared.revision)"
     }
 
@@ -571,13 +571,12 @@ struct LibraryView: View {
         activeFilter.needsChapterCounts || activeSort.needsChapterCounts
     }
 
-    private var needsChapterDates: Bool { activeSort.needsChapterDates }
-
     /// The optional counts this screen reads. Total and unread are always
     /// counted; these are one extra query per entry each.
     private var countExtras: LibraryChapterCounts.Extras {
         var extras = activeSort.countExtras
         if activeFilter.needsDownloads { extras.insert(.downloads) }
+        if activeFilter.newChapters != .off { extras.insert(.newCount) }
         return extras
     }
 
@@ -678,12 +677,14 @@ struct LibraryView: View {
         if filter.needsChapterCounts, let counts = filterCounts[entry.persistentModelID] {
             facts.unread = counts.unread
             facts.total = counts.total
-            facts.downloaded = counts.downloaded
+            facts.downloaded = counts.loaded.contains(.downloads) ? counts.downloaded : (filter.downloaded == .include ? 1 : 0)
+            facts.newChapters = counts.loaded.contains(.newCount) ? counts.new : (filter.newChapters == .include ? 1 : 0)
         } else if filter.needsChapterCounts {
             // Unknown: satisfy whatever the filter asks so the entry stays visible.
             facts.unread = filter.unread == .exclude ? 0 : 1
             facts.total = filter.started == .exclude ? facts.unread : facts.unread + 1
             facts.downloaded = filter.downloaded == .exclude ? 0 : 1
+            facts.newChapters = filter.newChapters == .include ? 1 : 0
         }
         facts.isCompleted = entry.status == .completed
         if filter.tracked != .off { facts.isTracked = !entry.tracks.isEmpty }

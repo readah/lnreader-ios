@@ -83,6 +83,7 @@ struct LibraryOptionsSheet: View {
             Section {
                 filterRow("Downloaded", noun: "downloaded", systemImage: "arrow.down.circle", state: $filter.downloaded)
                 filterRow("Unread", noun: "unread", systemImage: "eye.slash", state: $filter.unread)
+                filterRow("New chapters", noun: "titles with new unread chapters", systemImage: "sparkles", state: $filter.newChapters)
                 filterRow("Started", noun: "started", systemImage: "book", state: $filter.started)
                 filterRow("Completed", noun: "completed", systemImage: "checkmark.seal", state: $filter.completed)
                 filterRow("Tracked", noun: "tracked", systemImage: "chart.bar", state: $filter.tracked)

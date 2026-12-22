@@ -206,7 +206,9 @@ struct MangaReaderView: View {
             await loadChapterChoices()
         }
         .task(id: tintDetails ? (displayCover ?? "") : "") {
-            coverTint = tintDetails ? await CoverTint.color(for: displayCover) : nil
+            let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
+            guard !Task.isCancelled else { return }
+            coverTint = result
         }
         .environment(\.coverTint, coverTint)
         .appSheet(isPresented: $showChapterSheet) { chapterSheet }

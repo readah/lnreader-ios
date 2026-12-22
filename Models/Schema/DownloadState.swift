@@ -17,7 +17,51 @@ enum DownloadState: String, Codable, CaseIterable, Sendable, Hashable {
     /// Gave up after retries; `DownloadItem.error` holds the reason.
     case failed
 
+    /// An interrupted transfer may run on the next allowed path, but an explicit
+    /// pause or retry that arrived while the old task stopped remains authoritative.
+    var afterInterruption: Self { self == .downloading ? .queued : self }
+
+    func shouldResume(includingPaused: Bool) -> Bool {
+        self == .failed || (includingPaused && self == .paused)
+    }
+
     var isTerminal: Bool {
         self == .completed || self == .failed
+    }
+}
+
+/// Ordered candidates for one drain. Enqueue/retry/reorder advances the revision.
+/// Pause and removal do not need a refetch: eligibility is rechecked before each claim.
+struct DownloadQueueCursor<Item> {
+    private var revision: UInt64?
+    private var remaining: ArraySlice<Item> = []
+
+    mutating func next(revision current: UInt64, load: () throws -> [Item],
+                       eligible: (Item) -> Bool) rethrows -> Item? {
+        if revision != current {
+            remaining = try load()[...]
+            revision = current
+        }
+        while let item = remaining.popFirst() {
+            if eligible(item) { return item }
+        }
+        return nil
+    }
+}
+
+enum DownloadConnectionAction: Equatable {
+    case idle, resume, waitForNetwork, waitForWiFi
+
+    static func evaluate(hasWork: Bool, connected: Bool, onWiFi: Bool, wifiOnly: Bool) -> Self {
+        guard hasWork else { return .idle }
+        guard connected else { return .waitForNetwork }
+        return wifiOnly && !onWiFi ? .waitForWiFi : .resume
+    }
+    var waitMessage: String? {
+        switch self {
+        case .waitForNetwork: "Waiting for a network connection."
+        case .waitForWiFi: "Waiting for Wi-Fi."
+        case .idle, .resume: nil
+        }
     }
 }

@@ -58,17 +58,11 @@ struct ReaderView: View {
     @State private var errorMessage: String?
     @State private var isPreparingTTS = false
     @State private var cachedChapters: [Chapter] = []
+    // Resolved once per chapter load, not on each scroll/TTS tick or toolbar redraw.
+    @State private var chapterIndex: Int?
     
     // NovelFire / NovelPhoenix Comments State (same backend, different host)
-    @State private var novelfirePostId = ""
-    @State private var novelfireChapterId = ""
-    @State private var novelfireCsrfToken = ""
-    @State private var commentsHtml = ""
-    @State private var nextCursor: String? = nil
-    @State private var hasMoreComments = false
-    @State private var showLoginSheet = false
     @State private var showCommentsSheet = false
-    @State private var commentsTask: Task<Void, Never>?
 
     /// Comment site for the current source, if chapter comments are supported.
     private var commentSite: CommentSite? { CommentSite.site(for: SourceKey.identifier(from: sourceKey)) }
@@ -98,7 +92,6 @@ struct ReaderView: View {
     /// scroll and TTS tick.
     @State private var displayCover: String?
 
-    @ObservedObject private var focusManager = FocusModeManager.shared
 
     init(
         chapterPath: String,
@@ -154,7 +147,9 @@ struct ReaderView: View {
             // The sheets draw the book's atmosphere; extract its colour once
             // per cover instead of per redraw, exactly as the manga reader does.
             .task(id: tintDetails ? (displayCover ?? "") : "") {
-                coverTint = tintDetails ? await CoverTint.color(for: displayCover) : nil
+                let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
+                guard !Task.isCancelled else { return }
+                coverTint = result
             }
             .onChange(of: ttsBridge.isReady) { _, ready in handleBridgeReady(ready) }
             .onReceive(ttsManager.$currentBlockIndex) { newIndex in handleBlockIndex(newIndex) }
@@ -173,7 +168,6 @@ struct ReaderView: View {
             }
             .onAppear { FocusModeManager.shared.updateFocusStatus() }
             .onDisappear {
-                commentsTask?.cancel()
                 // Reading position is written on a coalescing timer while
                 // scrolling; closing the reader is the moment to make sure the
                 // last few seconds are not lost.
@@ -194,13 +188,12 @@ struct ReaderView: View {
             .toolbar(.hidden, for: .tabBar)
             .statusBarHidden(!chrome.isControl)
             .background(EdgeSwipeDismiss(edges: [.left]) {
-                guard !showSettings, !showChapterList, !showLoginSheet, !showCommentsSheet, !showAudioDownloads else { return }
+                guard !showSettings, !showChapterList, !showCommentsSheet, !showAudioDownloads else { return }
                 dismiss()
             })
             .onChange(of: chrome) { _, state in ttsBridge.setControlsVisible(state.isControl) }
             .appSheet(isPresented: $showSettings, systemBackground: true) { settingsSheet }
             .fullScreenCover(isPresented: $showChapterList) { chapterListSheet }
-            .appSheet(isPresented: $showLoginSheet) { loginSheet }
             .appSheet(isPresented: $showCommentsSheet) { commentsSheet }
             .appSheet(isPresented: $showAudioDownloads) { audioDownloadsSheet }
             .alert("Narration", isPresented: narrationAlert) {
@@ -210,6 +203,10 @@ struct ReaderView: View {
                 }
             } message: { Text(ttsErrorMessage ?? "") }
             .onReceive(ttsBridge.paragraphScrollPublisher) { position in
+                // A Find jump isn't reading progress (it can land on the last paragraph).
+                #if os(iOS)
+                guard ttsBridge.webView?.findInteraction?.isFindNavigatorVisible != true else { return }
+                #endif
                 // Only update progress when TTS is not active (TTS updates it automatically)
                 guard !isCurrentSpeech, let chapter = currentChapter else { return }
                 libraryManager.recordReadingPosition(
@@ -280,13 +277,8 @@ struct ReaderView: View {
                     highlightColorHex: highlightColorHex,
                     highlightOpacity: highlightOpacity,
                     justifyText: justifyText,
-                    commentsHtml: "",
-                    hasMoreComments: false,
                     onTap: { toggleControls() },
-                    onParagraphTap: { _ in },
-                    onLoadMoreComments: nil,
-                    onLikeComment: nil,
-                    onDislikeComment: nil
+                    onParagraphTap: { _ in }
                 )
                 .ignoresSafeArea(.all)
                 .opacity(ttsBridge.isReady ? 1 : 0)
@@ -313,6 +305,14 @@ struct ReaderView: View {
                 isPreparingTTS: isPreparingTTS,
                 onDismiss: { dismiss() },
                 onSettings: openSettings,
+                onFind: {
+                    #if os(iOS)
+                    guard ttsBridge.isReady, let find = ttsBridge.webView?.findInteraction else { return }
+                    setChrome(.focus)
+                    find.presentFindNavigator(showingReplace: false)
+                    #endif
+                },
+                canFind: ttsBridge.isReady && !isLoading && errorMessage == nil,
                 onTTSStart: { isCurrentSpeech ? stopTTSPlayback() : startTTSPlayback() },
                 onPreviousChapter: navigateToPreviousChapter,
                 onNextChapter: navigateToNextChapter,
@@ -409,25 +409,10 @@ struct ReaderView: View {
         .environment(\.coverTint, coverTint)
     }
 
-    private var loginSheet: some View {
-        NovelFireLoginView(onLoginSuccess: {
-            loadNovelFireComments()
-        }, site: commentSite ?? .novelFire)
-    }
-
     private var commentsSheet: some View {
-        NovelFireCommentsView(
-            postId: novelfirePostId,
-            chapterId: novelfireChapterId,
-            csrfToken: novelfireCsrfToken,
-            initialCommentsHtml: commentsHtml,
-            initialNextCursor: nextCursor,
-            initialHasMore: hasMoreComments,
-            chapterPath: currentChapterPath,
-            backgroundColorHex: backgroundColorHex,
-            textColorHex: textColorHex,
-            site: commentSite ?? .novelFire
-        )
+        NovelFireCommentsView(chapterPath: currentChapterPath, backgroundColorHex: backgroundColorHex,
+                             textColorHex: textColorHex, site: commentSite ?? .novelFire)
+            .id(currentChapterPath)
     }
 
     private var audioDownloadsSheet: some View {
@@ -543,9 +528,9 @@ struct ReaderView: View {
     }
 
     private func refreshChapterHighlights() {
-        let chapterURL = currentChapterPath
+        let chapterURL = currentChapterPath, book = entryURL, source = sourceKey
         let descriptor = FetchDescriptor<Highlight>(
-            predicate: #Predicate { $0.chapterURL == chapterURL },
+            predicate: #Predicate { $0.chapterURL == chapterURL && $0.entryURL == book && $0.sourceKey == source },
             sortBy: [SortDescriptor(\.paragraphIndex), SortDescriptor(\.startOffset)]
         )
         chapterHighlights = (try? modelContext.fetch(descriptor)) ?? []
@@ -572,57 +557,29 @@ struct ReaderView: View {
     }
 
     private var currentChapter: Chapter? {
-        cachedChapters.first(where: { $0.url == currentChapterPath })
+        guard let chapterIndex, cachedChapters.indices.contains(chapterIndex),
+              cachedChapters[chapterIndex].url == currentChapterPath else { return nil }
+        return cachedChapters[chapterIndex]
     }
 
     // MARK: - Navigation Helpers
 
-    private var sortedChapters: [Chapter] {
-        cachedChapters
+    private func neighbouringChapter(_ offset: Int) -> Chapter? {
+        guard currentChapter != nil, let chapterIndex else { return nil }
+        let neighbour = chapterIndex + offset
+        guard cachedChapters.indices.contains(neighbour) else { return nil }
+        return cachedChapters[neighbour]
     }
 
-    private var hasPreviousChapter: Bool {
-        guard entryURL != nil,
-            let currentIndex = sortedChapters.firstIndex(where: { $0.url == currentChapterPath })
-        else { return false }
-        return currentIndex > 0
-    }
-
-    private var hasNextChapter: Bool {
-        guard entryURL != nil,
-            let currentIndex = sortedChapters.firstIndex(where: { $0.url == currentChapterPath })
-        else { return false }
-        return currentIndex < sortedChapters.count - 1
-    }
+    private var hasPreviousChapter: Bool { neighbouringChapter(-1) != nil }
+    private var hasNextChapter: Bool { neighbouringChapter(1) != nil }
 
     private func navigateToPreviousChapter() {
-        ttsManager.stop()
-        guard
-            let currentIndex = sortedChapters.firstIndex(where: { $0.url == currentChapterPath }),
-            currentIndex > 0
-        else { return }
-        let prevChapter = sortedChapters[currentIndex - 1]
-        currentChapterPath = prevChapter.url
-        currentChapterName = prevChapter.name
-        isLoading = true
-        Task {
-            await loadChapter()
-        }
+        if let chapter = neighbouringChapter(-1) { navigateToChapter(chapter) }
     }
 
     private func navigateToNextChapter() {
-        ttsManager.stop()
-        guard
-            let currentIndex = sortedChapters.firstIndex(where: { $0.url == currentChapterPath }),
-            currentIndex < sortedChapters.count - 1
-        else { return }
-        let nextChapter = sortedChapters[currentIndex + 1]
-        currentChapterPath = nextChapter.url
-        currentChapterName = nextChapter.name
-        isLoading = true
-        Task {
-            await loadChapter()
-        }
+        if let chapter = neighbouringChapter(1) { navigateToChapter(chapter) }
     }
 
     private func navigateToChapter(_ chapter: Chapter) {
@@ -657,6 +614,7 @@ struct ReaderView: View {
                 )
             }
         }
+        chapterIndex = cachedChapters.firstIndex { $0.url == requestedPath }
         if let manifest = ttsManager.manifest, manifest.bookId == audioBookId, manifest.chapterId == currentChapterPath {
             htmlContent = TTSBookIdentity.html(blocks: manifest.blocks)
             displayedAudioRevision = manifest.contentRevision
@@ -689,7 +647,7 @@ struct ReaderView: View {
             displayedAudioRevision = revision
             isLoading = false
             if recordsHistory, let entry = fetchEntry(),
-               let chapter = entry.chapters.first(where: { $0.url == requestedPath }) {
+               let chapter = currentChapter {
                 libraryManager.recordHistory(entry: entry, chapter: chapter, context: modelContext)
             }
             return
@@ -718,14 +676,10 @@ struct ReaderView: View {
 
             // Record reading history
             if let entry = fetchEntry(),
-               let chapter = cachedChapters.first(where: { $0.url == currentChapterPath }) {
+               let chapter = currentChapter {
                 libraryManager.recordHistory(entry: entry, chapter: chapter, context: modelContext)
             }
 
-            // Fetch NovelFire / NovelPhoenix comments asynchronously
-            if commentSite != nil {
-                loadNovelFireComments()
-            }
         } catch {
             guard chapterLoadID == loadID else { return }
             errorMessage = error.localizedDescription
@@ -785,124 +739,6 @@ struct ReaderView: View {
                          audioRevision: nil, recordsHistory: true)
         } catch {
             return .problem("Failed to load local chapter: \(error.localizedDescription)")
-        }
-    }
-
-    private func loadNovelFireComments() {
-        guard let site = commentSite else { return }
-        // Cancel any in-flight fetch from a previous chapter so a slow
-        // response can't overwrite the current chapter's comments.
-        commentsTask?.cancel()
-        self.novelfirePostId = ""
-        self.novelfireChapterId = ""
-        self.novelfireCsrfToken = ""
-        self.commentsHtml = ""
-        self.nextCursor = nil
-        self.hasMoreComments = false
-
-        commentsTask = Task {
-            do {
-                let meta = try await NovelFireCommentsService.shared.fetchChapterMetadata(chapterPath: currentChapterPath, site: site)
-                guard !Task.isCancelled else { return }
-                self.novelfirePostId = meta.postId
-                self.novelfireChapterId = meta.chapterId
-                self.novelfireCsrfToken = meta.csrfToken
-
-                let response = try await NovelFireCommentsService.shared.fetchComments(postId: meta.postId, chapterId: meta.chapterId, site: site)
-                guard !Task.isCancelled else { return }
-                self.commentsHtml = response.html
-                self.nextCursor = response.next_cursor
-                self.hasMoreComments = response.has_more_pages
-            } catch is CancellationError {
-                // Superseded by a newer chapter — ignore.
-            } catch {
-                #if DEBUG
-                print("⚠️ Failed to load \(site.displayName) comments: \(error.localizedDescription)")
-                #endif
-            }
-        }
-    }
-
-    private func loadMoreComments() {
-        guard let site = commentSite,
-              !novelfirePostId.isEmpty && !novelfireChapterId.isEmpty,
-              let cursor = nextCursor else { return }
-        Task {
-            do {
-                let response = try await NovelFireCommentsService.shared.fetchComments(
-                    postId: novelfirePostId,
-                    chapterId: novelfireChapterId,
-                    cursor: cursor,
-                    site: site
-                )
-                self.commentsHtml += response.html
-                self.nextCursor = response.next_cursor
-                self.hasMoreComments = response.has_more_pages
-
-                // Append comments via JS to prevent losing scroll position.
-                // JSON-encode the fragment so quotes/newlines/emoji survive.
-                let encoded: String = {
-                    if let data = try? JSONEncoder().encode(response.html),
-                       let s = String(data: data, encoding: .utf8) { return s }
-                    return "\"\""
-                }()
-                let js = "window.appendComments(\(encoded), \(response.has_more_pages ? "true" : "false"));"
-                _ = try? await ttsBridge.webView?.evaluateJavaScript(js)
-            } catch {
-                #if DEBUG
-                print("⚠️ Failed to load more comments: \(error)")
-                #endif
-            }
-        }
-    }
-
-    private func handleLikeComment(commentId: String) {
-        handleCommentAction(commentId: commentId, isLike: true)
-    }
-
-    private func handleDislikeComment(commentId: String) {
-        handleCommentAction(commentId: commentId, isLike: false)
-    }
-
-    private func handleCommentAction(commentId: String, isLike: Bool) {
-        guard let site = commentSite else { return }
-        if !NovelFireCommentsService.shared.hasSession(for: site) {
-            self.showLoginSheet = true
-            return
-        }
-
-        let csrf = self.novelfireCsrfToken
-        let referer = site.referer(chapterPath: currentChapterPath)
-
-        Task {
-            do {
-                let response: NovelFireCommentsService.ActionResponse
-                if isLike {
-                    response = try await NovelFireCommentsService.shared.likeComment(commentId: commentId, csrfToken: csrf, referer: referer, site: site)
-                } else {
-                    response = try await NovelFireCommentsService.shared.dislikeComment(commentId: commentId, csrfToken: csrf, referer: referer, site: site)
-                }
-
-                // Success! Update WebView UI
-                let js = "window.updateCommentLikes(\"\(commentId)\", \(response.likes), \(response.dislikes), \(isLike ? "true" : "false"));"
-                _ = try? await ttsBridge.webView?.evaluateJavaScript(js)
-            } catch {
-                #if DEBUG
-                print("⚠️ Comment action failed: \(error)")
-                #endif
-                if (error as NSError).code == 419 {
-                    do {
-                        let meta = try await NovelFireCommentsService.shared.fetchChapterMetadata(chapterPath: currentChapterPath, site: site, forceRefresh: true)
-                        self.novelfireCsrfToken = meta.csrfToken
-                        let js = "alert('Session refreshed. Please try liking/disliking again.');"
-                        _ = try? await ttsBridge.webView?.evaluateJavaScript(js)
-                    } catch {
-                        #if DEBUG
-                        print("⚠️ Failed to refresh CSRF token: \(error)")
-                        #endif
-                    }
-                }
-            }
         }
     }
 

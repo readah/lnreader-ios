@@ -30,13 +30,8 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
         let highlightColorHex: String
         let highlightOpacity: Double
         let justifyText: Bool
-        let commentsHtml: String
-        let hasMoreComments: Bool
         var onTap: (() -> Void)? = nil
         var onParagraphTap: ((Int) -> Void)? = nil
-        var onLoadMoreComments: (() -> Void)? = nil
-        var onLikeComment: ((String) -> Void)? = nil
-        var onDislikeComment: ((String) -> Void)? = nil
 
         class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate {
             var parent: ReaderContent?
@@ -63,8 +58,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             var loadedHighlightColorHex: String?
             var loadedHighlightOpacity: Double?
             var loadedJustifyText: Bool?
-            var loadedCommentsHtml: String?
-            var loadedHasMoreComments: Bool?
 
             private var scrollObservation: NSKeyValueObservation?
             private var speedometer = ScrollSpeedometer()
@@ -173,7 +166,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             @MainActor private func reload(_ webView: WKWebView) {
                 guard let parent, let content = loadedHtmlContent else { return }
                 bridge?.contentDidChange()
-                let html = parent.readerHTML(content: content, comments: loadedCommentsHtml ?? "")
+                let html = parent.readerHTML(content: content)
                 webView.loadHTMLString(html, baseURL: parent.baseURL)
             }
 
@@ -203,20 +196,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                     DispatchQueue.main.async { [weak self] in
                         self?.onTap?()
                     }
-                } else if message.name == "loadMoreComments" {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.parent?.onLoadMoreComments?()
-                    }
-                } else if message.name == "likeComment",
-                          let commentId = message.body as? String {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.parent?.onLikeComment?(commentId)
-                    }
-                } else if message.name == "dislikeComment",
-                          let commentId = message.body as? String {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.parent?.onDislikeComment?(commentId)
-                    }
                 }
             }
         }
@@ -237,12 +216,10 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             userContentController.add(helper, name: "toggleControls")
             userContentController.add(helper, name: "readerHighlightRequest")
             userContentController.add(helper, name: "readerSelectionChanged")
-            userContentController.add(helper, name: "loadMoreComments")
-            userContentController.add(helper, name: "likeComment")
-            userContentController.add(helper, name: "dislikeComment")
             config.userContentController = userContentController
 
             let webView = WKWebView(frame: .zero, configuration: config)
+            webView.isFindInteractionEnabled = true
             let uiColor = UIColor(hex: backgroundColorHex) ?? UIColor(AppTheme.readerBackground)
             webView.isOpaque = false
             webView.underPageBackgroundColor = uiColor
@@ -285,7 +262,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             
             let contentChanged = context.coordinator.loadedHtmlContent != htmlContent ||
                                  context.coordinator.loadedBionicReading != bionicReading
-            let commentsChanged = context.coordinator.loadedCommentsHtml != commentsHtml
             let styleChanged = context.coordinator.loadedFontSize != fontSize ||
                                context.coordinator.loadedLineHeight != lineHeight ||
                                context.coordinator.loadedFontFamily != fontFamily ||
@@ -364,13 +340,12 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                 #endif
             }
             
-            if contentChanged || context.coordinator.loadedHtmlContent == nil || (commentsChanged && context.coordinator.loadedCommentsHtml == nil) {
+            if contentChanged || context.coordinator.loadedHtmlContent == nil {
                 bridge.contentDidChange()
-                let html = readerHTML(content: htmlContent, comments: commentsHtml)
+                let html = readerHTML(content: htmlContent)
                 webView.loadHTMLString(html, baseURL: baseURL)
                 
                 context.coordinator.loadedHtmlContent = htmlContent
-                context.coordinator.loadedCommentsHtml = commentsHtml
                 context.coordinator.loadedFontSize = fontSize
                 context.coordinator.loadedLineHeight = lineHeight
                 context.coordinator.loadedFontFamily = fontFamily
@@ -389,8 +364,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                 context.coordinator.loadedHighlightColorHex = highlightColorHex
                 context.coordinator.loadedHighlightOpacity = highlightOpacity
                 context.coordinator.loadedJustifyText = justifyText
-            } else if commentsChanged {
-                context.coordinator.loadedCommentsHtml = commentsHtml
             } else if styleChanged {
                 let resolvedBg = backgroundColorHex.isEmpty ? "" : backgroundColorHex
                 let resolvedText = textColorHex.isEmpty ? "" : textColorHex
@@ -473,9 +446,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             lhs.grainIntensity == rhs.grainIntensity &&
             lhs.highlightColorHex == rhs.highlightColorHex &&
             lhs.highlightOpacity == rhs.highlightOpacity &&
-            lhs.justifyText == rhs.justifyText &&
-            lhs.commentsHtml == rhs.commentsHtml &&
-            lhs.hasMoreComments == rhs.hasMoreComments
+            lhs.justifyText == rhs.justifyText
         }
     }
 #else
@@ -501,13 +472,8 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
         let highlightColorHex: String
         let highlightOpacity: Double
         let justifyText: Bool
-        let commentsHtml: String
-        let hasMoreComments: Bool
         var onTap: (() -> Void)? = nil
         var onParagraphTap: ((Int) -> Void)? = nil
-        var onLoadMoreComments: (() -> Void)? = nil
-        var onLikeComment: ((String) -> Void)? = nil
-        var onDislikeComment: ((String) -> Void)? = nil
 
         class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             var loadedHtmlContent: String?
@@ -529,8 +495,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             var loadedHighlightColorHex: String?
             var loadedHighlightOpacity: Double?
             var loadedJustifyText: Bool?
-            var loadedCommentsHtml: String?
-            var loadedHasMoreComments: Bool?
             weak var bridge: ReaderContentBridge?
             var onParagraphTap: ((Int) -> Void)?
             var onTap: (() -> Void)?
@@ -557,20 +521,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                     DispatchQueue.main.async { [weak self] in
                         self?.onTap?()
                     }
-                } else if message.name == "loadMoreComments" {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.parent?.onLoadMoreComments?()
-                    }
-                } else if message.name == "likeComment",
-                          let commentId = message.body as? String {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.parent?.onLikeComment?(commentId)
-                    }
-                } else if message.name == "dislikeComment",
-                          let commentId = message.body as? String {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.parent?.onDislikeComment?(commentId)
-                    }
                 }
             }
         }
@@ -592,9 +542,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             userContentController.add(helper, name: "toggleControls")
             userContentController.add(helper, name: "readerHighlightRequest")
             userContentController.add(helper, name: "readerSelectionChanged")
-            userContentController.add(helper, name: "loadMoreComments")
-            userContentController.add(helper, name: "likeComment")
-            userContentController.add(helper, name: "dislikeComment")
             config.userContentController = userContentController
 
             let webView = WKWebView(frame: .zero, configuration: config)
@@ -611,7 +558,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             
             let contentChanged = context.coordinator.loadedHtmlContent != htmlContent ||
                                  context.coordinator.loadedBionicReading != bionicReading
-            let commentsChanged = context.coordinator.loadedCommentsHtml != commentsHtml
             let styleChanged = context.coordinator.loadedFontSize != fontSize ||
                                context.coordinator.loadedLineHeight != lineHeight ||
                                context.coordinator.loadedFontFamily != fontFamily ||
@@ -629,13 +575,12 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                                context.coordinator.loadedHighlightOpacity != highlightOpacity ||
                                context.coordinator.loadedJustifyText != justifyText
             
-            if contentChanged || context.coordinator.loadedHtmlContent == nil || (commentsChanged && context.coordinator.loadedCommentsHtml == nil) {
+            if contentChanged || context.coordinator.loadedHtmlContent == nil {
                 bridge.contentDidChange()
-                let html = readerHTML(content: htmlContent, comments: commentsHtml)
+                let html = readerHTML(content: htmlContent)
                 webView.loadHTMLString(html, baseURL: baseURL)
                 
                 context.coordinator.loadedHtmlContent = htmlContent
-                context.coordinator.loadedCommentsHtml = commentsHtml
                 context.coordinator.loadedFontSize = fontSize
                 context.coordinator.loadedLineHeight = lineHeight
                 context.coordinator.loadedFontFamily = fontFamily
@@ -654,8 +599,6 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                 context.coordinator.loadedHighlightColorHex = highlightColorHex
                 context.coordinator.loadedHighlightOpacity = highlightOpacity
                 context.coordinator.loadedJustifyText = justifyText
-            } else if commentsChanged {
-                context.coordinator.loadedCommentsHtml = commentsHtml
             } else if styleChanged {
                 let resolvedBg = backgroundColorHex.isEmpty ? "" : backgroundColorHex
                 let resolvedText = textColorHex.isEmpty ? "" : textColorHex
@@ -738,9 +681,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             lhs.grainIntensity == rhs.grainIntensity &&
             lhs.highlightColorHex == rhs.highlightColorHex &&
             lhs.highlightOpacity == rhs.highlightOpacity &&
-            lhs.justifyText == rhs.justifyText &&
-            lhs.commentsHtml == rhs.commentsHtml &&
-            lhs.hasMoreComments == rhs.hasMoreComments
+            lhs.justifyText == rhs.justifyText
         }
     }
 #endif
@@ -748,7 +689,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 // MARK: - HTML Template
 
 extension ReaderContent {
-    func readerHTML(content: String, comments: String = "") -> String {
+    func readerHTML(content: String) -> String {
         let resolvedBg = backgroundColorHex.isEmpty ? "transparent" : backgroundColorHex
         let resolvedText = textColorHex.isEmpty ? "#2c2c2e" : textColorHex
 
@@ -770,26 +711,6 @@ extension ReaderContent {
         let fontStylesheet: String = fontFamily.localizedCaseInsensitiveContains("dyslexic")
             ? #"<link href="https://fonts.cdnfonts.com/css/open-dyslexic" rel="stylesheet">"#
             : ""
-
-        var commentsSection = ""
-        if !comments.isEmpty {
-            commentsSection = """
-            <hr class="comments-divider">
-            <div id="lnw-comments-section" class="skiptranslate">
-                <div class="comments-header">
-                    <h3>User Comments</h3>
-                </div>
-                <div class="comment-wrapper">
-                    <ul>
-                        \(comments)
-                    </ul>
-                </div>
-                <div class="comments-footer">
-                    <button id="lmcomments" class="button \(hasMoreComments ? "" : "d-none")" onclick="loadMoreComments()">Load More Comments</button>
-                </div>
-            </div>
-            """
-        }
 
         return """
             <!DOCTYPE html>
@@ -889,237 +810,6 @@ extension ReaderContent {
                 mix-blend-mode: soft-light;
             }
 
-            /* Comments Section CSS */
-            hr.comments-divider {
-                border: none;
-                border-top: 1px solid rgba(128, 128, 128, 0.2);
-                margin: 3em 0 2em;
-            }
-            #lnw-comments-section {
-                padding: 0 0 4em;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                font-size: 15px;
-                line-height: 1.5;
-            }
-            .comments-header h3 {
-                font-size: 1.3em;
-                font-weight: bold;
-                margin-bottom: 1.5em;
-                opacity: 0.9;
-            }
-            .comment-wrapper ul {
-                list-style: none;
-                padding: 0;
-                margin: 0;
-            }
-            .comment-wrapper li {
-                margin-bottom: 1.5em;
-                padding-bottom: 1.5em;
-                border-bottom: 1px solid rgba(128, 128, 128, 0.1);
-            }
-            .comment-wrapper li:last-child {
-                border-bottom: none;
-            }
-            .comment-item {
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            }
-            .comment-header {
-                display: flex;
-                align-items: center;
-                gap: 10px;
-            }
-            .user-avatar {
-                width: 32px;
-                height: 32px;
-                border-radius: 50%;
-                overflow: hidden;
-                background: rgba(128, 128, 128, 0.1);
-            }
-            .user-avatar img.avatar {
-                width: 100%;
-                height: 100%;
-                object-fit: cover;
-                margin: 0;
-                border-radius: 0;
-            }
-            .user-info {
-                display: flex;
-                flex-direction: column;
-            }
-            .head-items {
-                display: flex;
-                align-items: center;
-                gap: 6px;
-            }
-            .username {
-                font-weight: 600;
-                color: inherit;
-                opacity: 0.95;
-                font-size: 14px;
-            }
-            .tier {
-                font-size: 10px;
-                background: rgba(128, 128, 128, 0.15);
-                padding: 2px 6px;
-                border-radius: 4px;
-                opacity: 0.7;
-                text-transform: uppercase;
-                font-weight: bold;
-                letter-spacing: 0.5px;
-            }
-            .post-date {
-                font-size: 12px;
-                opacity: 0.5;
-                margin-left: auto;
-            }
-            .comment-body {
-                padding-left: 0;
-            }
-            .comment-text {
-                font-size: 14.5px;
-                opacity: 0.9;
-                word-break: break-word;
-            }
-            .comment-text p {
-                margin-bottom: 0.5em;
-                text-align: left;
-            }
-            .comment-text p:last-child {
-                margin-bottom: 0;
-            }
-            .comment-text[data-spoiler="1"] {
-                background: rgba(128, 128, 128, 0.1);
-                color: transparent !important;
-                text-shadow: 0 0 8px rgba(128, 128, 128, 0.8);
-                cursor: pointer;
-                border-radius: 4px;
-                padding: 4px 8px;
-                user-select: none;
-            }
-            .comment-text[data-spoiler="1"] * {
-                color: transparent !important;
-            }
-            .comment-text[data-spoiler="1"]::before {
-                content: "Spoiler Warning (Tap to reveal)";
-                display: block;
-                color: #e53e3e !important;
-                font-weight: bold;
-                font-size: 12px;
-                margin-bottom: 4px;
-                text-shadow: none;
-            }
-            .comment-text[data-spoiler="1"].revealed {
-                background: transparent;
-                color: inherit !important;
-                text-shadow: none;
-                user-select: auto;
-                padding: 0;
-            }
-            .comment-text[data-spoiler="1"].revealed * {
-                color: inherit !important;
-            }
-            .comment-text[data-spoiler="1"].revealed::before {
-                display: none;
-            }
-            .toolbar {
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                margin-top: 6px;
-                font-size: 12px;
-                opacity: 0.7;
-            }
-            .toolbar a.reply, .toolbar button.btn-report, .toolbar .reportComment {
-                background: none;
-                border: none;
-                color: inherit;
-                font-family: inherit;
-                font-size: inherit;
-                cursor: pointer;
-                padding: 0;
-                display: flex;
-                align-items: center;
-                gap: 4px;
-                text-decoration: none;
-            }
-            .toolbar .divider {
-                width: 1px;
-                height: 12px;
-                background: rgba(128, 128, 128, 0.2);
-            }
-            .toolbar .spacer {
-                margin-left: auto;
-            }
-            .usrlike {
-                display: flex;
-                align-items: center;
-                gap: 10px;
-            }
-            .like-group, .dislike-group {
-                display: flex;
-                align-items: center;
-            }
-            .like-button, .dislike-button {
-                cursor: pointer;
-                display: flex;
-                align-items: center;
-                gap: 4px;
-                padding: 4px 8px;
-                border-radius: 4px;
-                background: rgba(128, 128, 128, 0.08);
-                transition: background 0.2s, color 0.2s;
-            }
-            .like-button:hover, .dislike-button:hover {
-                background: rgba(128, 128, 128, 0.15);
-            }
-            .like-button.checked {
-                color: #FA2D48 !important;
-                background: rgba(250, 45, 72, 0.15);
-            }
-            .dislike-button.checked {
-                color: #e53e3e !important;
-                background: rgba(229, 62, 62, 0.15);
-            }
-            .reply-comments {
-                margin-left: 20px;
-                padding-left: 14px;
-                border-left: 2px solid rgba(128, 128, 128, 0.15);
-                margin-top: 1em;
-            }
-            .parent-link {
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                font-size: 11px;
-                opacity: 0.6;
-                margin-left: 4px;
-            }
-            .parent-link a {
-                color: inherit;
-                text-decoration: underline;
-            }
-            .comments-footer {
-                display: flex;
-                justify-content: center;
-                margin-top: 2em;
-            }
-            button#lmcomments {
-                border: none;
-                font-family: inherit;
-                font-size: 13px;
-                font-weight: bold;
-                padding: 10px 24px;
-                border-radius: 20px;
-                background: rgba(128, 128, 128, 0.1);
-                color: inherit;
-                cursor: pointer;
-                transition: background 0.2s;
-            }
-            button#lmcomments:hover {
-                background: rgba(128, 128, 128, 0.2);
-            }
             .d-none {
                 display: none !important;
             }
@@ -1127,7 +817,6 @@ extension ReaderContent {
             </head>
             <body>
             \(content)
-            \(commentsSection)
             <div id="tts-dot"></div>
             <div id="line-focus-ruler"></div>
             <div id="paper-grain-overlay"></div>
@@ -1158,94 +847,6 @@ extension ReaderContent {
                     existing.remove();
                 }
             }
-            </script>
-            <script>
-            window.loadMoreComments = function() {
-                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.loadMoreComments) {
-                    window.webkit.messageHandlers.loadMoreComments.postMessage("");
-                }
-            }
-
-            window.appendComments = function(newHtml, hasMore) {
-                var container = document.querySelector(".comment-wrapper > ul");
-                if (container) {
-                    container.insertAdjacentHTML('beforeend', newHtml);
-                }
-                var loadMoreBtn = document.getElementById("lmcomments");
-                if (loadMoreBtn) {
-                    if (hasMore) {
-                        loadMoreBtn.classList.remove("d-none");
-                    } else {
-                        loadMoreBtn.classList.add("d-none");
-                    }
-                }
-                window.initSpoilers();
-            }
-
-            window.initSpoilers = function() {
-                var spoilers = document.querySelectorAll('.comment-text[data-spoiler="1"]');
-                spoilers.forEach(function(el) {
-                    if (!el.classList.contains('has-spoiler-click')) {
-                        el.classList.add('has-spoiler-click');
-                        el.addEventListener('click', function() {
-                            el.classList.add('revealed');
-                            el.setAttribute('data-spoiler', '0');
-                        });
-                    }
-                });
-            }
-
-            // Hook up like and dislike handlers
-            document.addEventListener("click", function(e) {
-                var likeBtn = e.target.closest(".like-button");
-                if (likeBtn) {
-                    var commentId = likeBtn.getAttribute("data-comment-id");
-                    if (commentId && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.likeComment) {
-                        window.webkit.messageHandlers.likeComment.postMessage(commentId);
-                    }
-                    return;
-                }
-                
-                var dislikeBtn = e.target.closest(".dislike-button");
-                if (dislikeBtn) {
-                    var commentId = dislikeBtn.getAttribute("data-comment-id");
-                    if (commentId && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dislikeComment) {
-                        window.webkit.messageHandlers.dislikeComment.postMessage(commentId);
-                    }
-                    return;
-                }
-            });
-
-            window.updateCommentLikes = function(commentId, likes, dislikes, isLikeAction) {
-                var commentEl = document.getElementById("lnw-comment-" + commentId);
-                if (!commentEl) return;
-                
-                var likeBtn = commentEl.querySelector(".like-button");
-                var dislikeBtn = commentEl.querySelector(".dislike-button");
-                
-                if (likeBtn) {
-                    var countSpan = likeBtn.querySelector("span");
-                    if (countSpan) countSpan.innerText = likes;
-                    if (isLikeAction) {
-                        likeBtn.classList.toggle("checked");
-                        if (dislikeBtn) dislikeBtn.classList.remove("checked");
-                    }
-                }
-                if (dislikeBtn) {
-                    var countSpan = dislikeBtn.querySelector("span");
-                    if (countSpan) countSpan.innerText = dislikes;
-                    if (!isLikeAction) {
-                        dislikeBtn.classList.toggle("checked");
-                        if (likeBtn) likeBtn.classList.remove("checked");
-                    }
-                }
-            }
-
-            // Trigger initial spoiler init
-            window.addEventListener("DOMContentLoaded", function() {
-                window.initSpoilers();
-            });
-            window.initSpoilers();
             </script>
             <script>
             \(getTTSJavaScriptSource())
@@ -1353,6 +954,8 @@ extension ReaderContent {
         }
 
         window.applyLazyBionicReading = function() {
+            if (window.__lnrBionicInstalled) return;
+            window.__lnrBionicInstalled = true;
             if (!window.IntersectionObserver) {
                 window.applyBionicReading();
                 return;

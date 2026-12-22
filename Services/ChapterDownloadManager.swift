@@ -12,6 +12,9 @@ final class ChapterDownloadManager {
     private var worker: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
     private var active: PersistentIdentifier?
+    @ObservationIgnored private var pendingFileRemoval: Task<Void, Never>?
+    @ObservationIgnored private var queueRevision: UInt64 = 0
+    @ObservationIgnored private var stateCounts: [DownloadState: Int] = [:]
     private var backgroundID: UIBackgroundTaskIdentifier = .invalid
     var isRunning = false
     var message: String?
@@ -32,7 +35,15 @@ final class ChapterDownloadManager {
     }
     private func set(_ item: DownloadItem, _ state: DownloadState) {
         item.state = state
-        if let key = key(item) { states[key] = state }
+        if let key = key(item) { cache(state, for: key) }
+    }
+
+    private func cache(_ state: DownloadState?, for key: String) {
+        let old = states[key]
+        guard old != state else { return }
+        if let old { stateCounts[old, default: 0] -= 1 }
+        states[key] = state
+        if let state { stateCounts[state, default: 0] += 1 }
     }
 
     /// A download starting, finishing or going away changes that entry's
@@ -64,7 +75,7 @@ final class ChapterDownloadManager {
         guard !isConfigured else { resume(); return }
         networkTask = Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: Notification.Name("LNReaderNetworkChanged")) {
-                self?.resume()
+                self?.networkPolicyChanged()
             }
         }
         do {
@@ -75,7 +86,7 @@ final class ChapterDownloadManager {
             for item in try context.fetch(FetchDescriptor<DownloadItem>()) {
                 guard let chapter = item.chapter, let entry = chapter.entry else { context.delete(item); continue }
                 if item.state == .downloading { set(item, .queued) }
-                if let key = key(item) { states[key] = item.state }
+                if let key = key(item) { cache(item.state, for: key) }
                 if item.state == .completed {
                     completed.append((item.persistentModelID, entry.sourceKey, entry.url, chapter.url))
                 }
@@ -106,11 +117,12 @@ final class ChapterDownloadManager {
             var lastOrder = FetchDescriptor<DownloadItem>(sortBy: [SortDescriptor(\.order, order: .reverse)])
             lastOrder.fetchLimit = 1
             var order = (try context.fetch(lastOrder)).first?.order ?? 0
+            var changed = false
             for incoming in ChapterOrder.oldestFirst(chapters) {
                 guard let chapter = context.model(for: incoming.persistentModelID) as? Chapter,
-                      chapter.entry?.isLocal == false else { continue }
+                      chapter.entry?.isLocal == false, !chapter.hidden else { continue }
                 if let item = chapter.downloadItem {
-                    if item.state == .completed || item.state == .downloading { continue }
+                    guard item.state.shouldResume(includingPaused: true) else { continue }
                     set(item, .queued); item.error = nil
                 } else {
                     order += 1
@@ -118,7 +130,14 @@ final class ChapterDownloadManager {
                     context.insert(item); chapter.downloadItem = item
                     set(item, .queued)
                 }
+                changed = true
             }
+            guard changed else {
+                // A manual tap can also wake a queue waiting for connectivity.
+                resume()
+                return
+            }
+            queueRevision &+= 1
             try context.save()
             resume()
             if userInitiated { keepRunningInBackground() } else { LibraryMaintenance.scheduleDownloads() }
@@ -131,7 +150,7 @@ final class ChapterDownloadManager {
         let work = LibraryMaintenance.ContinuedWork(title: "Downloading chapters", progress: { [weak self] in
             guard let self, self.isRunning else { return nil }
             let done = max(0, self.finishedCount - baseline)
-            let left = self.states.values.count { $0 == .queued || $0 == .downloading }
+            let left = self.stateCounts[.queued, default: 0] + self.stateCounts[.downloading, default: 0]
             let live = self.liveProgress.values.reduce(0, +)
             return (Double(done) + live, done + left, "\(done) of \(done + left) chapters")
         }, stop: { [weak self] in
@@ -139,7 +158,7 @@ final class ChapterDownloadManager {
         })
         if !LibraryMaintenance.continueInBackground(.downloads, work) { LibraryMaintenance.scheduleDownloads() }
     }
-    private var finishedCount: Int { states.values.count { $0 == .completed || $0 == .failed } }
+    private var finishedCount: Int { stateCounts[.completed, default: 0] + stateCounts[.failed, default: 0] }
     func pause(_ item: DownloadItem) {
         set(item, .paused)
         if active == item.persistentModelID {
@@ -150,7 +169,9 @@ final class ChapterDownloadManager {
         persist()
     }
     func retry(_ item: DownloadItem) {
-        set(item, .queued); item.error = nil; persist(); resume(); keepRunningInBackground()
+        guard item.state.shouldResume(includingPaused: true) else { return }
+        set(item, .queued); item.error = nil; queueRevision &+= 1
+        persist(); resume(); keepRunningInBackground()
     }
     func remove(_ item: DownloadItem) {
         removeBatch([item])
@@ -169,7 +190,7 @@ final class ChapterDownloadManager {
                 deferred.append(item)
                 continue
             }
-            if let key = key(item) { states[key] = nil; liveProgress[key] = nil }
+            if let key = key(item) { cache(nil, for: key); liveProgress[key] = nil }
             if let chapter = item.chapter, let entry = chapter.entry {
                 foldersToDelete.append(OfflineChapters.folder(sourceKey: entry.sourceKey, entryURL: entry.url, chapterURL: chapter.url))
                 chapter.downloadItem = nil
@@ -184,10 +205,17 @@ final class ChapterDownloadManager {
         }
         if deletedAny || !deferred.isEmpty {
             do { try context.save() }
-            catch { message = error.localizedDescription }
+            catch {
+                // Keep the durable bytes if the model removal couldn't be committed.
+                if !deferred.isEmpty { worker?.cancel() }
+                message = error.localizedDescription
+                return
+            }
         }
         if !foldersToDelete.isEmpty {
-            Task.detached(priority: .utility) {
+            let previous = pendingFileRemoval
+            pendingFileRemoval = Task.detached(priority: .utility) {
+                await previous?.value
                 for folder in foldersToDelete {
                     try? FileManager.default.removeItem(at: folder)
                 }
@@ -203,12 +231,31 @@ final class ChapterDownloadManager {
             }
         }
     }
+    private var connectionAction: DownloadConnectionAction {
+        let monitor = NetworkMonitor.shared
+        return .evaluate(hasWork: isRunning || stateCounts[.queued, default: 0] > 0,
+                         connected: monitor.isConnected(), onWiFi: monitor.isOnWiFi(),
+                         wifiOnly: UserDefaults.standard.object(forKey: "downloads.wifiOnly") as? Bool ?? true)
+    }
+    /// The transport may change mid-chapter, not just between two queued items.
+    /// Cancel the active chapter on loss of an allowed path; cancellation returns
+    /// it to queued (never changes a user-paused item). The next path event resumes.
+    func networkPolicyChanged() {
+        let action = connectionAction
+        guard action != .idle else { return }
+        if let waiting = action.waitMessage {
+            message = waiting
+            worker?.cancel()
+        } else {
+            resume()
+        }
+    }
     func resume() {
         if let stopping = worker, stopping.isCancelled {
             Task { [weak self] in await stopping.value; self?.resume() }
             return
         }
-        guard worker == nil, let context, let sources else { return }
+        guard worker == nil, stateCounts[.queued, default: 0] > 0, let context, let sources else { return }
         isRunning = true
         worker = Task {
             // Without a continued processing task this buys ~30 s; when it runs
@@ -224,9 +271,10 @@ final class ChapterDownloadManager {
                 }
             }
             var unsavedCount = 0
+            var queue = DownloadQueueCursor<DownloadItem>()
             defer {
                 if unsavedCount > 0 {
-                    try? context.save()
+                    do { try context.save() } catch { message = error.localizedDescription }
                     unsavedCount = 0
                 }
                 LibraryMaintenance.finishContinuation(.downloads)
@@ -235,13 +283,16 @@ final class ChapterDownloadManager {
             }
             do {
                 while !Task.isCancelled {
-                    guard NetworkMonitor.shared.isConnected() else { message = "Waiting for a network connection."; break }
-                    if UserDefaults.standard.object(forKey: "downloads.wifiOnly") as? Bool ?? true,
-                       !NetworkMonitor.shared.isOnWiFi() { message = "Waiting for Wi-Fi. Tap Resume when connected."; break }
+                    if let waiting = connectionAction.waitMessage { message = waiting; break }
                     message = nil
-                    let items = try context.fetch(FetchDescriptor<DownloadItem>(sortBy: [SortDescriptor(\.order)]))
-                    guard let item = items.first(where: { $0.state == .queued }), let chapter = item.chapter,
-                          let entry = chapter.entry else { break }
+                    let next = try queue.next(revision: queueRevision) {
+                        // Exclude completed history once per order revision, not once per chapter.
+                        try context.fetch(FetchDescriptor<DownloadItem>(sortBy: [SortDescriptor(\.order)]))
+                            .filter { $0.state == .queued }
+                    } eligible: {
+                        $0.modelContext != nil && !$0.isDeleted && $0.state == .queued && $0.chapter?.entry != nil
+                    }
+                    guard let item = next, let chapter = item.chapter, let entry = chapter.entry else { break }
                     // No save here: `configure` requeues stale `.downloading` rows, and the
                     // outcome below is saved. Coalescing saves (batches of 3 or at queue end)
                     // avoids re-running every `@Query` in the app after every single chapter.
@@ -255,14 +306,16 @@ final class ChapterDownloadManager {
                         if let key = key(item) { liveProgress[key] = nil }
                     } catch {
                         guard item.modelContext != nil else { continue }
-                        if Task.isCancelled { if item.state == .downloading { set(item, .queued) } }
+                        if Task.isCancelled {
+                            let state = item.state.afterInterruption
+                            if item.state != state { set(item, state) }
+                        }
                         else { set(item, .failed); item.error = error.localizedDescription }
                     }
                     if item.modelContext != nil, let key = key(item) { liveProgress[key] = nil }
                     active = nil
                     unsavedCount += 1
-                    let hasMoreQueued = items.contains(where: { $0.state == .queued && $0.persistentModelID != item.persistentModelID })
-                    if unsavedCount >= 3 || !hasMoreQueued {
+                    if unsavedCount >= 3 || stateCounts[.queued, default: 0] == 0 {
                         try context.save()
                         unsavedCount = 0
                     }
@@ -287,6 +340,10 @@ final class ChapterDownloadManager {
             guard let manga = sources.mangaSource(forKey: entry.sourceKey) else { throw CocoaError(.fileNoSuchFile) }
             source = .manga(manga)
         }
+        // A chapter removed and immediately re-enqueued must not lose its new
+        // files to an older asynchronous deletion of the same folder.
+        await pendingFileRemoval?.value
+        try Task.checkCancellation()
         let key = key(item)
         try await Self.fetch(job, from: source) { @MainActor [weak self] fraction in
             if let key { self?.liveProgress[key] = fraction }
@@ -356,10 +413,14 @@ final class ChapterDownloadManager {
                         let request = try await source.imageRequest(page)
                         guard let url = request.url else { throw CocoaError(.fileReadCorruptFile) }
                         let imagePage = SourcePage(index: index, url: url.absoluteString, headers: request.allHTTPHeaderFields ?? [:])
-                        let data = try await loader.image(for: imagePage, sourceKey: job.sourceKey)
+                        let data = try await loader.bytesForDownload(imagePage, sourceKey: job.sourceKey)
                         try Task.checkCancellation()
                         guard let probe = CGImageSourceCreateWithData(data as CFData, nil),
-                              CGImageSourceGetCount(probe) > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                              CGImageSourceGetCount(probe) > 0 else {
+                            // Drop the bad response, otherwise Retry can only read the same bytes.
+                            await ChapterCache.shared.remove(imagePage.url)
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
                         let name = String(format: "%06d.page", index)
                         try data.write(to: folder.appendingPathComponent(name), options: .atomic)
                         return (index, name)
@@ -480,13 +541,24 @@ final class ChapterDownloadManager {
     }
 
     func pauseAll() {
-        for item in pending() where item.state == .queued || item.state == .downloading { pause(item) }
+        let items = pending().filter { $0.state == .queued || $0.state == .downloading }
+        guard !items.isEmpty else { return }
+        let stopsActive = items.contains { $0.persistentModelID == active }
+        for item in items { set(item, .paused) }
+        if stopsActive { worker?.cancel() }
+        persist()
     }
-    func resumeAll() {
-        for item in pending() where item.state == .paused || item.state == .failed {
-            set(item, .queued); item.error = nil
+    func resumeAll() { requeue(includingPaused: true) }
+    func retryFailed() { requeue(includingPaused: false) }
+    private func requeue(includingPaused: Bool) {
+        let items = pending().filter { $0.state.shouldResume(includingPaused: includingPaused) }
+        if !items.isEmpty {
+            for item in items { set(item, .queued); item.error = nil }
+            queueRevision &+= 1
+            persist()
         }
-        persist(); resume(); keepRunningInBackground()
+        guard stateCounts[.queued, default: 0] > 0 else { return }
+        resume(); keepRunningInBackground()
     }
     func cancelAll() {
         removeBatch(pending())
@@ -499,6 +571,7 @@ final class ChapterDownloadManager {
     func moveToTop(_ item: DownloadItem) {
         let first = pending().first?.order ?? item.order
         item.order = first - 1
+        queueRevision &+= 1
         persist()
     }
 
@@ -509,6 +582,7 @@ final class ChapterDownloadManager {
         reordered.move(fromOffsets: source, toOffset: destination)
         let slots = items.map(\.order).sorted()
         for (item, slot) in zip(reordered, slots) { item.order = slot }
+        queueRevision &+= 1
         persist()
     }
 
@@ -517,8 +591,10 @@ final class ChapterDownloadManager {
         let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
         guard let walker = FileManager.default.enumerator(at: OfflineChapters.root, includingPropertiesForKeys: keys) else { return 0 }
         var total: Int64 = 0
+        let requestedKeys = Set(keys)
         for case let url as URL in walker {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            guard !Task.isCancelled else { break }
+            guard let values = try? url.resourceValues(forKeys: requestedKeys), values.isRegularFile == true else { continue }
             total += Int64(values.totalFileAllocatedSize ?? 0)
         }
         return total

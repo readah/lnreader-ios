@@ -330,12 +330,14 @@ struct MinimalModeView: View {
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: pager.isPagePushed)
         }
         .environment(pager)
-        .task(id: resumeEntry?.persistentModelID) {
+        .task(id: resumeEntry?.displayThumbnailURL) {
             guard let url = resumeEntry?.displayThumbnailURL else {
                 pager.ambientTint = nil
                 return
             }
-            pager.ambientTint = await CoverTint.color(for: url)
+            let result = await CoverTint.color(for: url)
+            guard !Task.isCancelled else { return }
+            pager.ambientTint = result
         }
         .toolbar(.hidden, for: .navigationBar)
         // The detail screens follow the dark surface, so the zoom transition

@@ -13,6 +13,7 @@ struct V2PagePipelineChecks {
         try await checkCacheEviction()
         try await checkCacheHitRefreshesRecency()
         try await checkCacheRemoval()
+        try await checkReplacementsDoNotEvictUnrelatedPages()
         checkPrefetchOrder()
         checkPrefetchEdges()
         checkNextChapterTrigger()
@@ -20,6 +21,8 @@ struct V2PagePipelineChecks {
         try await checkLoaderDeduplicates()
         try await checkLoaderServesFromCache()
         try await checkLoaderReadsFileURLs()
+        try await checkDownloadBytesAndCancellation()
+        try await checkCancelledRequestDoesNotEnterPipeline()
         checkMangaProgress()
         print("PASS: chapter cache (round-trip, LRU eviction, hit refresh, removal), "
             + "page prefetch (order, clamping, next-chapter trigger), webtoon chapter window, "
@@ -111,6 +114,19 @@ struct V2PagePipelineChecks {
         let untouched = await cache.contains(urls[1])
         precondition(read, "a page that was just read must not be evicted")
         precondition(!untouched, "the untouched page becomes the oldest and is evicted")
+    }
+
+    private static func checkReplacementsDoNotEvictUnrelatedPages() async throws {
+        let (cache, directory) = try makeCache(limit: 2000)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        await cache.store(payload(950, seed: 1), for: "a")
+        await cache.store(payload(950, seed: 2), for: "b")
+        for i in 1...20 { await cache.store(payload(950, seed: UInt8(i)), for: "a") }
+        let keptA = await cache.data(for: "a")
+        let keptB = await cache.data(for: "b")
+        let bytes = await cache.currentSizeBytes()
+        precondition(keptA == payload(950, seed: 20) && keptB == payload(950, seed: 2))
+        precondition(bytes == 1900, "replacements must not trip an eviction below capacity")
     }
 
     private static func checkCacheRemoval() async throws {
@@ -266,7 +282,68 @@ struct V2PagePipelineChecks {
         let data = try await loader.image(for: page, sourceKey: "builtin:sample")
 
         precondition(data == payload, "file pages are read from disk")
+        let duplicate = await cache.contains(file.absoluteString)
+        precondition(!duplicate, "already-local pages must not be written into the page cache")
+        let replacement = Data([1, 2, 3])
+        try replacement.write(to: file, options: .atomic)
+        let updated = try await loader.image(for: page, sourceKey: "builtin:sample")
+        precondition(updated == replacement, "replacing local media takes effect immediately")
+        try FileManager.default.removeItem(at: file)
+        do {
+            _ = try await loader.image(for: page, sourceKey: "builtin:sample")
+            preconditionFailure("deleted local files must not be resurrected from cache")
+        } catch { }
         precondition(counter.count == 0, "file pages must not go to the network")
+    }
+
+    private static func checkDownloadBytesAndCancellation() async throws {
+        let (cache, directory) = try makeCache()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hit = SourcePage(index: 0, url: "https://fixture.invalid/hit")
+        let miss = SourcePage(index: 1, url: "https://fixture.invalid/miss")
+        let existing = Data([1]), remote = Data([2])
+        await cache.store(existing, for: hit.url)
+        let calls = FetchCounter()
+        let loader = PageLoader(cache: cache, fetcher: { _, _ in calls.increment(); return remote })
+        let fromDisk = try await loader.bytesForDownload(hit, sourceKey: "sample")
+        let fetched = try await loader.bytesForDownload(miss, sourceKey: "sample")
+        let duplicate = await cache.contains(miss.url)
+        precondition(fromDisk == existing && fetched == remote && calls.count == 1 && !duplicate,
+                     "offline bytes reuse hits without caching a duplicate of the durable copy")
+
+        let signal = AsyncStream<Void>.makeStream()
+        let slow = PageLoader(cache: cache, fetcher: { _, _ in
+            signal.continuation.yield(())
+            try await Task.sleep(for: .seconds(2))
+            return remote
+        })
+        let transfer = Task { try await slow.bytesForDownload(miss, sourceKey: "sample") }
+        for await _ in signal.stream { break }
+        transfer.cancel()
+        signal.continuation.finish()
+        do {
+            _ = try await transfer.value
+            preconditionFailure("pausing must cancel the in-flight offline request")
+        } catch is CancellationError { }
+    }
+
+    /// Fails locally if the client tries to adapt the request; never opens a socket.
+    private struct NoRequest: HTTPInterceptor {
+        func adapt(_ request: HTTPRequest, context: InterceptorContext) async throws -> HTTPRequest {
+            throw HTTPError.transport("A cancelled request must not enter the pipeline")
+        }
+    }
+
+    private static func checkCancelledRequestDoesNotEnterPipeline() async throws {
+        let client = HTTPClient(interceptors: [NoRequest()])
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await client.get("https://fixture.invalid/page")
+        }
+        do {
+            try await task.value
+            preconditionFailure("cancelled request unexpectedly completed")
+        } catch is CancellationError { }
     }
 
     // MARK: - Manga progress

@@ -33,10 +33,18 @@ struct LibraryFilterChecks {
         f.unread = .include
         check(f.needsChapterCounts && f.activeCount == 2, "counts needed, active count")
 
+        var update = LibraryFilter()
+        update.newChapters = .include
+        let justAdded = LibraryFilterFacts(unread: 1, total: 4, newChapters: 1)
+        check(update.needsChapterCounts && update.isActive && update.activeCount == 1, "new-chapter filter requests counts")
+        check(update.matches(justAdded) && !update.matches(fresh), "new is distinct from merely unread")
+        update.newChapters = .exclude
+        check(!update.matches(justAdded) && update.matches(fresh), "hide new chapter titles")
+
         check(TriState.off.next == .include && TriState.include.next == .exclude && TriState.exclude.next == .off, "cycle")
 
         var store = LibraryFilterStore()
-        var manga = LibraryFilter(); manga.unread = .include
+        var manga = LibraryFilter(); manga.unread = .include; manga.newChapters = .exclude
         store.set(manga, for: "Manga")
         check(store.filter(for: "Manga") == manga, "category filter stored")
         check(!store.filter(for: nil).isActive && !store.filter(for: "Other").isActive, "categories independent")
@@ -48,7 +56,7 @@ struct LibraryFilterChecks {
 
         let old = #"{"unread":"include","future":"x"}"#
         let decoded = try? JSONDecoder().decode(LibraryFilter.self, from: Data(old.utf8))
-        check(decoded?.unread == .include && decoded?.tracked == .off, "old data decodes")
+        check(decoded?.unread == .include && decoded?.tracked == .off && decoded?.newChapters == .off, "old data decodes")
 
         print("PASS: library filters — tri-state rules, AND combination, count need, per-category store, decoding")
     }

@@ -55,7 +55,11 @@ enum CoverDecode {
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil
         }
-        return PlatformImage(cgImage: cgImage)
+        #if canImport(UIKit)
+        return UIImage(cgImage: cgImage)
+        #else
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        #endif
     }
 
     /// Bytes the decoded image occupies, for `NSCache` cost accounting.
@@ -95,32 +99,6 @@ final class ImageCache {
         shared.object(forKey: key(for: url, maxPixelSize: maxPixelSize))
     }
 
-    /// In-flight downloads keyed by URL and size so 20 cells showing the same
-    /// cover share one network request instead of firing 20.
-    private static let lock = NSLock()
-    private static var inFlight: [NSString: Task<PlatformImage, Error>] = [:]
-
-    static func dedupedDownload(for key: NSString, download: @escaping () async throws -> PlatformImage) async throws -> PlatformImage {
-        let (task, isOwner) = claim(key, download: download)
-        // Only the request's owner clears the entry; waiters just share its result.
-        defer { if isOwner { release(key) } }
-        return try await task.value
-    }
-
-    // Synchronous so the lock is never held across a suspension point.
-    private static func claim(_ key: NSString, download: @escaping () async throws -> PlatformImage) -> (Task<PlatformImage, Error>, Bool) {
-        lock.withLock {
-            if let existing = inFlight[key] { return (existing, false) }
-            let task = Task<PlatformImage, Error> { try await download() }
-            inFlight[key] = task
-            return (task, true)
-        }
-    }
-
-    private static func release(_ key: NSString) {
-        lock.withLock { _ = inFlight.removeValue(forKey: key) }
-    }
-
     static func store(_ image: PlatformImage, for url: URL, maxPixelSize: Int = CoverDecode.defaultMaxPixelSize) {
         shared.setObject(
             image,
@@ -135,36 +113,42 @@ final class ImageCache {
 /// `no-store` or no validators, so an evicted cover was a full re-download.
 /// This keeps the downloaded bytes keyed by a hash of the URL; a hit costs one
 /// small file read and an off-main ImageIO decode.
-enum CoverDiskCache {
+final class CoverDiskCache: @unchecked Sendable {
     private static let maxAge: TimeInterval = 30 * 24 * 3600
     private static let maxBytes = 300 * 1024 * 1024
 
-    private static let directory: URL = {
+    static let shared = CoverDiskCache()
+
+    private let directory: URL
+    init(directory: URL? = nil) {
+        if let directory { self.directory = directory; return }
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("Covers", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+        self.directory = dir
+    }
 
-    private static let writes = NSLock()
-    private static var writeCount = 0
+    private let writes = NSLock()
+    private var writeCount = 0
 
-    private static func file(for url: URL) -> URL {
+    private func file(for url: URL) -> URL {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         return directory.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
     }
 
     /// Stored bytes, and whether they are older than `maxAge`.
-    static func read(_ url: URL) -> (data: Data, isStale: Bool)? {
+    func read(_ url: URL) -> (data: Data, isStale: Bool)? {
         let path = file(for: url)
         guard let data = try? Data(contentsOf: path), !data.isEmpty else { return nil }
         let modified = (try? path.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        let stale = modified.map { Date().timeIntervalSince($0) > maxAge } ?? true
+        let stale = modified.map { Date().timeIntervalSince($0) > Self.maxAge } ?? true
         return (data, stale)
     }
 
-    static func write(_ data: Data, for url: URL) {
-        try? data.write(to: file(for: url), options: .atomic)
+    func write(_ data: Data, for url: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: file(for: url), options: .atomic)
+        } catch { return }
         let shouldTrim = writes.withLock { () -> Bool in
             writeCount += 1
             return writeCount % 50 == 0
@@ -173,7 +157,7 @@ enum CoverDiskCache {
     }
 
     /// Drops the oldest files once the folder passes `maxBytes`.
-    private static func trim() {
+    private func trim() {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: keys) else { return }
@@ -182,11 +166,125 @@ enum CoverDiskCache {
             return (url, v.contentModificationDate ?? .distantPast, v.fileSize ?? 0)
         }
         var total = entries.reduce(0) { $0 + $1.2 }
-        guard total > maxBytes else { return }
+        guard total > Self.maxBytes else { return }
         entries.sort { $0.1 < $1.1 }
-        for entry in entries where total > maxBytes * 3 / 4 {
+        for entry in entries where total > Self.maxBytes * 3 / 4 {
             try? FileManager.default.removeItem(at: entry.0)
             total -= entry.2
+        }
+    }
+}
+
+/// One operation per key. A recycled cell leaves promptly without cancelling another
+/// subscriber's cover. An old waiter can never release a replacement flight.
+private actor CoverFlights<Key: Hashable, Value> {
+    private struct Flight {
+        var waiters: Set<UUID>
+        let task: Task<Value, Error>
+    }
+    private var active: [Key: Flight] = [:]
+
+    func value(for key: Key, work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let waiter = UUID()
+        let task: Task<Value, Error>
+        if let existing = active[key] {
+            task = existing.task
+            active[key]?.waiters.insert(waiter)
+        } else {
+            task = Task.detached(priority: Task.currentPriority, operation: work)
+            active[key] = Flight(waiters: [waiter], task: task)
+        }
+        defer { leave(key, waiter) }
+        return try await withTaskCancellationHandler {
+            let result = try await task.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            Task { await self.leave(key, waiter) }
+        }
+    }
+
+    private func leave(_ key: Key, _ waiter: UUID) {
+        guard active[key]?.waiters.remove(waiter) != nil, active[key]?.waiters.isEmpty == true else { return }
+        active.removeValue(forKey: key)?.task.cancel()
+    }
+}
+
+/// Grid/hero/backdrop sizes share a single disk read or download but never share
+/// the wrong resolution. Only compressed bytes in active loads are retained.
+final class CoverPipeline: Sendable {
+    static let shared = CoverPipeline()
+    typealias Fetch = @Sendable (URL) async throws -> Data
+
+    private struct Variant: Hashable { let url: URL; let size: Int }
+    private struct Loaded {
+        let bytes: Data
+        let firstSize: Int
+        let firstImage: PlatformImage
+    }
+    private let variants = CoverFlights<Variant, PlatformImage>()
+    private let sources = CoverFlights<URL, Loaded>()
+    private let disk: CoverDiskCache
+    private let fetch: Fetch
+
+    init(disk: CoverDiskCache = .shared, fetch: @escaping Fetch = { url in
+        try await HTTPClient.covers.send(HTTPRequest(url: url)).data
+    }) {
+        self.disk = disk
+        self.fetch = fetch
+    }
+
+    func image(for url: URL, maxPixelSize size: Int) async throws -> PlatformImage {
+        try Task.checkCancellation()
+        if let image = ImageCache.cached(url, maxPixelSize: size) { return image }
+        return try await variants.value(for: Variant(url: url, size: size)) { [self] in
+            if let image = ImageCache.cached(url, maxPixelSize: size) { return image }
+            let loaded = try await sources.value(for: url) { [self] in
+                try await load(url, size: size)
+            }
+            try Task.checkCancellation()
+            let image: PlatformImage
+            if size == loaded.firstSize { image = loaded.firstImage }
+            else if let decoded = CoverDecode.image(from: loaded.bytes, maxPixelSize: size) { image = decoded }
+            else { throw URLError(.cannotDecodeContentData) }
+            try Task.checkCancellation()
+            ImageCache.store(image, for: url, maxPixelSize: size)
+            return image
+        }
+    }
+
+    private func load(_ url: URL, size: Int) async throws -> Loaded {
+        func decoded(_ data: Data) -> Loaded? {
+            CoverDecode.image(from: data, maxPixelSize: size).map {
+                Loaded(bytes: data, firstSize: size, firstImage: $0)
+            }
+        }
+        if url.scheme == "local" || url.isFileURL {
+            let path: URL
+            if url.scheme == "local" {
+                let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                path = documents.appendingPathComponent((url.host ?? "").appending(url.path))
+            } else { path = url }
+            let data = try Data(contentsOf: path, options: .mappedIfSafe)
+            guard let result = decoded(data) else { throw URLError(.cannotDecodeContentData) }
+            return result
+        }
+
+        let stored = disk.read(url)
+        if let stored, !stored.isStale, let result = decoded(stored.data) { return result }
+        do {
+            try Task.checkCancellation()
+            let data = try await fetch(url)
+            try Task.checkCancellation()
+            // A 200 HTML response must never overwrite the last usable cover.
+            guard let result = decoded(data) else { throw URLError(.cannotDecodeContentData) }
+            disk.write(data, for: url)
+            return result
+        } catch {
+            try Task.checkCancellation()
+            if let stored, let result = decoded(stored.data) { return result }
+            throw error
         }
     }
 }
@@ -198,7 +296,9 @@ struct CustomAsyncImage: View {
     private let maxPixelSize: Int
     private let content: (AsyncImagePhase) -> AnyView
 
-    @State private var phase: AsyncImagePhase = .empty
+    private struct Request: Hashable { let url: URL?; let size: Int }
+    private var request: Request { Request(url: url, size: maxPixelSize) }
+    @State private var rendered: (request: Request, phase: AsyncImagePhase)?
 
     /// Initialize with a phase closure.
     init<Content: View>(
@@ -209,7 +309,6 @@ struct CustomAsyncImage: View {
         self.url = url
         self.maxPixelSize = maxPixelSize
         self.content = { phase in AnyView(content(phase)) }
-        _phase = State(initialValue: Self.cachedPhase(for: url, maxPixelSize: maxPixelSize))
     }
 
     /// Initialize with separate success and placeholder closures.
@@ -229,7 +328,6 @@ struct CustomAsyncImage: View {
                 return AnyView(placeholder())
             }
         }
-        _phase = State(initialValue: Self.cachedPhase(for: url, maxPixelSize: maxPixelSize))
     }
 
     /// A memory hit is known at construction, so a cell that scrolls back into
@@ -240,72 +338,19 @@ struct CustomAsyncImage: View {
     }
 
     var body: some View {
+        let key = request
+        let phase = rendered?.request == key ? rendered!.phase : Self.cachedPhase(for: url, maxPixelSize: maxPixelSize)
         content(phase)
-            .task(id: url) {
-                await loadImage()
+            .task(id: key) {
+                guard let url = key.url else { return }
+                do {
+                    let image = try await CoverPipeline.shared.image(for: url, maxPixelSize: key.size)
+                    guard !Task.isCancelled else { return }
+                    rendered = (key, .success(Image(platformImage: image)))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    rendered = (key, .failure(error))
+                }
             }
-    }
-
-    private func loadImage() async {
-        guard let url else {
-            phase = .empty
-            return
-        }
-
-        // Check in-memory cache first
-        if let cachedImage = ImageCache.cached(url, maxPixelSize: maxPixelSize) {
-            phase = .success(Image(platformImage: cachedImage))
-            return
-        }
-
-        phase = .empty
-
-        do {
-            let key = ImageCache.key(for: url, maxPixelSize: maxPixelSize)
-            let image = try await ImageCache.dedupedDownload(for: key) {
-                try await Self.fetch(url, maxPixelSize: maxPixelSize)
-            }
-            ImageCache.store(image, for: url, maxPixelSize: maxPixelSize)
-            phase = .success(Image(platformImage: image))
-        } catch {
-            // The only trace a cover failure leaves. One line per URL: the dedupe means one per
-            // session, and a blank card on its own says nothing about why.
-            print("❌ [CustomAsyncImage] \(url.absoluteString): \(error.localizedDescription)")
-            phase = .failure(error)
-        }
-    }
-
-    /// Runs inside the dedupe task, off the main actor: disk, then network.
-    private static func fetch(_ url: URL, maxPixelSize: Int) async throws -> PlatformImage {
-        if url.scheme == "local" || url.isFileURL {
-            let fileURL: URL
-            if url.scheme == "local" {
-                let docDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                fileURL = docDir.appendingPathComponent((url.host ?? "").appending(url.path))
-            } else {
-                fileURL = url
-            }
-            let data = try Data(contentsOf: fileURL)
-            guard let image = CoverDecode.image(from: data, maxPixelSize: maxPixelSize) else { throw URLError(.cannotDecodeContentData) }
-            return image
-        }
-
-        let stored = CoverDiskCache.read(url)
-        if let stored, !stored.isStale, let image = CoverDecode.image(from: stored.data, maxPixelSize: maxPixelSize) {
-            return image
-        }
-
-        do {
-            let data = try await HTTPClient.covers.send(HTTPRequest(url: url)).data
-            guard let image = CoverDecode.image(from: data, maxPixelSize: maxPixelSize) else {
-                throw URLError(.cannotDecodeContentData)
-            }
-            CoverDiskCache.write(data, for: url)
-            return image
-        } catch {
-            // An expired copy beats a blank cover when the network is down.
-            if let stored, let image = CoverDecode.image(from: stored.data, maxPixelSize: maxPixelSize) { return image }
-            throw error
-        }
     }
 }

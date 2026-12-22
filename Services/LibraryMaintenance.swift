@@ -205,6 +205,9 @@ import UserNotifications
             let sources = SourceManager()
             sources.registerNativeSources()
             let context = ModelContext(container)
+            // The queue is shared with the live Downloads UI. Keep its model objects in the
+            // main context even when a background refresh discovers work in its own context.
+            let downloadContext = container.mainContext
             let started = Date()
             if !downloadsOnly {
                 let manager = LibraryManager()
@@ -231,14 +234,14 @@ import UserNotifications
                         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
                     }
                     if autoDownload, !added.isEmpty {
-                        ChapterDownloadManager.shared.configure(context: context, sources: sources)
+                        ChapterDownloadManager.shared.configure(context: downloadContext, sources: sources)
                         ChapterDownloadManager.shared.enqueue(added, userInitiated: false)
                     }
                 }
                 UserDefaults.standard.set(Date(), forKey: "updates.lastBackgroundRun")
             }
             guard !Task.isCancelled else { task.setTaskCompleted(success: false); return }
-            ChapterDownloadManager.shared.configure(context: context, sources: sources)
+            ChapterDownloadManager.shared.configure(context: downloadContext, sources: sources)
             ChapterDownloadManager.shared.resume()
             // Keep the BGProcessing assertion while the durable queue runs.
             while ChapterDownloadManager.shared.isRunning && !Task.isCancelled {

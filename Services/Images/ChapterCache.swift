@@ -97,21 +97,15 @@ actor ChapterCache {
         // are about to add and double-count it.
         let sizeBeforeWrite = cachedSize ?? currentSizeBytes()
 
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-
         let file = fileURL(for: url)
-        // Write-then-rename: a crash mid-write must not leave a half image that
-        // the reader would happily decode into a corrupt page.
-        let temporary = file.appendingPathExtension("tmp")
+        let replacedSize = fileSize(file)
         do {
-            try data.write(to: temporary, options: .atomic)
-            _ = try fileManager.replaceItemAt(file, withItemAt: temporary)
-        } catch {
-            try? data.write(to: file, options: .atomic)
-            try? fileManager.removeItem(at: temporary)
-        }
-
-        let newSize = sizeBeforeWrite + data.count
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            // .atomic already writes a temporary file and renames it over the destination.
+            // A separate replaceItemAt duplicates work on an initially absent destination.
+            try data.write(to: file, options: .atomic)
+        } catch { return }
+        let newSize = max(0, sizeBeforeWrite - replacedSize) + data.count
         cachedSize = newSize
         if newSize > limitBytes {
             trim()
@@ -121,13 +115,13 @@ actor ChapterCache {
     func remove(_ url: String) {
         let file = fileURL(for: url)
         let size = fileSize(file)
-        try? fileManager.removeItem(at: file)
+        guard (try? fileManager.removeItem(at: file)) != nil else { return }
         touched[url] = nil
         if let cachedSize { self.cachedSize = max(0, cachedSize - size) }
     }
 
     func removeAll() {
-        try? fileManager.removeItem(at: directory)
+        guard (try? fileManager.removeItem(at: directory)) != nil else { cachedSize = nil; return }
         touched.removeAll()
         cachedSize = 0
     }
@@ -143,13 +137,12 @@ actor ChapterCache {
     /// Delete least-recently-used files until the cache is back under `trimTarget`.
     func trim() {
         let target = Int(Double(limitBytes) * trimTarget)
-        var entries = filesByAge()
+        let entries = files().sorted { $0.date < $1.date }
         var total = entries.reduce(0) { $0 + $1.size }
 
-        while total > target, let oldest = entries.first {
-            try? fileManager.removeItem(at: oldest.url)
-            total -= oldest.size
-            entries.removeFirst()
+        for oldest in entries {
+            guard total > target else { break }
+            if (try? fileManager.removeItem(at: oldest.url)) != nil { total -= oldest.size }
         }
 
         cachedSize = total
@@ -166,11 +159,11 @@ actor ChapterCache {
     }
 
     private func directorySize() -> Int {
-        filesByAge().reduce(0) { $0 + $1.size }
+        files().reduce(0) { $0 + $1.size }
     }
 
-    /// Every cached file, oldest first.
-    private func filesByAge() -> [(url: URL, size: Int)] {
+    /// Measuring total size does not need an LRU sort; only eviction does.
+    private func files() -> [(url: URL, size: Int, date: Date)] {
         guard let files = try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
@@ -185,7 +178,5 @@ actor ChapterCache {
                 ) else { return nil }
                 return (file, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
             }
-            .sorted { $0.date < $1.date }
-            .map { (url: $0.url, size: $0.size) }
     }
 }
