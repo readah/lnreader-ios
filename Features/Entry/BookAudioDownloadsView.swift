@@ -1115,7 +1115,7 @@ struct BookAudioDownloadsView: View {
                         guard file.path.hasPrefix(folder.standardizedFileURL.path + "/") else {
                             throw TTSError.request("Invalid local chapter path")
                         }
-                        html = try String(contentsOf: file, encoding: .utf8)
+                        html = try EPUBBookImport.chapterText(at: file)
                     } else {
                         guard let source = sourceManager.novelSource(forKey: sourceKey) else {
                             throw TTSError.request("Source is unavailable")

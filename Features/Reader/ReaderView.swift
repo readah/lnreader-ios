@@ -760,7 +760,7 @@ struct ReaderView: View {
             return .problem("Chapter file not found: \(chapterURL)")
         }
         do {
-            return .html(try String(contentsOf: file, encoding: .utf8),
+            return .html(try EPUBBookImport.chapterText(at: file),
                          baseURL: file.deletingLastPathComponent(),
                          audioRevision: nil, recordsHistory: true)
         } catch {

@@ -3,7 +3,6 @@
 
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct LibraryView: View {
     /// An entry a `lnreader://entry` link asked for, pushed when it arrives.
@@ -63,8 +62,6 @@ struct LibraryView: View {
     @State private var showDeleteConfirmation = false
     @State private var navigationPath = NavigationPath()
     @State private var showFileImporter = false
-    @State private var importError: String?
-    @State private var showImportError = false
     /// "Open random unread" counts chapters on a background context.
     @State private var isPickingRandom = false
     @State private var showNoUnreadManga = false
@@ -153,45 +150,7 @@ struct LibraryView: View {
             // which clears the value so it cannot push twice.
             .onChange(of: openedEntry) { openLinkedEntry() }
             .task { openLinkedEntry() }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: [UTType(filenameExtension: "epub"), .pdf].compactMap { $0 },
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    let container = modelContext.container
-                    Task {
-                        let accessing = url.startAccessingSecurityScopedResource()
-                        defer {
-                            if accessing {
-                                url.stopAccessingSecurityScopedResource()
-                            }
-                        }
-                        do {
-                            // Parsing and writing a book is seconds of work: a background
-                            // context, off the main thread. `@Query` picks the entry up on save.
-                            try await Task.detached(priority: .userInitiated) {
-                                let context = ModelContext(container)
-                                if url.pathExtension.lowercased() == "pdf" { try LocalBookManager.importPDF(at: url, context: context) }
-                                else { try LocalBookManager.importEPUB(at: url, context: context) }
-                            }.value
-                        } catch {
-                            importError = error.localizedDescription
-                            showImportError = true
-                        }
-                    }
-                case .failure(let error):
-                    importError = error.localizedDescription
-                    showImportError = true
-                }
-            }
-            .appAlert("Import Error", isPresented: $showImportError, presenting: importError) { _ in
-                Button("OK", role: .cancel) {}
-            } message: { error in
-                Text(error)
-            }
+            .localBookImporter(isPresented: $showFileImporter)
         }
     }
 
