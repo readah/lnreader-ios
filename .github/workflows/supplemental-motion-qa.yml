@@ -1,0 +1,27 @@
+name: Supplemental iPhone Simulator motion QA
+on:
+  push:
+    branches: ["dot/lnreader-motion-sim-7e5ddfd4"]
+permissions:
+  contents: read
+jobs:
+  simulator-interactions:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      PRODUCT_SHA: 7e5ddfd414f1c589b5c2387b108e40e62610a9f6
+      PRODUCT_TREE: f28622b864344486d5b15eba33858b657c6f44b5
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: controller, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { path: product, ref: "7e5ddfd414f1c589b5c2387b108e40e62610a9f6", persist-credentials: false }
+      - name: Check exact commit, boot disposable simulator, exercise actual UI
+        shell: bash
+        run: bash controller/.motion-qa/probe.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulated-motion-7e5ddfd4
+          path: evidence/
+          retention-days: 5
