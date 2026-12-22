@@ -21,6 +21,7 @@ struct V2PagePipelineChecks {
         try await checkLoaderDeduplicates()
         try await checkLoaderServesFromCache()
         try await checkLoaderReadsFileURLs()
+        try await checkCancelledRequestDoesNotEnterPipeline()
         checkMangaProgress()
         print("PASS: chapter cache (round-trip, LRU eviction, hit refresh, removal), "
             + "page prefetch (order, clamping, next-chapter trigger), webtoon chapter window, "
@@ -292,6 +293,25 @@ struct V2PagePipelineChecks {
             preconditionFailure("deleted local files must not be resurrected from cache")
         } catch { }
         precondition(counter.count == 0, "file pages must not go to the network")
+    }
+
+    /// Fails locally if the client tries to adapt the request; never opens a socket.
+    private struct NoRequest: HTTPInterceptor {
+        func adapt(_ request: HTTPRequest, context: InterceptorContext) async throws -> HTTPRequest {
+            throw HTTPError.transport("A cancelled request must not enter the pipeline")
+        }
+    }
+
+    private static func checkCancelledRequestDoesNotEnterPipeline() async throws {
+        let client = HTTPClient(interceptors: [NoRequest()])
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await client.get("https://fixture.invalid/page")
+        }
+        do {
+            try await task.value
+            preconditionFailure("cancelled request unexpectedly completed")
+        } catch is CancellationError { }
     }
 
     // MARK: - Manga progress

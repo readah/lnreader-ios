@@ -123,10 +123,14 @@ actor HTTPClient {
         var attempt = 0
 
         while true {
+            try Task.checkCancellation()
             attempt += 1
             let adapted = try await adapt(request, context: context)
+            try Task.checkCancellation()
+            let result = await perform(adapted)
+            try Task.checkCancellation()
 
-            switch await perform(adapted) {
+            switch result {
             case .success(let response) where response.isSuccess:
                 return response
 
@@ -135,7 +139,7 @@ actor HTTPClient {
                    let delay = await retryDelay(
                        request: adapted, response: response, attempt: attempt, context: context
                    ) {
-                    try? await Task.sleep(for: .seconds(delay))
+                    try await Task.sleep(for: .seconds(delay))
                     continue
                 }
                 // A challenge that survived the solver is not the site refusing the request: say
@@ -157,7 +161,7 @@ actor HTTPClient {
                 }
                 // Transport failures get a plain exponential backoff; there is
                 // no server response to ask for a Retry-After.
-                try? await Task.sleep(for: .seconds(pow(2, Double(attempt - 1))))
+                try await Task.sleep(for: .seconds(pow(2, Double(attempt - 1))))
             }
         }
     }
