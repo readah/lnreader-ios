@@ -128,5 +128,41 @@ enum EpubImportChecks {
         let afterFiles = try files(library), afterCovers = try files(covers), afterRoot = try files(documents)
         try check(afterFiles == beforeFiles && afterCovers == beforeCovers && afterRoot == beforeRoot, "Incomplete import left book/cover files")
         print("PASS: incomplete EPUB leaves existing books intact and no orphaned book or cover")
+
+        // An ordinary storage conflict after the book directory has moved.
+        // Import a real coverless book here first and verify its rows/files,
+        // not just counts. The conflicting Covers file belongs to the user.
+        let rollbackRoot = root.appendingPathComponent("Rollback", isDirectory: true)
+        let rollbackStore = try ModelContainer(for: schema, configurations:
+            ModelConfiguration("LocalRollbackQA", schema: schema, isStoredInMemoryOnly: true))
+        try fm.createDirectory(at: rollbackRoot, withIntermediateDirectories: true)
+        _ = try EPUBBookImport.importPickedFile(at: exported, context: ModelContext(rollbackStore), documents: rollbackRoot)
+        let conflicting = rollbackRoot.appendingPathComponent("Covers")
+        let sentinel = Data("pre-existing file".utf8)
+        try sentinel.write(to: conflicting)
+        let rollbackBooks = rollbackRoot.appendingPathComponent("LocalNovels", isDirectory: true)
+        let previousRoot = try files(rollbackRoot), previousBooks = try files(rollbackBooks)
+        func existingContent() throws -> [String] {
+            let reader = ModelContext(rollbackStore)
+            let entries = try reader.fetch(FetchDescriptor<Entry>())
+            try check(entries.count == 1, "Unexpected persisted entry after rollback")
+            let e = try unwrap(entries.first, "Previously imported book")
+            let folder = rollbackBooks.appendingPathComponent(String(e.url.dropFirst("local://".count)))
+            return [e.url, e.title] + (try e.chapters.sorted { $0.sourceOrder < $1.sourceOrder }.map {
+                try EPUBBookImport.chapterText(at: folder.appendingPathComponent($0.url))
+            })
+        }
+        let previousContent = try existingContent()
+        var storageFailed = false
+        do {
+            _ = try EPUBBookImport.importPickedFile(at: root.appendingPathComponent("fixture3.epub"),
+                                                    context: ModelContext(rollbackStore), documents: rollbackRoot)
+        } catch { storageFailed = true }
+        try check(storageFailed, "Expected thumbnail destination conflict to fail import")
+        try check(try files(rollbackRoot) == previousRoot, "Uncommitted staging remained")
+        try check(try files(rollbackBooks) == previousBooks, "Uncommitted book remained after move")
+        try check(try Data(contentsOf: conflicting) == sentinel, "Existing Covers file was changed")
+        try check(try existingContent() == previousContent, "An earlier successful import was changed")
+        print("PASS: post-move failure preserves an existing book's identity and chapter bytes, conflicting file and clean storage")
     }
 }
