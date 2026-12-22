@@ -12,20 +12,17 @@ struct SourceDetailView: View {
     let title: String
     @Environment(SourceManager.self) private var sourceManager
 
-    @State private var entries: [SourceEntry] = []
+    private var entries: [SourceEntry] { listingRequest.entries }
     @State private var searchText = ""
     @Environment(\.noLiquidGlass) private var classic
-    @State private var listingRequest = SourceListingRequest()
+    @State private var listingRequest = SourceListingRequest<SourceEntry>()
     private var pageSearch: AppPageSearch {
         AppPageSearch(text: $searchText, prompt: "Search \(title)") {
             let query = searchText
             guard !query.isEmpty else { return }
-            startListing(query: query)
+            listingRequest.submit(query)
         }
     }
-    @State private var currentPage = 1
-    @State private var isLoading = false
-    @State private var hasMore = true
     @State private var filterDefinitions: [SourceFilter] = []
     @State private var filtersLoaded = false
     @State private var filtersFetchedAt: Date?
@@ -36,9 +33,6 @@ struct SourceDetailView: View {
     /// The source's own site, in the app's web view. What it earns — a login, a
     /// solved challenge — is exported to the scraper's cookies when it closes.
     @State private var showWebsite = false
-    /// Why the last load came back empty. Shown in place of the generic empty state, so a broken
-    /// source says what went wrong instead of "returned nothing".
-    @State private var loadError: String?
 
     /// The Library's display preferences, set from the Browse page.
     @AppStorage("general.defaultDisplayMode") private var displayMode = DisplayMode.comfortable
@@ -74,12 +68,12 @@ struct SourceDetailView: View {
         if displayMode == .list {
             LazyVStack(spacing: 0) {
                 ForEach(entries) { entryLink($0) }
-                if hasMore && !isLoading && !entries.isEmpty { loadMoreFooter }
+                if listingRequest.hasMore { loadMoreFooter }
             }
         } else {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(entries) { entryLink($0) }
-                if hasMore && !isLoading && !entries.isEmpty { loadMoreFooter }
+                if listingRequest.hasMore { loadMoreFooter }
             }
             .padding(.horizontal)
         }
@@ -108,9 +102,16 @@ struct SourceDetailView: View {
         .appNavigationTitle(title)
         .appPageSearch(pageSearch)
         .onChange(of: searchText) { _, text in
-            if text.isEmpty { startListing(query: nil) }
+            if text.isEmpty, listingRequest.query != nil { listingRequest.submit(nil) }
         }
-        .task { await loadCurrentListing() }
+        // Cancel stale/offscreen network work. Returning to a completed
+        // listing keeps the same scroll view and cover source; Retry alone
+        // restarts a failed first page.
+        .task(id: listingRequest.revision) {
+            guard listingRequest.phase == .loading, !Task.isCancelled else { return }
+            await loadFirstPage(revision: listingRequest.revision)
+        }
+        .onDisappear { listingRequest.leavePage() }
         .task { await loadFilterDefinitions() }
         .appSheet(isPresented: $showFilters) {
             Group {
@@ -129,7 +130,7 @@ struct SourceDetailView: View {
                     ) { newState in
                         guard newState != filterState else { return }
                         filterState = newState
-                        Task { await reload() }
+                        listingRequest.submit(listingRequest.query)
                     }
                 } else {
                     LoadingView(message: "Loading filters...")
@@ -162,7 +163,7 @@ struct SourceDetailView: View {
             if let site = CommentSite.site(for: SourceKey.identifier(from: sourceKey)) {
                 AppToolbarItem(placement: .primaryAction) {
                     AppNavigationLink(destination: NovelFireLoginView(onLoginSuccess: {
-                        Task { await loadCurrentListing() }
+                        listingRequest.submit(listingRequest.query)
                     }, site: site)) {
                         AppLabel("Login", systemName: "person.badge.key", size: 17, relativeTo: .body)
                     }
@@ -173,9 +174,9 @@ struct SourceDetailView: View {
 
     @ViewBuilder
     private var listingStatus: some View {
-        if isLoading {
+        if listingRequest.phase == .loading {
             LoadingView(message: "Loading...")
-        } else if let loadError {
+        } else if let loadError = listingRequest.error {
             EmptyStateView(
                 icon: "exclamationmark.triangle",
                 title: "Couldn't Load",
@@ -183,7 +184,7 @@ struct SourceDetailView: View {
                 detail: loadError,
                 actionTitle: "Try Again",
                 prominent: true
-            ) { Task { await loadCurrentListing() } }
+            ) { listingRequest.submit(listingRequest.query) }
         } else if let query = listingRequest.query {
             ContentUnavailableView.search(text: query)
         } else {
@@ -239,20 +240,6 @@ struct SourceDetailView: View {
         filtersFetchedAt = SourceFilterStore.save(loaded, sourceKey: sourceKey)?.fetchedAt
     }
 
-    /// Re-runs the current listing (search or browse) from the first page.
-    private func reload() async {
-        entries = []
-        await loadCurrentListing()
-    }
-
-    /// Search is submitted, not live. Paging and applied filters use the
-    /// last committed query, never the unsubmitted text still being typed.
-    private func startListing(query: String?) {
-        let revision = listingRequest.submit(query)
-        isLoading = true // exclude the previous result footer before the task starts
-        Task { await loadFirstPage(revision: revision) }
-    }
-
     /// One page of whatever the screen is showing. A search always carries the filters. Browsing
     /// carries them only once changed, through `popular` for sources that read them there and
     /// through an empty search for the rest.
@@ -268,52 +255,34 @@ struct SourceDetailView: View {
         return try await source.popular(page: page, filters: FilterState())
     }
 
-    private func loadCurrentListing() async {
-        let revision = listingRequest.restart()
-        await loadFirstPage(revision: revision)
-    }
-
     private func loadFirstPage(revision: UInt) async {
-        guard listingRequest.accepts(revision) else { return }
-        guard let source else { isLoading = false; return }
-        isLoading = true
-        currentPage = 1
-        hasMore = true
-        loadError = nil
-
+        guard let source else {
+            listingRequest.firstPageFailed(revision, message: nil)
+            return
+        }
         do {
             let page = try await fetchPage(1, from: source)
-            guard listingRequest.accepts(revision) else { return }
-            entries = page.entries
-            hasMore = page.hasNextPage
+            guard !Task.isCancelled else { return }
+            listingRequest.firstPage(revision, entries: page.entries, hasMore: page.hasNextPage)
         } catch {
-            guard listingRequest.accepts(revision) else { return }
-            print("⚠️ Failed to load source entries: \(error)")
-            loadError = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            listingRequest.firstPageFailed(revision, message: error.localizedDescription)
         }
-        isLoading = false
     }
 
     private func loadMore() async {
-        guard let source, hasMore, !isLoading, let revision = listingRequest.claimPage() else { return }
-        defer { listingRequest.finishPage(revision) }
-        currentPage += 1
-
+        guard let source, let request = listingRequest.claimPage() else { return }
         do {
-            let page = try await fetchPage(currentPage, from: source)
-            guard listingRequest.accepts(revision) else { return }
-            if page.entries.isEmpty {
-                hasMore = false
-            } else {
-                entries.append(contentsOf: page.entries)
-                hasMore = page.hasNextPage
+            let page = try await fetchPage(request.number, from: source)
+            if !Task.isCancelled {
+                listingRequest.append(request, entries: page.entries, hasMore: page.hasNextPage)
             }
         } catch {
-            guard listingRequest.accepts(revision) else { return }
-            hasMore = false
-            if entries.isEmpty { loadError = error.localizedDescription }
+            if !Task.isCancelled { listingRequest.finish(request, failed: true) }
         }
+        listingRequest.finish(request, failed: false)
     }
+
 }
 
 // MARK: - Browse Entry Cell

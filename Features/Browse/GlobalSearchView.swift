@@ -8,7 +8,9 @@ struct GlobalSearchView: View {
     @State private var searchText = ""
     @State private var results: [SourceSearchResult] = []
     @State private var isSearching = false
-    @State private var searchTask: Task<Void, Never>?
+    @State private var submittedQuery: String?
+    @State private var searchRevision: UInt = 0
+    @State private var finishedSources: Set<String> = []
     @Environment(\.noLiquidGlass) private var classic
     private var pageSearch: AppPageSearch {
         AppPageSearch(text: $searchText, prompt: "Search all sources", submit: submitSearch)
@@ -45,12 +47,17 @@ struct GlobalSearchView: View {
         .appNavigationTitle("Global Search")
         .appPageSearch(pageSearch)
         .onChange(of: searchText) { _, text in
-            if text.isEmpty {
-                searchTask?.cancel()
-                searchTask = nil
+            if text.isEmpty, submittedQuery != nil {
+                searchRevision &+= 1
+                submittedQuery = nil
+                finishedSources.removeAll()
                 results = []
                 isSearching = false
             }
+        }
+        .task(id: searchRevision) {
+            guard isSearching, let query = submittedQuery, !Task.isCancelled else { return }
+            await performSearch(query: query, revision: searchRevision)
         }
     }
 
@@ -59,17 +66,19 @@ struct GlobalSearchView: View {
     private func submitSearch() {
         let query = searchText
         guard !query.isEmpty else { return }
-        searchTask?.cancel()
+        searchRevision &+= 1
+        submittedQuery = query
+        finishedSources.removeAll()
         isSearching = true
         results = []
-        searchTask = Task { await performSearch(query: query) }
     }
 
-    private func performSearch(query: String) async {
-        guard !Task.isCancelled else { return }
-        let sources = sourceManager.novelSources
+    private func performSearch(query: String, revision: UInt) async {
+        // A push cancels the network task. On back, keep visible sections
+        // and ask only sources that never completed this submitted query.
+        let sources = sourceManager.novelSources.filter { !finishedSources.contains($0.key) }
 
-        await withTaskGroup(of: SourceSearchResult?.self) { group in
+        await withTaskGroup(of: SourceSearchResult.self) { group in
             for source in sources {
                 group.addTask {
                     do {
@@ -80,20 +89,19 @@ struct GlobalSearchView: View {
                             entries: page.entries
                         )
                     } catch {
-                        return nil
+                        return SourceSearchResult(sourceKey: source.key, sourceName: source.name, entries: [])
                     }
                 }
             }
 
             for await result in group {
-                guard !Task.isCancelled else { group.cancelAll(); return }
-                if let result, !result.entries.isEmpty {
-                    results.append(result)
-                }
+                guard !Task.isCancelled, revision == searchRevision else { group.cancelAll(); return }
+                guard finishedSources.insert(result.sourceKey).inserted else { continue }
+                if !result.entries.isEmpty { results.append(result) }
             }
         }
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, revision == searchRevision else { return }
         results.sort { $0.entries.count > $1.entries.count }
         isSearching = false
     }
