@@ -99,17 +99,14 @@ struct SourceResultSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
                     ForEach(result.entries.prefix(10)) { entry in
-                        AppNavigationLink {
-                            EntryDetailView(sourceEntry: entry)
-                                .bookZoom(from: entry.url, in: bookTransitions)
-                        } label: {
+                        BrowseBookLink(entry: entry, namespace: bookTransitions) {
                             VStack(alignment: .leading, spacing: 4) {
                                 EntryCoverView(
                                     url: entry.thumbnailURL,
                                     aspectRatio: LayoutConstants.coverAspectRatio
                                 )
                                 .frame(width: 120)
-                                .bookTransitionSource(entry.url, in: bookTransitions)
+                                .bookCoverSource(in: bookTransitions)
 
                                 Text(entry.title)
                                     .font(Typography.small)

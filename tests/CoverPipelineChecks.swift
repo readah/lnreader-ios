@@ -26,6 +26,21 @@ private actor Transport {
 @main
 struct CoverPipelineChecks {
     static func main() async throws {
+        // Portrait, landscape and square artwork: the zoom maps the same image
+        // pixels at the same uniform scale on both axes; the frame isn't stretched.
+        let heroFrame = CGRect(x: 10, y: 80, width: 390, height: 520)
+        for image in [CGSize(width: 600, height: 900), CGSize(width: 1200, height: 600), CGSize(width: 300, height: 300)] {
+            for tile in [CGSize(width: 60, height: 86), CGSize(width: 160, height: 228), CGSize(width: 65, height: 97.5)] {
+                let r = CoverCrop.alignmentRect(image: image, source: tile, hero: heroFrame)!
+                precondition(abs(r.width / tile.width - r.height / tile.height) < 0.000001)
+                precondition(abs(r.midX - heroFrame.midX) < 0.000001 && abs(r.midY - heroFrame.midY) < 0.000001)
+                let start = max(tile.width / image.width, tile.height / image.height)
+                let end = max(heroFrame.width / image.width, heroFrame.height / image.height)
+                precondition(abs(start * r.width / tile.width - end) < 0.000001)
+            }
+        }
+        precondition(CoverCrop.alignmentRect(image: .zero, source: CGSize(width: 60, height: 86), hero: heroFrame) == nil)
+        print("PASS: thumbnail-to-hero crop alignment stays uniform for all nine aspect combinations")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let pixels = CGContext(data: nil, width: 400, height: 600, bitsPerComponent: 8,

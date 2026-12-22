@@ -702,21 +702,6 @@ extension View {
         self
         #endif
     }
-    func bookZoom<ID: Hashable>(from id: ID, in namespace: Namespace.ID) -> some View {
-        modifier(BookZoomTransition(sourceID: id, namespace: namespace))
-    }
-}
-private struct BookZoomTransition<ID: Hashable>: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let sourceID: ID
-    let namespace: Namespace.ID
-    @ViewBuilder func body(content: Content) -> some View {
-        #if os(iOS)
-        if reduceMotion { content } else { content.navigationTransition(.zoom(sourceID: sourceID, in: namespace)) }
-        #else
-        content
-        #endif
-    }
 }
 
 

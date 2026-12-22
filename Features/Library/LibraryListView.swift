@@ -8,7 +8,7 @@ struct LibraryListView: View {
     var transitionNamespace: Namespace.ID? = nil
     let novels: [Entry]
     var onDelete: (Entry) -> Void
-    var onSelect: (Entry) -> Void
+    var onSelect: (Entry, BookCoverTile) -> Void
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -35,8 +35,9 @@ struct LibraryListView: View {
 
 struct InteractiveListRow: View {
     var transitionNamespace: Namespace.ID? = nil
+    @State private var tile = BookCoverTile()
     let novel: Entry
-    var onSelect: (Entry) -> Void
+    var onSelect: (Entry, BookCoverTile) -> Void
     var onRemove: () -> Void
 
     var body: some View {
@@ -46,7 +47,7 @@ struct InteractiveListRow: View {
         Menu {
             LibraryEntryQuickActions(
                 entry: novel,
-                onOpen: { onSelect(novel) },
+                onOpen: { onSelect(novel, tile) },
                 onRemove: onRemove
             )
         } label: {
@@ -54,9 +55,10 @@ struct InteractiveListRow: View {
                 transitionNamespace: transitionNamespace,
                 novel: novel
             )
+            .environment(\.bookCoverTile, tile)
             .contentShape(Rectangle())
         } primaryAction: {
-            onSelect(novel)
+            onSelect(novel, tile)
         }
         .menuStyle(.button)
         .buttonStyle(AppPlainButtonStyle())
@@ -84,7 +86,7 @@ struct LibraryListRow: View {
                 aspectRatio: LayoutConstants.coverAspectRatio
             )
             .frame(width: 60, height: 86)
-            .bookTransitionSource(novel.persistentModelID, in: transitionNamespace)
+            .bookCoverSource(in: transitionNamespace)
             .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {

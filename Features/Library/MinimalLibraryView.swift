@@ -100,15 +100,15 @@ struct MinimalLibraryView: View {
                 searchFocused = showing
                 if !showing { searchText = "" }
             }
-            .appNavigationDestination(for: Entry.self) { novel in
+            .appNavigationDestination(for: SavedBookOpen.self) { route in
+                let novel = route.entry
                 // A migrated entry takes the place of the one that left the
                 // library, so Back goes here rather than to a dead page.
-                EntryDetailView(entry: novel) { replacement in
+                EntryDetailView(entry: novel, coverFlight: route.flight) { replacement in
                     if !navigationPath.isEmpty { navigationPath.removeLast() }
-                    navigationPath.append(replacement)
+                    navigationPath.append(SavedBookOpen(entry: replacement))
                 }
                 .id(novel.persistentModelID)
-                .bookZoom(from: novel.persistentModelID, in: bookTransitions)
             }
             // A linked entry that is not in the library: nothing stored to push.
             .appNavigationDestination(for: SourceEntry.self) { entry in
@@ -190,8 +190,8 @@ struct MinimalLibraryView: View {
                             unread: counts[entry.persistentModelID]?.unread ?? 0,
                             screenHeight: screenHeight,
                             namespace: bookTransitions
-                        ) {
-                            open(entry)
+                        ) { tile in
+                            open(entry, from: tile)
                         }
                         .minimalPageItem(index: index, page: .library)
                         // Lower covers stack on top of upper ones.
@@ -341,9 +341,9 @@ struct MinimalLibraryView: View {
 
     // MARK: - Actions
 
-    private func open(_ entry: Entry) {
+    private func open(_ entry: Entry, from tile: BookCoverTile) {
         Haptics.shared.impact(.light)
-        navigationPath.append(entry)
+        navigationPath.append(SavedBookOpen(entry: entry, flight: tile.flight(artwork: entry.displayThumbnailURL, in: bookTransitions)))
     }
 
     /// Push the entry a link asked for, once.
@@ -366,7 +366,8 @@ private struct MinimalLibraryRow: View {
     let unread: Int
     let screenHeight: CGFloat
     var namespace: Namespace.ID
-    let onTap: () -> Void
+    @State private var tile = BookCoverTile()
+    let onTap: (BookCoverTile) -> Void
 
     /// The same switch the grid's covers obey: a reader who turned unread
     /// badges off in Settings does not want them back on the shelf.
@@ -429,13 +430,14 @@ private struct MinimalLibraryRow: View {
                         .rotationEffect(.degrees(tilt + drift))
                         .blur(radius: MinimalRowStyle.blur(fade: fade, cover: true))
                 }
-                .bookTransitionSource(entry.persistentModelID, in: namespace)
+                .bookCoverSource(in: namespace, radius: 5)
+                .environment(\.bookCoverTile, tile)
                 .padding(.leading, MinimalRowStyle.coverLeading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: MinimalRowStyle.rowHeight)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
+        .onTapGesture { onTap(tile) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(shownUnread > 0 ? "\(entry.displayTitle), \(shownUnread) unread" : entry.displayTitle)
         .accessibilityHint("Opens the book")

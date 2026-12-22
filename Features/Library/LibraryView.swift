@@ -131,15 +131,15 @@ struct LibraryView: View {
             } message: {
                 Text("Every manga in your library is up to date.")
             }
-            .appNavigationDestination(for: Entry.self) { novel in
+            .appNavigationDestination(for: SavedBookOpen.self) { route in
+                let novel = route.entry
                 // A migrated entry takes the place of the one that left the
                 // library, so Back goes here rather than to a dead page.
-                EntryDetailView(entry: novel) { replacement in
+                EntryDetailView(entry: novel, coverFlight: route.flight) { replacement in
                     if !navigationPath.isEmpty { navigationPath.removeLast() }
-                    navigationPath.append(replacement)
+                    navigationPath.append(SavedBookOpen(entry: replacement))
                 }
                 .id(novel.persistentModelID)
-                .bookZoom(from: novel.persistentModelID, in: bookTransitions)
             }
             // A linked entry that is not in the library: nothing stored to push.
             .appNavigationDestination(for: SourceEntry.self) { entry in
@@ -399,9 +399,9 @@ struct LibraryView: View {
         }
     }
 
-    private func handleSelect(_ novel: Entry) {
+    private func handleSelect(_ novel: Entry, tile: BookCoverTile) {
         guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
-        navigationPath.append(novel)
+        navigationPath.append(SavedBookOpen(entry: novel, flight: tile.flight(artwork: novel.displayThumbnailURL, in: bookTransitions)))
     }
 
     /// Push the entry a link asked for, once.
@@ -467,7 +467,7 @@ struct LibraryView: View {
             }
             lastRandomEntryID = id
             Haptics.shared.impact(.light)
-            navigationPath.append(entry)
+            navigationPath.append(SavedBookOpen(entry: entry))
         }
     }
 

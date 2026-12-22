@@ -75,6 +75,20 @@ enum CoverDecode {
     }
 }
 
+/// The source and hero both use a centred aspect-fill crop. Map the exact
+/// source crop into the hero's coordinate space using a *single* uniform scale.
+enum CoverCrop {
+    static func alignmentRect(image: CGSize, source: CGSize, hero: CGRect) -> CGRect? {
+        guard [image.width, image.height, source.width, source.height, hero.width, hero.height]
+            .allSatisfy({ $0.isFinite && $0 > 0 }), hero.midX.isFinite, hero.midY.isFinite else { return nil }
+        let thumbnailScale = max(source.width / image.width, source.height / image.height)
+        let heroScale = max(hero.width / image.width, hero.height / image.height)
+        let scale = heroScale / thumbnailScale
+        let w = source.width * scale, h = source.height * scale
+        return CGRect(x: hero.midX - w / 2, y: hero.midY - h / 2, width: w, height: h)
+    }
+}
+
 /// Simple in-memory cache to prevent redundant image downloads.
 ///
 /// Keyed by URL *and* decoded size: the hero asks for 1800 px where a grid
