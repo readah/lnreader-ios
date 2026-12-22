@@ -10,6 +10,8 @@ struct ReaderToolbar: View {
     let isPreparingTTS: Bool
     let onDismiss: () -> Void
     let onSettings: () -> Void
+    let onFind: () -> Void
+    let canFind: Bool
     let onTTSStart: () -> Void
     let onPreviousChapter: () -> Void
     let onNextChapter: () -> Void
@@ -85,6 +87,11 @@ struct ReaderToolbar: View {
     private var bottomBar: some View {
         AppGlassEffectContainer {
             HStack(spacing: 8) {
+                #if os(iOS)
+                GlassIconButton(symbol: "magnifyingglass", label: String(localized: "Find in chapter"), action: onFind)
+                    .disabled(!canFind)
+                    .glassEffectID("find", in: bottomNamespace)
+                #endif
                 if let onComments {
                     // Settings and comments act on the same page, so they share
                     // one capsule instead of floating as two separate circles.

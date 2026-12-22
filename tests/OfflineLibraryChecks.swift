@@ -58,6 +58,7 @@ import SwiftData
         precondition(merged[0].chapters.count == 1 && merged[0].chapters[0].progress == 90)
         precondition(merged[0].tracks[0].lastChapterRead == 20)
         try checkOfflineFiles()
+        checkQueuePlanning()
         precondition(!LibraryUpdatePolicy.permits(strategy: .never, hasFetched: false, status: .ongoing,
             hasUnread: true, skipUnread: false, skipCompleted: false))
         precondition(!LibraryUpdatePolicy.permits(strategy: .onlyFetchOnce, hasFetched: true, status: .ongoing,
@@ -69,6 +70,41 @@ import SwiftData
         precondition(!LibraryUpdatePolicy.permits(strategy: .always, hasFetched: true, status: .ongoing,
             hasUnread: true, skipUnread: true, skipCompleted: false))
         print("PASS: backup encryption/authentication, wrong-key/tamper rejection, traversal rejection, full-state restore, idempotent non-destructive merge, offline manifests and missing files")
+    }
+    /// Exercise the same cursor and retry policy the download worker uses, including
+    /// live pause/removal, reordering, a newly queued item, and a large stable drain.
+    static func checkQueuePlanning() {
+        var states: [Int: DownloadState] = [0: .queued, 1: .queued, 2: .paused, 3: .failed, 4: .completed, 5: .queued]
+        var order = [0, 1, 2, 3, 4, 5]
+        var loads = 0
+        var cursor = DownloadQueueCursor<Int>()
+        func next(_ revision: UInt64) -> Int? {
+            cursor.next(revision: revision) {
+                loads += 1
+                return order.filter { states[$0] == .queued }
+            } eligible: { states[$0] == .queued }
+        }
+        precondition(next(0) == 0); states[0] = .completed
+        states[1] = .paused
+        states[5] = nil
+        precondition(next(0) == nil && loads == 1, "paused/deleted rows are not started")
+        for id in order where states[id]?.shouldResume(includingPaused: false) == true { states[id] = .queued }
+        states[6] = .queued
+        order = [6, 5, 4, 3, 2, 1, 0]
+        precondition(next(1) == 6 && next(1) == 3 && next(1) == nil && loads == 2)
+        precondition(states[1] == .paused && states[2] == .paused && states[4] == .completed)
+        for state in DownloadState.allCases {
+            precondition(state.shouldResume(includingPaused: true) == (state == .paused || state == .failed))
+        }
+
+        let backlog = Array(0..<10_000)
+        var large = DownloadQueueCursor<Int>()
+        var queries = 0, checks = 0, drained = 0
+        while let id = large.next(revision: 0, load: { queries += 1; return backlog }, eligible: { _ in checks += 1; return true }) {
+            precondition(id == drained); drained += 1
+        }
+        precondition(queries == 1 && checks == backlog.count && drained == backlog.count)
+        print("PASS: download cursor drains 10000 slots in order with 1 ordered load and 10000 eligibility checks; live reorder, pause, remove and retry-failed isolation")
     }
     static func rejects(_ body: () throws -> Void) throws {
         var rejected = false

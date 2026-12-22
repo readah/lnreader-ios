@@ -181,15 +181,18 @@ enum LibrarySorter {
 /// element. The facts are the expensive half of a comparison, so a caller that
 /// keeps them around can skip the sort entirely when nothing moved.
 final class LibrarySortCache {
-    private var facts: [LibrarySortFacts] = []
+    private var previous: [(item: Entry, facts: LibrarySortFacts)] = []
     private var sort: LibrarySort?
     private var result: [Entry] = []
 
     func sorted(_ keyed: [(item: Entry, facts: LibrarySortFacts)], by sort: LibrarySort) -> [Entry] {
-        let facts = keyed.map(\.facts)
-        if sort == self.sort, facts == self.facts { return result }
+        // Equal titles/dates do not mean equal books. A shelf replacement (or
+        // a different context's instance) must never hand back the old model.
+        if sort == self.sort, keyed.elementsEqual(previous, by: {
+            $0.item === $1.item && $0.facts == $1.facts
+        }) { return result }
         let result = LibrarySorter.sorted(keyed, by: sort)
-        self.facts = facts
+        previous = keyed
         self.sort = sort
         self.result = result
         return result
@@ -203,17 +206,20 @@ extension LibrarySort {
         for entry: Entry,
         counts: [PersistentIdentifier: LibraryChapterCounts.Counts] = [:]
     ) -> LibrarySortFacts {
-        let known = counts[entry.persistentModelID]
-        return LibrarySortFacts(
-            title: entry.displayTitle,
-            dateAdded: entry.dateAdded,
-            lastReadAt: entry.lastReadAt,
-            lastChecked: entry.lastUpdate,
-            total: known?.total ?? 0,
-            unread: known?.unread ?? 0,
-            latestUpload: known?.latestUpload,
-            latestFetch: known?.latestFetch
-        )
+        // Title breaks ties for every order. Read only the active ranking field:
+        // an alphabetical shelf does not depend on progress or refresh dates.
+        var facts = LibrarySortFacts(title: entry.displayTitle)
+        switch order {
+        case .alphabetical: break
+        case .dateAdded: facts.dateAdded = entry.dateAdded
+        case .lastRead: facts.lastReadAt = entry.lastReadAt
+        case .lastUpdated: facts.lastChecked = entry.lastUpdate
+        case .totalChapters: facts.total = counts[entry.persistentModelID]?.total ?? 0
+        case .unread: facts.unread = counts[entry.persistentModelID]?.unread ?? 0
+        case .latestChapter: facts.latestUpload = counts[entry.persistentModelID]?.latestUpload
+        case .chapterFetched: facts.latestFetch = counts[entry.persistentModelID]?.latestFetch
+        }
+        return facts
     }
 
     /// `entries` in this order. The one place the app turns a sort into a list,

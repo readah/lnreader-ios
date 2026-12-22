@@ -49,6 +49,11 @@ actor PageLoader {
     /// Bytes for one page, from cache when possible.
     func image(for page: SourcePage, sourceKey: String) async throws -> Data {
         let key = page.url
+        // A local book/offline download is already on disk. Caching it again wastes
+        // space and can resurrect stale bytes after a file is replaced or deleted.
+        if let url = URL(string: key), url.isFileURL {
+            return try Data(contentsOf: url, options: .mappedIfSafe)
+        }
 
         if let cached = await cache.data(for: key) {
             return cached
@@ -60,7 +65,7 @@ actor PageLoader {
         }
 
         let task = Task<Data, Error> { [cache, fetcher] in
-            let data = try await PageLoader.load(page, sourceKey: sourceKey, fetcher: fetcher)
+            let data = try await fetcher(page, sourceKey)
             await cache.store(data, for: key)
             return data
         }
@@ -68,6 +73,20 @@ actor PageLoader {
 
         defer { inFlight[key] = nil }
         return try await task.value
+    }
+
+    /// The download worker owns a durable destination and has at most three page
+    /// tasks. Use an existing reader cache hit, but don't write a second copy of a
+    /// new page. Run the fetch in the caller's task so Pause/expiration propagates
+    /// to URLSession instead of waiting on an independent display/prefetch task.
+    func bytesForDownload(_ page: SourcePage, sourceKey: String) async throws -> Data {
+        try Task.checkCancellation()
+        if let url = URL(string: page.url), url.isFileURL {
+            return try Data(contentsOf: url, options: .mappedIfSafe)
+        }
+        if let data = await cache.data(for: page.url) { return data }
+        try Task.checkCancellation()
+        return try await fetcher(page, sourceKey)
     }
 
     /// Start loading the pages around `current` without waiting for them.
@@ -84,7 +103,8 @@ actor PageLoader {
 
         for index in order {
             let page = pages[index]
-            if inFlight[page.url] != nil { continue }
+            // No network or persistent cache to warm for a local page.
+            if URL(string: page.url)?.isFileURL == true || inFlight[page.url] != nil { continue }
             Task { [weak self] in
                 _ = try? await self?.image(for: page, sourceKey: sourceKey)
             }
@@ -92,22 +112,6 @@ actor PageLoader {
     }
 
     // MARK: - Fetching
-
-    private static func load(
-        _ page: SourcePage,
-        sourceKey: String,
-        fetcher: Fetcher
-    ) async throws -> Data {
-        // Local books, CBZ archives and the sample source hand back file URLs.
-        if let url = URL(string: page.url), url.isFileURL {
-            do {
-                return try Data(contentsOf: url)
-            } catch {
-                throw HTTPError.transport("Could not read \(url.lastPathComponent)")
-            }
-        }
-        return try await fetcher(page, sourceKey)
-    }
 
     /// Default fetcher: one request through the shared HTTP stack, with the
     /// per-page headers a CDN may require.

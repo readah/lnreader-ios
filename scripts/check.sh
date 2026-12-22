@@ -40,7 +40,7 @@ compile_and_run_plain() {
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
 reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup tts-contracts \
-sync migration cover-art continued-tasks"
+sync migration cover-art continued-tasks cover-pipeline"
 
 usage() {
   cat <<'USAGE'
@@ -52,7 +52,7 @@ all                run every check that takes no arguments
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
         reader-settings manga-zoom haptics filters sorts categories badges offline epub-export mihon-backup
-        tts-contracts sync migration cover-art continued-tasks native-comments player
+        tts-contracts sync migration cover-art continued-tasks cover-pipeline native-comments player
 
 Checks needing setup, not part of `all`:
   sync-network      needs LNREADER_SYNC_TEST_URL pointing at a disposable backend on 127.0.0.1
@@ -173,6 +173,15 @@ run() {
       compile_and_run_plain cover-art \
         Services/CoverMatching.swift \
         tests/CoverArtChecks.swift
+      ;;
+    cover-pipeline)
+      compile_and_run cover-pipeline \
+        Services/Network/HTTPTypes.swift \
+        Services/Network/Interceptors.swift \
+        Services/Network/CookieJar.swift \
+        Services/Network/HTTPClient.swift \
+        Components/CustomAsyncImage.swift \
+        tests/CoverPipelineChecks.swift
       ;;
     page-pipeline)
       compile_and_run page-pipeline \

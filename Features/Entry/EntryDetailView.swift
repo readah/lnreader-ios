@@ -224,7 +224,9 @@ struct EntryDetailView: View {
         // One colour from the cover, reused for the page, the chapter card and
         // the chapter list's buttons. Recomputed only when the cover changes.
         .task(id: tintDetails ? (displayCover ?? "") : "") {
-            coverTint = tintDetails ? await CoverTint.color(for: displayCover) : nil
+            let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
+            guard !Task.isCancelled else { return }
+            coverTint = result
         }
         // Look for a better cover once per title; a hit is written as the
         // entry's custom cover, so it survives refreshes and backups.

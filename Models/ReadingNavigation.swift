@@ -125,3 +125,49 @@ enum ChapterPages {
         return start..<min(start + width, length)
     }
 }
+
+/// All available tabs in the main navigation
+enum AppTab: String, CaseIterable, Identifiable {
+    case library
+    case updates
+    case history
+    case browse
+    case more
+
+    static let openingKey = "general.openingTab"
+    static let lastKey = "navigation.lastTab"
+    static let lastUsedChoice = "lastUsed"
+
+    static func openingTab(in defaults: UserDefaults = .standard) -> Self {
+        let setting = defaults.string(forKey: openingKey)
+        let raw = setting == lastUsedChoice ? defaults.string(forKey: lastKey) : setting
+        return raw.flatMap(Self.init(rawValue:)) ?? .library
+    }
+
+    static func remember(_ tab: Self, in defaults: UserDefaults = .standard) {
+        guard defaults.string(forKey: openingKey) == lastUsedChoice else { return }
+        defaults.set(tab.rawValue, forKey: lastKey)
+    }
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .library: "Library"
+        case .updates: "Updates"
+        case .history: "History"
+        case .browse: "Browse"
+        case .more: "More"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .library: "books.vertical"
+        case .updates: "bell"
+        case .history: "clock"
+        case .browse: "safari"
+        case .more: "ellipsis"
+        }
+    }
+}

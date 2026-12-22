@@ -243,6 +243,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             config.userContentController = userContentController
 
             let webView = WKWebView(frame: .zero, configuration: config)
+            webView.isFindInteractionEnabled = true
             let uiColor = UIColor(hex: backgroundColorHex) ?? UIColor(AppTheme.readerBackground)
             webView.isOpaque = false
             webView.underPageBackgroundColor = uiColor
@@ -1353,6 +1354,8 @@ extension ReaderContent {
         }
 
         window.applyLazyBionicReading = function() {
+            if (window.__lnrBionicInstalled) return;
+            window.__lnrBionicInstalled = true;
             if (!window.IntersectionObserver) {
                 window.applyBionicReading();
                 return;

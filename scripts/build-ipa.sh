@@ -90,14 +90,8 @@ rm -f "$OUTPUT"
 # -y stores symlinks as symlinks, which iOS expects inside an app bundle.
 (cd "$STAGE" && zip -qry "$OUTPUT" Payload)
 
-# Sanity checks: an IPA that is missing its binary or assets is not shippable.
-for required in "Payload/LNReader.app/LNReader" "Payload/LNReader.app/Info.plist" \
-                "Payload/LNReader.app/Assets.car"; do
-  if ! unzip -l "$OUTPUT" | awk -v path="$required" 'index($0, path) { found = 1 } END { exit !found }'; then
-    echo "build-ipa: $OUTPUT is missing $required" >&2
-    exit 1
-  fi
-done
+# Check exact archive members and the compiled device metadata, including version and build.
+python3 scripts/check-ipa.py "$OUTPUT" Info.plist
 
 SIZE=$(du -h "$OUTPUT" | cut -f1 | tr -d ' ')
 echo

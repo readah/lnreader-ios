@@ -32,6 +32,7 @@ struct LibraryFilterFacts: Equatable, Sendable {
     var unread = 0
     var total = 0
     var downloaded = 0
+    var newChapters = 0
     var isCompleted = false
     var isTracked = false
 
@@ -44,6 +45,7 @@ struct LibraryFilterFacts: Equatable, Sendable {
 struct LibraryFilter: Codable, Equatable, Sendable {
     var downloaded: TriState = .off
     var unread: TriState = .off
+    var newChapters: TriState = .off
     var started: TriState = .off
     var completed: TriState = .off
     var tracked: TriState = .off
@@ -55,21 +57,22 @@ struct LibraryFilter: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         downloaded = try c.decodeIfPresent(TriState.self, forKey: .downloaded) ?? .off
         unread = try c.decodeIfPresent(TriState.self, forKey: .unread) ?? .off
+        newChapters = try c.decodeIfPresent(TriState.self, forKey: .newChapters) ?? .off
         started = try c.decodeIfPresent(TriState.self, forKey: .started) ?? .off
         completed = try c.decodeIfPresent(TriState.self, forKey: .completed) ?? .off
         tracked = try c.decodeIfPresent(TriState.self, forKey: .tracked) ?? .off
     }
 
-    var isActive: Bool { activeCount > 0 }
+    var isActive: Bool { needsChapterCounts || completed != .off || tracked != .off }
 
     var activeCount: Int {
-        [downloaded, unread, started, completed, tracked].count { $0 != .off }
+        [downloaded, unread, newChapters, started, completed, tracked].count { $0 != .off }
     }
 
     /// Whether `matches` needs chapter counts, so the library can skip the
     /// count pass when only cheap rules (or none) are on.
     var needsChapterCounts: Bool {
-        downloaded != .off || unread != .off || started != .off
+        downloaded != .off || unread != .off || newChapters != .off || started != .off
     }
 
     /// Whether the download rule needs the extra "downloaded" count, which is
@@ -79,6 +82,7 @@ struct LibraryFilter: Codable, Equatable, Sendable {
     func matches(_ facts: LibraryFilterFacts) -> Bool {
         downloaded.allows(facts.hasDownloads)
             && unread.allows(facts.hasUnread)
+            && newChapters.allows(facts.newChapters > 0)
             && started.allows(facts.isStarted)
             && completed.allows(facts.isCompleted)
             && tracked.allows(facts.isTracked)

@@ -4,19 +4,16 @@ struct NovelFireCommentsView: View {
     @Environment(\.appDismiss) private var dismiss
     @Environment(\.noLiquidGlass) private var classic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let postId: String
-    let chapterId: String
-    let csrfToken: String
     let chapterPath: String
     let backgroundColorHex: String
     let textColorHex: String
     let site: CommentSite
-    private let initialHTML: String
 
     @State private var comments: [NativeChapterComment] = []
     @State private var nextCursor: String?
-    @State private var hasMoreComments: Bool
+    @State private var hasMoreComments = false
     @State private var isLoading = false
+    @State private var finishedFirstLoad = false
     @State private var errorMessage: String?
     @State private var showLoginSheet = false
     @State private var hideSpoilers = false
@@ -27,14 +24,11 @@ struct NovelFireCommentsView: View {
     @State private var resolvedCSRF = ""
     @State private var pendingVote: (String, Bool)?
 
-    init(postId: String, chapterId: String, csrfToken: String, initialCommentsHtml: String,
-         initialNextCursor: String?, initialHasMore: Bool, chapterPath: String,
-         backgroundColorHex: String, textColorHex: String, site: CommentSite = .novelFire) {
-        self.postId = postId; self.chapterId = chapterId; self.csrfToken = csrfToken
-        self.initialHTML = initialCommentsHtml; self.chapterPath = chapterPath
-        self.backgroundColorHex = backgroundColorHex; self.textColorHex = textColorHex; self.site = site
-        self._nextCursor = State(initialValue: initialNextCursor)
-        self._hasMoreComments = State(initialValue: initialHasMore)
+    init(chapterPath: String, backgroundColorHex: String, textColorHex: String, site: CommentSite) {
+        self.chapterPath = chapterPath
+        self.backgroundColorHex = backgroundColorHex
+        self.textColorHex = textColorHex
+        self.site = site
     }
 
     private var visibleComments: [NativeChapterComment] {
@@ -44,7 +38,7 @@ struct NovelFireCommentsView: View {
     var body: some View {
         AppNavigationStack {
             List {
-                if comments.isEmpty && isLoading {
+                if comments.isEmpty && (!finishedFirstLoad || isLoading) {
                     ProgressView("Loading comments…").frame(maxWidth: .infinity).listRowBackground(Color.clear)
                 } else if visibleComments.isEmpty && errorMessage == nil {
                     ContentUnavailableView(onlyReplies || hideSpoilers ? "No matching comments" : "No comments yet",
@@ -58,7 +52,7 @@ struct NovelFireCommentsView: View {
                     } description: {
                         Text(errorMessage)
                     } actions: {
-                        Button("Try again") { Task { await loadFirstPage() } }
+                        Button("Try again") { Task { await loadFirstPage(refreshMetadata: true) } }
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -101,19 +95,14 @@ struct NovelFireCommentsView: View {
             }
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: hideSpoilers)
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: onlyReplies)
-            .appRefreshable { await loadFirstPage() }
-            .task {
-                resolvedPostId = postId; resolvedChapterId = chapterId; resolvedCSRF = csrfToken
-                if !initialHTML.isEmpty {
-                    do { comments = try await parse(initialHTML) } catch { errorMessage = error.localizedDescription }
-                } else { await loadFirstPage() }
-            }
+            .appRefreshable { await loadFirstPage(refreshMetadata: true) }
+            .task { await loadFirstPage() }
             .appSheet(isPresented: $showLoginSheet, onDismiss: { pendingVote = nil }) {
                 NovelFireLoginView(onLoginSuccess: {
                     let action = pendingVote
                     pendingVote = nil
                     Task {
-                        await loadFirstPage()
+                        await loadFirstPage(refreshMetadata: true)
                         if let action { vote(action.0, action.1) }
                     }
                 }, site: site)
@@ -125,12 +114,12 @@ struct NovelFireCommentsView: View {
         try await Task.detached(priority: .userInitiated) { try NovelFireCommentsService.nativeComments(from: html) }.value
     }
 
-    @MainActor private func loadFirstPage() async {
+    @MainActor private func loadFirstPage(refreshMetadata: Bool = false) async {
         guard !isLoading else { return }
         isLoading = true; errorMessage = nil
-        defer { isLoading = false }
+        defer { isLoading = false; finishedFirstLoad = true }
         do {
-            let metadata = try await NovelFireCommentsService.shared.fetchChapterMetadata(chapterPath: chapterPath, site: site, forceRefresh: true)
+            let metadata = try await NovelFireCommentsService.shared.fetchChapterMetadata(chapterPath: chapterPath, site: site, forceRefresh: refreshMetadata)
             try Task.checkCancellation()
             resolvedPostId = metadata.postId; resolvedChapterId = metadata.chapterId; resolvedCSRF = metadata.csrfToken
             let page = try await NovelFireCommentsService.shared.fetchComments(postId: metadata.postId, chapterId: metadata.chapterId, site: site)
