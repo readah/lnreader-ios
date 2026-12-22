@@ -170,12 +170,7 @@ struct EntryDetailView: View {
                         onAudio: { showAudioDownloads = true }
                     )
                 }
-                .background {
-                    if let coverFlight, !reduceMotion, coverFlight.artwork == displayCover {
-                        BookHeroAlignment(flight: coverFlight)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
+                .background { BookHeroAnchor() }
                 .padding(.bottom, 16)
 
                 if isLoading && localEntry == nil {

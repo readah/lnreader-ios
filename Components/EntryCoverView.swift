@@ -114,6 +114,16 @@ struct SavedBookOpen: Hashable {
     var flight: BookCoverFlight? = nil
 }
 
+private struct BookCoverAlignmentKey: EnvironmentKey {
+    static let defaultValue: BookCoverFlight? = nil
+}
+private extension EnvironmentValues {
+    var bookCoverAlignment: BookCoverFlight? {
+        get { self[BookCoverAlignmentKey.self] }
+        set { self[BookCoverAlignmentKey.self] = newValue }
+    }
+}
+
 private struct BookCoverTileKey: EnvironmentKey {
     static let defaultValue: BookCoverTile? = nil
 }
@@ -185,19 +195,38 @@ struct BookCoverZoom: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let flight: BookCoverFlight?
     let artwork: String?
-    @State private var startedFromTile: Bool
+    @State private var opening = Opening()
 
-    init(flight: BookCoverFlight?, artwork: String?) {
-        self.flight = flight; self.artwork = artwork
-        // Do not re-evaluate "can start?" on every redraw while the stack
-        // hides the library. UIKit separately resolves a live tile at return.
-        _startedFromTile = State(initialValue: flight.map { $0.tile.source(for: $0.artwork) != nil } ?? false)
+    /// Ask for the source only once, when SwiftUI actually mounts the
+    /// destination; its visibility changes once the library is underneath.
+    /// There is no scroll observer or repeat geometry walk on detail redraws.
+    @MainActor private final class Opening {
+        private var result: Bool?
+        func canZoom(_ flight: BookCoverFlight) -> Bool {
+            if let result { return result }
+            let live = flight.tile.source(for: flight.artwork) != nil
+            result = live
+            return live
+        }
     }
 
     @ViewBuilder func body(content: Content) -> some View {
-        if let flight, startedFromTile, !reduceMotion, flight.artwork == artwork {
-            content.navigationTransition(.zoom(sourceID: CoverTileID(tile: flight.tile.id, artwork: flight.artwork), in: flight.namespace))
-        } else { content }
+        if let flight, !reduceMotion, flight.artwork == artwork, opening.canZoom(flight) {
+            content.environment(\.bookCoverAlignment, flight)
+                .navigationTransition(.zoom(sourceID: CoverTileID(tile: flight.tile.id, artwork: flight.artwork), in: flight.namespace))
+        } else { content.environment(\.bookCoverAlignment, nil) }
+    }
+}
+
+/// Only a destination which actually started a native zoom installs the
+/// alignment bridge. No bridge on random/deep links, missing art or Reduce Motion.
+struct BookHeroAnchor: View {
+    @Environment(\.bookCoverAlignment) private var flight
+    var body: some View {
+        if let flight {
+            BookHeroAlignment(flight: flight)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 
