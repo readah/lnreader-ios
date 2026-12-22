@@ -1,7 +1,7 @@
 // MangaFireSource.swift - MangaFire, ported from keiyoushi/extensions-source src/all/mangafire.
 //
-// The site has a JSON API under `/api/`. Every request carries a `vrf` query value computed by
-// `MangaFireVrf` over the sorted query string, so nothing here can skip the signer.
+// The site has a JSON API under `/api/v2/`. Each request uses the current public client signing
+// configuration; encrypted responses are decoded by MangaFireVrf.
 //
 // Urls are source-relative and keep the shape the earlier JS port stored:
 // entries `/title/<hid>-<slug>` (or Mihon's `/manga/<slug>.<hid>`), chapters `/chapter/<id>`
@@ -20,6 +20,9 @@ final class MangaFireSource: MangaSource {
     let lang = "en"
     let iconAsset: String? = "MangaFireIcon"
     let supportsLatest = true
+    let filtersAreRemote = true
+    private let vrf = MangaFireVrf()
+    private let filterOptions = MangaFireFilterCache()
 
     private let langCode = "en"
     private let site = SiteClient(
@@ -52,17 +55,26 @@ final class MangaFireSource: MangaSource {
         if !trimmed.isEmpty { params.append(("keyword", trimmed)) }
         params += [("languages[]", langCode), ("page", String(page)), ("limit", "50")]
 
-        for filter in SourceFilter.flatten(Self.filterDefinitions) {
+        // Selected state is independent of the displayed remote option list. These definitions
+        // carry the defaults and supported filter IDs without a second network request.
+        for filter in SourceFilter.flatten(Self.filterDefinitions()) {
             guard let selection = filters.value(for: filter) else { continue }
             switch (filter.id, selection) {
             case (Filters.author, .text(let text)):
                 let author = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if author.isEmpty { continue }
-                guard let id = try await authorID(author) else { return EntriesPage(entries: []) }
-                params.append(("authors[]", id))
+                guard let tag = try await authorTag(author) else { return EntriesPage(entries: []) }
+                params.append((tag.type == "artist" ? "artists[]" : "authors[]", String(tag.id)))
             case (Filters.mode, .option(let mode)):
                 params += [("genres_mode", mode), ("theme_mode", mode)]
+            case (Filters.sort, .sort(let index, let ascending)):
+                if Self.sortFields.indices.contains(index) {
+                    let field = Self.sortFields[index].1
+                    let asc = ascending != (field == "rank")
+                    params.append(("order[\(field)]", asc ? "asc" : "desc"))
+                }
             case (Filters.sort, .option(let sort)):
+                // Tolerate a previously saved selection from the fixed-direction picker.
                 let parts = sort.split(separator: ":").map(String.init)
                 if parts.count == 2 { params.append(("order[\(parts[0])]", parts[1])) }
             case (Filters.minChapters, .text(let text)):
@@ -85,7 +97,29 @@ final class MangaFireSource: MangaSource {
         return try await list(params, page: page)
     }
 
-    func filters() async throws -> [SourceFilter] { Self.filterDefinitions }
+    func filters() async throws -> [SourceFilter] {
+        do {
+            let options = try await filterOptions.load { [self] in
+                let response: FilterOptionsResponse = try await api("/filter-options")
+                return response.data
+            }
+            return Self.filterDefinitions(remote: options)
+        } catch {
+            let unavailable: Set<String> = [Filters.genres, Filters.themes, Filters.demographics, Filters.mode]
+            return Self.filterDefinitions().filter { !unavailable.contains($0.id) }
+        }
+    }
+
+    func filtersAreComplete(_ filters: [SourceFilter]) -> Bool {
+        let ids = Set(filters.compactMap { filter -> String? in
+            switch filter {
+            case .multiSelect(let id, _, let options, _), .excludable(let id, _, let options, _, _):
+                return options.isEmpty ? nil : id
+            default: return nil
+            }
+        })
+        return ids.isSuperset(of: [Filters.genres, Filters.themes, Filters.demographics])
+    }
 
     // MARK: Details
 
@@ -96,9 +130,9 @@ final class MangaFireSource: MangaSource {
         let data = response.data
         var genres: [String] = []
         if let type = data.type, !type.isEmpty { genres.append(type.prefix(1).uppercased() + type.dropFirst()) }
-        genres += (data.genres ?? []).map(\.title)
-            + (data.demographics ?? []).map(\.title)
-            + (data.themes ?? []).map(\.title)
+        genres += (data.genres ?? []).map(\.name)
+            + (data.demographics ?? []).map(\.name)
+            + (data.themes ?? []).map(\.name)
 
         return SourceEntry(
             sourceKey: key, kind: kind, url: entry.url, title: data.title,
@@ -116,8 +150,8 @@ final class MangaFireSource: MangaSource {
         let prefix = "/manga/" + (slugSegments.count > 2 ? String(slugSegments[2]) : "")
 
         let first: ListResponse<ChapterDTO> = try await api("/titles/\(hid)/chapters", [
-            ("language", langCode), ("limit", "200"), ("order", "asc"),
-            ("page", "1"), ("sort", "number"),
+            ("language", langCode), ("limit", "200"), ("order", "desc"),
+            ("page", "1"), ("with_total", "1"),
         ])
         let lastPage = min(first.meta?.lastPage ?? 1, 50)
         var allItems = first.items
@@ -126,8 +160,8 @@ final class MangaFireSource: MangaSource {
                 for page in 2...lastPage {
                     group.addTask {
                         let response: ListResponse<ChapterDTO> = try await self.api("/titles/\(hid)/chapters", [
-                            ("language", self.langCode), ("limit", "200"), ("order", "asc"),
-                            ("page", String(page)), ("sort", "number"),
+                            ("language", self.langCode), ("limit", "200"), ("order", "desc"),
+                            ("page", String(page)), ("with_total", "1"),
                         ])
                         return (page, response.items)
                     }
@@ -160,12 +194,13 @@ final class MangaFireSource: MangaSource {
         if segments.contains("volume") {
             path = "/volumes/\(last)"
         } else {
-            let id = last.split(separator: "-").first.map(String.init) ?? last
-            guard Int(id) != nil else { throw SourceError.entryNotFound(chapter.url) }
+            // The v2 API switched IDs to strings, so don't reject non-numeric IDs.
+            let id = last.components(separatedBy: "-chapter-").first ?? last
+            guard !id.isEmpty else { throw SourceError.entryNotFound(chapter.url) }
             path = "/chapters/\(id)"
         }
         let response: PagesResponse = try await api(path)
-        return response.data.pages.enumerated().map { index, page in
+        return response.data.pages.items.enumerated().map { index, page in
             SourcePage(index: index, url: page.url, headers: ["Referer": site.baseURL + "/"])
         }
     }
@@ -180,26 +215,23 @@ final class MangaFireSource: MangaSource {
     }
 
     private func entry(_ item: TitleDTO) -> SourceEntry {
-        let url = item.url ?? "/title/\(item.hid)" + (item.slug.map { "-\($0)" } ?? "")
+        let url = "/title/\(item.id)" + (item.slug.map { "-\($0)" } ?? "")
         return SourceEntry(
             sourceKey: key, kind: kind, url: url, title: item.title,
             thumbnailURL: item.poster?.best, status: Self.status(item.status)
         )
     }
 
-    private func authorID(_ name: String) async throws -> String? {
+    private func authorTag(_ name: String) async throws -> TagResponse.Tag? {
         let response: TagResponse = try await api("/tags", [("keyword", name)])
-        return response.data.first { $0.type == "author" || $0.type == "artist" }.map { String($0.id) }
+        return response.data.first { $0.type == "author" || $0.type == "artist" }
     }
 
-    /// GET `/api/<path>` with the signed query. `params` are sorted for signing exactly as upstream's
-    /// interceptor does and percent-encoded only on the wire.
+    /// GET the v2 endpoint using the site's current public-client request configuration.
     private func api<T: Decodable>(_ path: String, _ params: [(String, String)] = []) async throws -> T {
-        let sorted = params.enumerated()
-            .sorted { $0.element.0 == $1.element.0 ? $0.offset < $1.offset : $0.element.0 < $1.element.0 }
-            .map(\.element)
-        let url = "/api" + path + "?" + MangaFireVrf.query(path: path, sortedParams: sorted)
-        return try await site.json(T.self, url)
+        let data = try await vrf.request(site: site, path: "/api/v2" + path, params: params)
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch { throw HTTPError.decoding(String(describing: error)) }
     }
 
     // MARK: Mapping
@@ -216,7 +248,7 @@ final class MangaFireSource: MangaSource {
 
     private static func names(_ entities: [EntityDTO]?) -> String? {
         guard let entities, !entities.isEmpty else { return nil }
-        return entities.map(\.title).joined(separator: ", ")
+        return entities.map(\.name).joined(separator: ", ")
     }
 
     /// `1` for 1.0, `1.5` for 1.5, matching how the site and the old port wrote chapter numbers.
@@ -247,21 +279,21 @@ final class MangaFireSource: MangaSource {
 
     private enum Filters {
         static let rating = "contentRating", types = "types", mode = "genreMode", genres = "genres"
-        static let themes = "themes", status = "status", author = "author", yearFrom = "yearFrom"
+        static let themes = "themes", demographics = "demographics", status = "status", author = "author", yearFrom = "yearFrom"
         static let yearTo = "yearTo", minChapters = "minChapters", sort = "sort"
     }
 
     /// Multi-select filter id to the query parameter each picked value is sent under.
     private static let multiParams = [
-        Filters.rating: "content_rating[]", Filters.types: "types[]",
-        Filters.themes: "theme_ids[]", Filters.status: "statuses[]",
+        Filters.rating: "content_ratings[]", Filters.types: "types[]",
+        Filters.themes: "theme_ids[]", Filters.demographics: "demographics[]", Filters.status: "statuses[]",
     ]
 
     private static func options(_ pairs: [(String, String)]) -> [FilterOption] {
         pairs.map { FilterOption(id: $0.1, name: $0.0) }
     }
 
-    private static let filterDefinitions: [SourceFilter] = [
+    private static func filterDefinitions(remote: FilterOptionsDTO? = nil) -> [SourceFilter] { [
         .multiSelect(
             id: Filters.rating, name: "Content rating",
             options: options(["Safe", "Suggestive", "Erotica", "Pornographic"].map { ($0, $0.lowercased()) }),
@@ -279,12 +311,13 @@ final class MangaFireSource: MangaSource {
             options: options([("AND", "and"), ("OR", "or")]), defaultOption: "and"
         ),
         .excludable(
-            id: Filters.genres, name: "Genres", options: options(genreList),
+            id: Filters.genres, name: "Genres", options: remote?.genres.map(\.option) ?? [],
             defaultIncluded: [], defaultExcluded: []
         ),
         .separator(id: "sep3"),
-        .multiSelect(id: Filters.themes, name: "Themes", options: options(themeList), defaultSelection: []),
+        .multiSelect(id: Filters.themes, name: "Themes", options: remote?.themes.map(\.option) ?? [], defaultSelection: []),
         .separator(id: "sep4"),
+        .multiSelect(id: Filters.demographics, name: "Demographics", options: remote?.demographics.map(\.option) ?? [], defaultSelection: []),
         .multiSelect(
             id: Filters.status, name: "Status",
             options: options([
@@ -299,46 +332,15 @@ final class MangaFireSource: MangaSource {
         .text(id: Filters.yearTo, name: "Release year (To)", hint: nil, defaultValue: ""),
         .text(id: Filters.minChapters, name: "Minimum chapters", hint: nil, defaultValue: ""),
         .separator(id: "sep6"),
-        .select(
-            id: Filters.sort, name: "Sort by",
-            options: options([
-                ("Latest update", "chapter_updated_at:desc"), ("Best match", "relevance:desc"),
-                ("Recently added", "created_at:desc"), ("Title (A–Z)", "title:asc"),
-                ("Title (Z–A)", "title:desc"), ("Year (newest)", "year:desc"),
-                ("Year (oldest)", "year:asc"), ("Highest rated", "score:desc"),
-                ("Most viewed · 7 days", "views_7d:desc"), ("Most viewed · 30 days", "views_30d:desc"),
-                ("Most viewed · all time", "views_total:desc"), ("Most followed", "follows_total:desc"),
-            ]),
-            defaultOption: "relevance:desc"
-        ),
-    ]
+        .sort(id: Filters.sort, name: "Sort by", options: options(sortFields), defaultIndex: 1, defaultAscending: false),
+    ] }
 
-    private static let genreList: [(String, String)] = [
-        ("Action", "1"), ("Adult", "268929"), ("Adventure", "78"), ("Avant Garde", "3"), ("Boys Love", "4"),
-        ("Comedy", "5"), ("Crime", "268921"), ("Demons", "77"), ("Drama", "6"), ("Ecchi", "7"),
-        ("Fantasy", "79"), ("Girls Love", "9"), ("Gourmet", "10"), ("Harem", "11"), ("Hentai", "268930"),
-        ("Historical", "268922"), ("Horror", "530"), ("Isekai", "13"), ("Iyashikei", "531"), ("Josei", "15"),
-        ("Kids", "532"), ("Magic", "539"), ("Magical Girls", "268923"), ("Mahou Shoujo", "533"),
-        ("Martial Arts", "534"), ("Mature", "268931"), ("Mecha", "19"), ("Medical", "268924"),
-        ("Military", "535"), ("Music", "21"), ("Mystery", "22"), ("Parody", "23"), ("Philosophical", "268925"),
-        ("Psychological", "536"), ("Reverse Harem", "25"), ("Romance", "26"), ("School", "73"),
-        ("Sci-Fi", "28"), ("Seinen", "537"), ("Shoujo", "30"), ("Shounen", "31"), ("Slice of Life", "538"),
-        ("Smut", "268932"), ("Space", "33"), ("Sports", "34"), ("Super Power", "75"),
-        ("Superhero", "268926"), ("Supernatural", "76"), ("Suspense", "37"), ("Thriller", "38"),
-        ("Tragedy", "268927"), ("Vampire", "39"), ("Wuxia", "268928"),
-    ]
-
-    private static let themeList: [(String, String)] = [
-        ("Aliens", "268933"), ("Animals", "268934"), ("Cooking", "268935"), ("Crossdressing", "268936"),
-        ("Delinquents", "268937"), ("Demons", "268938"), ("Genderswap", "268939"), ("Ghosts", "268940"),
-        ("Gyaru", "268941"), ("Harem", "268942"), ("Incest", "268943"), ("Loli", "268944"),
-        ("Mafia", "268945"), ("Magic", "268946"), ("Martial Arts", "268947"), ("Military", "268948"),
-        ("Monster Girls", "268949"), ("Monsters", "268950"), ("Music", "268951"), ("Ninja", "268952"),
-        ("Office Workers", "268953"), ("Police", "268954"), ("Post-Apocalyptic", "268955"),
-        ("Reincarnation", "268956"), ("Reverse Harem", "268957"), ("Samurai", "268958"),
-        ("School Life", "268959"), ("Shota", "268960"), ("Supernatural", "268961"), ("Survival", "268962"),
-        ("Time Travel", "268963"), ("Traditional Games", "268964"), ("Vampires", "268965"),
-        ("Video Games", "268966"), ("Villainess", "268967"), ("Virtual Reality", "268968"), ("Zombies", "268969"),
+    private static let sortFields: [(String, String)] = [
+        ("Latest update", "chapter_updated_at"), ("Best match", "relevance"),
+        ("Recently added", "created_at"), ("Title", "title"), ("Year", "year"),
+        ("Rating", "score"), ("Views 7 days", "views_7d"), ("Views 30 days", "views_30d"),
+        ("Views all time", "views_total"), ("Follows", "follows_total"),
+        ("Trending", "trending"), ("Rank", "rank"),
     ]
 }
 
@@ -351,15 +353,16 @@ private struct ListResponse<T: Decodable>: Decodable {
     struct Meta: Decodable {
         let lastPage: Int?
         let hasNext: Bool?
+        enum CodingKeys: String, CodingKey { case lastPage = "last_page", hasNext = "has_more" }
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        items = try container.decodeIfPresent([T].self, forKey: .items) ?? []
+        items = try container.decode([T].self, forKey: .data)
         meta = try container.decodeIfPresent(Meta.self, forKey: .meta)
     }
 
-    private enum CodingKeys: String, CodingKey { case items, meta }
+    private enum CodingKeys: String, CodingKey { case data, meta }
 }
 
 private struct PosterDTO: Decodable {
@@ -367,12 +370,11 @@ private struct PosterDTO: Decodable {
     var best: String? { large ?? medium ?? small }
 }
 
-private struct EntityDTO: Decodable { let title: String }
+private struct EntityDTO: Decodable { let name: String }
 
 private struct TitleDTO: Decodable {
-    let hid: String
+    let id: String
     let slug: String?
-    let url: String?
     let title: String
     let status: String?
     let poster: PosterDTO?
@@ -392,15 +394,20 @@ private struct DetailsResponse: Decodable {
         let genres: [EntityDTO]?
         let demographics: [EntityDTO]?
         let themes: [EntityDTO]?
+        enum CodingKeys: String, CodingKey {
+            case title, type, status, poster, authors, artists, genres, demographics, themes
+            case synopsisHtml = "synopsis_html"
+        }
     }
 }
 
 private struct ChapterDTO: Decodable {
-    let id: Int
+    let id: String
     let number: Double
     let name: String?
     let createdAt: TimeInterval?
     let type: String?
+    enum CodingKeys: String, CodingKey { case id, number, name, type, createdAt = "created_at" }
 }
 
 private struct TagResponse: Decodable {
@@ -410,6 +417,35 @@ private struct TagResponse: Decodable {
 
 private struct PagesResponse: Decodable {
     let data: Chapter
-    struct Chapter: Decodable { let pages: [Page] }
+    struct Chapter: Decodable { let pages: PageList }
+    struct PageList: Decodable { let items: [Page] }
     struct Page: Decodable { let url: String }
+}
+
+
+private struct FilterOptionsResponse: Decodable { let data: FilterOptionsDTO }
+private struct FilterOptionsDTO: Decodable, Sendable {
+    let genres: [Option]
+    let themes: [Option]
+    let demographics: [Option]
+    struct Option: Decodable, Sendable {
+        let id: Int
+        let name: String
+        var option: FilterOption { FilterOption(id: String(id), name: name) }
+    }
+}
+
+private actor MangaFireFilterCache {
+    private var cached: (Date, FilterOptionsDTO)?
+    private var pending: Task<FilterOptionsDTO, Error>?
+    func load(_ fetch: @escaping @Sendable () async throws -> FilterOptionsDTO) async throws -> FilterOptionsDTO {
+        if let cached, Date().timeIntervalSince(cached.0) < 600 { return cached.1 }
+        if let pending { return try await pending.value }
+        let task = Task { try await fetch() }
+        pending = task
+        defer { pending = nil }
+        let value = try await task.value
+        cached = (Date(), value)
+        return value
+    }
 }
