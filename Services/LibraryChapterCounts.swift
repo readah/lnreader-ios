@@ -32,7 +32,7 @@ import SwiftData
 @MainActor
 final class LibraryChapterCounts {
 
-    static let shared = LibraryChapterCounts()
+    static let shared = LibraryChapterCounts(diskURL: defaultDiskURL)
 
     struct Counts: Equatable, Sendable, Codable {
         var total = 0
@@ -64,6 +64,8 @@ final class LibraryChapterCounts {
     /// explicit now, so this is only a backstop for a write nobody reported;
     /// long enough that scrolling back over a cell never re-queries.
     private let ttl: TimeInterval = 30
+    private let now: () -> Date
+    private let diskURL: URL?
 
     private struct Cached {
         var counts: Counts
@@ -78,20 +80,25 @@ final class LibraryChapterCounts {
     /// Entries the running (or next) pass has to count.
     private var pending: Set<PersistentIdentifier> = []
     private var pass: Task<Void, Never>?
-    /// Bumped by every invalidation, so a pass that started before a write
-    /// cannot store a stale answer.
+    /// Covered fields for each ID currently being counted; a late badge can join it.
+    private var inFlight: [PersistentIdentifier: Extras] = [:]
+    /// Only IDs whose stale values actually reached a view need a publication.
+    private var displayedStale: Set<PersistentIdentifier> = []
+    /// A waiter retries after invalidation; a disk seed cannot outlive a write.
     private var generation = 0
 
     /// Bumped by every invalidation. Views that hold a count (a cell's badge,
     /// the library's sort) watch it and ask again.
     private(set) var revision = 0
 
-    private init() {
+    init(diskURL: URL?, now: @escaping () -> Date = { .now }) {
+        self.diskURL = diskURL
+        self.now = now
         // Hiding or showing a scanlator changes every count at once.
         NotificationCenter.default.addObserver(
             forName: ChapterVisibility.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.invalidate() } }
-        seedFromDisk()
+        if let diskURL { seedFromDisk(diskURL) }
     }
 
     // MARK: - Persistence
@@ -111,7 +118,7 @@ final class LibraryChapterCounts {
     }
 
     nonisolated private static let diskVersion = 1
-    private static var diskURL: URL {
+    private static var defaultDiskURL: URL {
         ModelContainerFactory.storeURL
             .deletingLastPathComponent()
             .appending(path: "chapter-counts.json")
@@ -127,15 +134,16 @@ final class LibraryChapterCounts {
     private var pendingSeed: [String: DiskEntry] = [:]
 
     nonisolated private static func seedKey(_ id: PersistentIdentifier) -> String? {
-        guard let data = try? JSONEncoder().encode(id) else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(id) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     /// Read the previous session's counts off the main actor. `counts(for:)`
     /// waits for this, so a cached answer is available in the same launch
     /// rather than one pass later.
-    private func seedFromDisk() {
-        let url = Self.diskURL
+    private func seedFromDisk(_ url: URL) {
         // A global invalidation that lands while the file is read wins: its
         // counts describe changes the file cannot know about.
         let start = generation
@@ -165,7 +173,8 @@ final class LibraryChapterCounts {
         for id in ids {
             guard let key = Self.seedKey(id),
                   let entry = pendingSeed.removeValue(forKey: key) else { continue }
-            cache[id] = Cached(counts: entry.counts, at: entry.at)
+            // A disk hint is never an authoritative read, even on a quick relaunch.
+            if cache[id] == nil { cache[id] = Cached(counts: entry.counts, at: .distantPast) }
         }
     }
 
@@ -173,13 +182,13 @@ final class LibraryChapterCounts {
     /// invalidations would otherwise rewrite the file per entry. Losing the
     /// file costs one count pass, never correctness.
     private func scheduleSave() {
+        guard let url = diskURL else { return }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, let self else { return }
             // A copy-on-write snapshot; the map and encode happen off main.
             let snapshot = self.cache
-            let url = Self.diskURL
             await Task.detached(priority: .utility) {
                 let file = DiskFile(
                     version: Self.diskVersion,
@@ -193,9 +202,9 @@ final class LibraryChapterCounts {
     }
 
     /// Synchronous read for body code. `nil` means "not known yet".
-    func cached(_ id: PersistentIdentifier) -> Counts? {
+    func cached(_ id: PersistentIdentifier, extras: Extras = []) -> Counts? {
         guard let entry = cache[id],
-              Date.now.timeIntervalSince(entry.at) < ttl
+              entry.counts.loaded.isSuperset(of: extras), now().timeIntervalSince(entry.at) < ttl
         else { return nil }
         return entry.counts
     }
@@ -207,6 +216,8 @@ final class LibraryChapterCounts {
         cache.removeAll()
         wanted.removeAll()
         pendingSeed.removeAll()
+        inFlight.removeAll()
+        displayedStale.removeAll()
         revision &+= 1
     }
 
@@ -214,7 +225,12 @@ final class LibraryChapterCounts {
     func invalidate(_ ids: [PersistentIdentifier]) {
         guard !ids.isEmpty else { return }
         generation &+= 1
-        for id in ids { cache[id] = nil }
+        for id in ids {
+            cache[id] = nil
+            inFlight[id] = nil // reject this ID's pre-write result, not everyone else's
+            displayedStale.remove(id)
+            if !pendingSeed.isEmpty, let key = Self.seedKey(id) { pendingSeed[key] = nil }
+        }
         revision &+= 1
     }
 
@@ -230,10 +246,10 @@ final class LibraryChapterCounts {
 
     // MARK: - Reading
 
-    func counts(for entry: Entry, container: ModelContainer, extras: Extras = []) async -> Counts {
+    func counts(for entry: Entry, container: ModelContainer, extras: Extras = []) async -> Counts? {
         let id = entry.persistentModelID
         let all = await counts(for: [id], container: container, extras: extras)
-        return all[id] ?? Counts()
+        return all[id]
     }
 
     /// Counts for a set of entries, in one pass.
@@ -253,55 +269,52 @@ final class LibraryChapterCounts {
         extras: Extras = [],
         fresh: Bool = false
     ) async -> [PersistentIdentifier: Counts] {
-        // A caller that opts out of the hint has no use for the seed.
+        guard !ids.isEmpty, !Task.isCancelled else { return [:] }
         if !fresh, let loadTask { await loadTask.value }
         takeSeed(for: ids)
-        var out: [PersistentIdentifier: Counts] = [:]
-        out.reserveCapacity(ids.count)
-        var needed: [PersistentIdentifier] = []
-        var answeredStale = false
-
-        for id in ids {
-            wanted[id, default: []].formUnion(extras)
-            if let counts = cached(id), counts.loaded.isSuperset(of: extras) {
-                out[id] = counts
-            } else if !fresh, let counts = cache[id]?.counts, counts.loaded.isSuperset(of: extras) {
-                out[id] = counts
-                answeredStale = true
-                needed.append(id)
-            } else {
-                needed.append(id)
+        var attempts = 0
+        while !Task.isCancelled {
+            var out: [PersistentIdentifier: Counts] = [:]
+            var needed: Set<PersistentIdentifier> = []
+            out.reserveCapacity(ids.count)
+            var missing = false
+            for id in ids {
+                wanted[id, default: []].formUnion(extras)
+                if let counts = cached(id, extras: extras) {
+                    out[id] = counts
+                } else {
+                    needed.insert(id)
+                    if !fresh, let hint = cache[id]?.counts, hint.loaded.isSuperset(of: extras) {
+                        out[id] = hint
+                    } else {
+                        missing = true
+                    }
+                }
             }
-        }
-
-        guard !needed.isEmpty else { return out }
-        if answeredStale {
-            // Displayable now; tell watchers to ask again once the pass lands.
-            pending.formUnion(needed)
-            startPassIfNeeded(container)
-            let running = pass
-            Task { @MainActor in
-                await running?.value
-                revision &+= 1
+            guard !needed.isEmpty, attempts < 4 else { return out }
+            // A caller may join a running pass. Ask twice only when the fields
+            // it needs weren't part of that pass, or a write invalidated its ID.
+            for id in needed where inFlight[id]?.isSuperset(of: extras) != true {
+                pending.insert(id)
             }
-            return out
-        }
-
-        // A pass that is already running picks up `pending` when it loops, so
-        // the first await normally answers everything. A second one is only
-        // needed when a write landed mid-pass and the result was dropped.
-        var attempt = 0
-        while !needed.isEmpty, attempt < 4 {
-            attempt += 1
-            pending.formUnion(needed)
+            if !missing { displayedStale.formUnion(needed) }
             startPassIfNeeded(container)
+            // Only return early when we have a usable answer for EVERY ID.
+            // A new book alongside stale ones must not disappear for a frame.
+            if !missing { return out }
+            let start = generation
             await pass?.value
-            for id in needed {
-                if let counts = cached(id), counts.loaded.isSuperset(of: extras) { out[id] = counts }
+            attempts += 1
+            if start == generation {
+                // Failed queries are unknown, not zero; do not retry or cache a
+                // transient failure as a legitimate empty shelf.
+                for id in needed {
+                    if let counts = cached(id, extras: extras) { out[id] = counts }
+                }
+                return Task.isCancelled ? [:] : out
             }
-            needed = needed.filter { out[$0] == nil }
         }
-        return out
+        return [:]
     }
 
     // MARK: - The pass
@@ -309,27 +322,36 @@ final class LibraryChapterCounts {
     private func startPassIfNeeded(_ container: ModelContainer) {
         guard pass == nil, !pending.isEmpty else { return }
         pass = Task { @MainActor in
-            // One run-loop turn, so every request made while a frame builds
-            // joins the same pass instead of starting its own.
             await Task.yield()
+            var shouldPublish = false
+            var shouldSave = false
             while !pending.isEmpty {
                 let ids = pending
                 pending = []
-                let start = generation
-                let results = await ChapterCountEngine.count(
-                    ids: Array(ids), extras: wanted, container: container)
-                // A write landed while this ran: what it computed may already
-                // be wrong, and storing it would pin the stale answer for the
-                // whole TTL. Drop it; the caller re-asks against a new pass.
-                guard start == generation else { continue }
-                var changed = false
-                for (id, counts) in results {
-                    if cache[id]?.counts != counts { changed = true }
-                    cache[id] = Cached(counts: counts, at: .now)
+                var fields: [PersistentIdentifier: Extras] = [:]
+                var bases: [PersistentIdentifier: Counts] = [:]
+                for id in ids {
+                    fields[id] = wanted[id] ?? []
+                    // Upgrading fresh unread counts to include downloads/new
+                    // needs only the missing queries, not another pair of COUNTs.
+                    if let base = cached(id) { bases[id] = base }
                 }
-                if changed { scheduleSave() }
+                inFlight = fields
+                let results = await ChapterCountEngine.count(
+                    ids: Array(ids), extras: fields, bases: bases, container: container)
+                for (id, counts) in results where inFlight[id] != nil {
+                    let changed = cache[id]?.counts != counts
+                    if displayedStale.remove(id) != nil && changed { shouldPublish = true }
+                    if changed { shouldSave = true }
+                    cache[id] = Cached(counts: counts, at: now())
+                }
+                displayedStale.subtract(ids.subtracting(pending))
+                inFlight.removeAll()
             }
             pass = nil
+            if shouldSave { scheduleSave() }
+            // One revision for real corrections, not one per waiting badge.
+            if shouldPublish { revision &+= 1 }
         }
     }
 }
@@ -354,12 +376,13 @@ private enum ChapterCountEngine {
     static func count(
         ids: [PersistentIdentifier],
         extras: [PersistentIdentifier: LibraryChapterCounts.Extras],
+        bases: [PersistentIdentifier: LibraryChapterCounts.Counts],
         container: ModelContainer
     ) async -> [PersistentIdentifier: LibraryChapterCounts.Counts] {
         let workers = min(maxWorkers, ids.count)
         guard !ids.isEmpty else { return [:] }
         guard workers > 1 else {
-            return countChunk(ids, extras: extras, container: container)
+            return countChunk(ids, extras: extras, bases: bases, container: container)
         }
 
         // Round-robin, so one chunk is not all of the slow half.
@@ -370,7 +393,7 @@ private enum ChapterCountEngine {
 
         return await withTaskGroup(of: [PersistentIdentifier: LibraryChapterCounts.Counts].self) { group in
             for chunk in chunks {
-                group.addTask { countChunk(chunk, extras: extras, container: container) }
+                group.addTask { countChunk(chunk, extras: extras, bases: bases, container: container) }
             }
             var out: [PersistentIdentifier: LibraryChapterCounts.Counts] = [:]
             out.reserveCapacity(ids.count)
@@ -387,6 +410,7 @@ private enum ChapterCountEngine {
     private static func countChunk(
         _ ids: [PersistentIdentifier],
         extras: [PersistentIdentifier: LibraryChapterCounts.Extras],
+        bases: [PersistentIdentifier: LibraryChapterCounts.Counts],
         container: ModelContainer
     ) -> [PersistentIdentifier: LibraryChapterCounts.Counts] {
         let context = ModelContext(container)
@@ -398,16 +422,18 @@ private enum ChapterCountEngine {
             // Match on the entry's identity: comparing url + sourceKey joined
             // Entry per chapter and was ~4x slower (300 books: 10.8 s vs 2.5 s).
             let entryID = id
-            let want = extras[id] ?? []
-            var counts = LibraryChapterCounts.Counts()
+            var counts = bases[id] ?? LibraryChapterCounts.Counts()
+            let want = (extras[id] ?? []).subtracting(counts.loaded)
 
             do {
-                counts.total = try context.fetchCount(FetchDescriptor<Chapter>(predicate: #Predicate<Chapter> {
-                    $0.entry?.persistentModelID == entryID && !$0.hidden
-                }))
-                counts.unread = try context.fetchCount(FetchDescriptor<Chapter>(predicate: #Predicate<Chapter> {
-                    $0.entry?.persistentModelID == entryID && !$0.hidden && !$0.read
-                }))
+                if bases[id] == nil {
+                    counts.total = try context.fetchCount(FetchDescriptor<Chapter>(predicate: #Predicate<Chapter> {
+                        $0.entry?.persistentModelID == entryID && !$0.hidden
+                    }))
+                    counts.unread = try context.fetchCount(FetchDescriptor<Chapter>(predicate: #Predicate<Chapter> {
+                        $0.entry?.persistentModelID == entryID && !$0.hidden && !$0.read
+                    }))
+                }
 
                 if want.contains(.downloads) {
                     counts.downloaded = try context.fetchCount(FetchDescriptor<Chapter>(predicate: #Predicate<Chapter> {
@@ -443,7 +469,7 @@ private enum ChapterCountEngine {
                     counts.loaded.insert(.dates)
                 }
             } catch {
-                counts = LibraryChapterCounts.Counts()
+                continue // The store failed to answer; zero is a real count.
             }
             out[id] = counts
         }

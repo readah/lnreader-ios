@@ -1,6 +1,7 @@
 // LibrarySortChecks.swift - Library sort rules and per-category store, headless.
 
 import Foundation
+import SwiftData
 
 @main
 struct LibrarySortChecks {
@@ -12,7 +13,7 @@ struct LibrarySortChecks {
         LibrarySorter.sorted(items, by: sort) { $0 }.map(\.title)
     }
 
-    static func main() {
+    @MainActor static func main() async throws {
         let day: TimeInterval = 86_400
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let a = LibrarySortFacts(title: "Alpha", dateAdded: now - 3 * day, lastReadAt: now - day,
@@ -87,6 +88,87 @@ struct LibrarySortChecks {
         let decoded = try? JSONDecoder().decode(LibrarySort.self, from: Data(old.utf8))
         check(decoded?.order == .unread && decoded?.direction == .descending, "old data decodes")
 
+        try await checkCountConsumers()
         print("PASS: library sorts — every order, direction, nil handling, tie-breaks, per-category store, name migration, decoding")
     }
+
+    /// Exercise the same async cache both the shelf and the filter use, against
+    /// real rows. Advancing a clock expires the hint without sleeping 30 s.
+    @MainActor private static func checkCountConsumers() async throws {
+        let container = try ModelContainerFactory.make(inMemory: true)
+        let context = ModelContext(container)
+        let a = Entry(kind: .novel, sourceKey: "fixture", url: "/first", title: "Same title")
+        let b = Entry(kind: .novel, sourceKey: "fixture", url: "/second", title: "Same title")
+        a.inLibrary = true; b.inLibrary = true; b.dateAdded = a.dateAdded
+        context.insert(a); context.insert(b)
+        func chapter(_ number: Int, _ entry: Entry, read: Bool = false, hidden: Bool = false, new: Bool = false) -> Chapter {
+            let c = Chapter(url: "\(entry.url)/\(number)", name: "Chapter \(number)", sourceOrder: number)
+            c.entry = entry; c.hidden = hidden; c.read = read
+            if new { c.dateFetch = Date(timeIntervalSince1970: 1234) }
+            context.insert(c)
+            return c
+        }
+        let downloaded = chapter(1, a, new: true)
+        let second = chapter(2, a)
+        _ = chapter(3, a, read: true, new: true)
+        _ = chapter(4, a, hidden: true, new: true)
+        let download = DownloadItem(chapter: downloaded)
+        download.state = .completed
+        context.insert(download)
+        _ = chapter(1, b)
+        try context.save()
+        let aID = a.persistentModelID, bID = b.persistentModelID
+        let order = LibrarySort(order: .alphabetical), sortCache = LibrarySortCache()
+        check(order.sorted([a], cache: sortCache).first === a, "sort cache seeded")
+        check(order.sorted([b], cache: sortCache).first === b, "equal sort facts must not return another book")
+        a.lastReadAt = Date(timeIntervalSince1970: 5678)
+        check(order.facts(for: a) == order.facts(for: b), "alphabetical sort ignores progress-only metadata")
+
+        var time = Date(timeIntervalSince1970: 1000)
+        let cache = LibraryChapterCounts(diskURL: nil, now: { time })
+        let extras: LibraryChapterCounts.Extras = [.downloads, .newCount]
+        let first = await cache.counts(for: [aID], container: container, fresh: true)
+        check(first[aID]?.unread == 2 && first[aID]?.total == 3, "visible unread/total")
+        check(cache.cached(aID, extras: extras) == nil, "unknown extras are not reported as zero")
+        let upgraded = await cache.counts(for: [aID], container: container, extras: extras)
+        check(upgraded[aID]?.downloaded == 1 && upgraded[aID]?.new == 1, "completed download and real new unread chapters")
+        check(upgraded[aID]?.loaded.isSuperset(of: extras) == true, "advertise only computed extras")
+        time.addTimeInterval(31)
+        let mixed = await cache.counts(for: [aID, bID], container: container, extras: extras)
+        check(mixed[aID]?.unread == 2 && mixed[bID]?.unread == 1, "a stale hint cannot hide a never-counted book")
+        let oldRevision = cache.revision
+        time.addTimeInterval(31)
+        let answers = await withTaskGroup(of: Int?.self, returning: [Int?].self) { group in
+            for _ in 0..<40 {
+                group.addTask {
+                    let result = await cache.counts(for: [aID], container: container, extras: extras)
+                    return result[aID]?.new
+                }
+            }
+            var answers: [Int?] = []
+            for await result in group { answers.append(result) }
+            return answers
+        }
+        _ = await cache.counts(for: [aID], container: container, extras: extras, fresh: true)
+        check(answers.count == 40 && answers.allSatisfy { $0 == 1 }, "concurrent stale consumers see complete counts")
+        check(cache.revision == oldRevision, "forty unchanged badge requests produce no global revision")
+        second.dateFetch = Date(timeIntervalSince1970: 9000)
+        try context.save()
+        time.addTimeInterval(31)
+        let hint = await cache.counts(for: [aID], container: container, extras: extras)
+        check(hint[aID]?.new == 1, "stale display may use its previous complete answer")
+        let corrected = await cache.counts(for: [aID], container: container, extras: extras, fresh: true)
+        check(corrected[aID]?.new == 2 && cache.revision == oldRevision + 1, "one publication for corrected hints")
+        cache.invalidate([aID])
+        let cancelled = Task { @MainActor in
+            await cache.counts(for: [aID], container: container, extras: extras)
+        }
+        cancelled.cancel()
+        let afterCancel = await cancelled.value
+        check(afterCancel.isEmpty, "cancelled view does not start another pass")
+        let after = await cache.counts(for: [aID], container: container, extras: extras, fresh: true)
+        check(after[aID]?.new == 2, "cancelling one view does not poison the next request")
+        print("PASS: real SwiftData library counts, hidden/read/updates/download semantics, distinct titles, mixed freshness, cancellation; 40 unchanged badge requests = 0 global publications")
+    }
+
 }

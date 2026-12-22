@@ -139,11 +139,14 @@ struct NovelGridCell: View {
         .task(id: LibraryCountsTaskID(id: novel.persistentModelID,
                                       extras: badgePrefs.extras.rawValue,
                                       revision: LibraryChapterCounts.shared.revision)) {
-            if let cached = LibraryChapterCounts.shared.cached(novel.persistentModelID) {
+            let extras = badgePrefs.extras
+            if let cached = LibraryChapterCounts.shared.cached(novel.persistentModelID, extras: extras) {
                 counts = cached
             }
-            counts = await LibraryChapterCounts.shared.counts(
-                for: novel, container: modelContext.container, extras: badgePrefs.extras)
+            let loaded = await LibraryChapterCounts.shared.counts(
+                for: novel, container: modelContext.container, extras: extras)
+            guard !Task.isCancelled else { return }
+            counts = loaded
         }
     }
 
