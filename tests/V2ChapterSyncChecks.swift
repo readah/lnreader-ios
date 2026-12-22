@@ -137,9 +137,10 @@ struct V2ChapterSyncChecks {
                 sourceChapter("3", "Chapter 3", number: 3),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
         precondition(initial.added == 3, "fresh merge adds every chapter")
+        precondition(initial.newChapters.map(\.id) == ["3", "2", "1"])
         precondition(initial.updated == 0 && initial.removed == 0)
         try context.save()
         precondition(entry.chapters.count == 3)
@@ -152,9 +153,11 @@ struct V2ChapterSyncChecks {
                 sourceChapter("4", "Chapter 4", number: 4),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
         precondition(second.added == 1, "chapter 4 is new")
+        precondition(second.newChapters == [.init(id: "4", name: "Chapter 4")],
+                     "A refresh receipt must omit old chapters, renamed rows and earlier receipts")
         precondition(second.updated == 1, "chapter 2 was renamed")
         precondition(second.removed == 1, "chapter 3 was dropped and is unread")
         try context.save()
@@ -170,8 +173,9 @@ struct V2ChapterSyncChecks {
                 sourceChapter("4", "Chapter 4", number: 4),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
+        precondition(third.newChapters.isEmpty)
         precondition(third.isNoOp, "identical lists are a no-op, got \(third)")
 
         // Duplicate URLs in one payload collapse to one chapter.
@@ -183,9 +187,9 @@ struct V2ChapterSyncChecks {
                 sourceChapter("4", "Chapter 4", number: 4),
             ],
             into: entry,
-            context: context
+            context: context, recordNewChapters: true
         )
-        precondition(fourth.added == 0)
+        precondition(fourth.added == 0 && fourth.newChapters.isEmpty)
         precondition(entry.chapters.count == 3)
 
         // A chapter the source reports without a number gets one parsed.

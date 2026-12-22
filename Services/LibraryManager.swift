@@ -32,7 +32,9 @@ struct UpdateResult: Sendable {
 /// scrolling or UI interactions.
 actor LibraryUpdateMerger {
     let context: ModelContext
-    private var unsaved = 0
+    private var staged: [LibraryUpdateProgress.Book] = []
+    private var savedBooks: [LibraryUpdateProgress.Book] = []
+    private var saveFailures: [LibraryUpdateProgress.Failure] = []
 
     init(container: ModelContainer) {
         self.context = ModelContext(container)
@@ -42,7 +44,6 @@ actor LibraryUpdateMerger {
         let id: PersistentIdentifier
         let title: String
         let sourceName: String
-        let fresh: Int
         let error: String?
         /// Whether the entry's chapters changed, so the caller knows which
         /// counts to drop at the end of the run.
@@ -53,7 +54,7 @@ actor LibraryUpdateMerger {
         if let details = result.details, result.error == nil {
             guard let entry = context.model(for: result.job.id) as? Entry else {
                 return Outcome(id: result.job.id, title: result.job.title,
-                               sourceName: result.job.sourceName, fresh: 0,
+                               sourceName: result.job.sourceName,
                                error: "Entry no longer in database", merged: false)
             }
             // Counts are dropped once, by the caller, when the whole run ends.
@@ -61,18 +62,16 @@ actor LibraryUpdateMerger {
             // cache 300 times during a 300-title update.
             let sync = LibraryManager.applyUpdate(entry, details: details, chapters: result.chapters,
                                                   context: context, saveImmediately: false,
-                                                  invalidatesCounts: false)
-            unsaved += 1
-            if unsaved >= 10 {
-                try? context.save()
-                unsaved = 0
-            }
+                                                  invalidatesCounts: false, recordNewChapters: true)
+            staged.append(.init(id: result.job.id, title: entry.displayTitle,
+                                source: result.job.sourceName, chapters: sync.newChapters))
+            if staged.count >= 10 { saveBatch() }
             return Outcome(id: result.job.id, title: result.job.title,
-                           sourceName: result.job.sourceName, fresh: sync.fresh,
+                           sourceName: result.job.sourceName,
                            error: nil, merged: true)
         } else {
             return Outcome(id: result.job.id, title: result.job.title,
-                           sourceName: result.job.sourceName, fresh: 0,
+                           sourceName: result.job.sourceName,
                            error: result.error ?? "unknown error", merged: false)
         }
     }
@@ -85,11 +84,29 @@ actor LibraryUpdateMerger {
         return added.persistentModelID
     }
 
-    func flush() {
-        if unsaved > 0 {
-            try? context.save()
-            unsaved = 0
+    /// Only a successful save earns a place in this refresh's chapter list.
+    /// Keep the existing ten-title batching; a failed batch must not appear as
+    /// newly available or be silently retried by the next unrelated save.
+    private func saveBatch() {
+        guard !staged.isEmpty else { return }
+        defer { staged.removeAll(keepingCapacity: true) }
+        do {
+            try context.save()
+            savedBooks.append(contentsOf: staged.filter { !$0.chapters.isEmpty })
+        } catch {
+            context.rollback()
+            saveFailures.append(contentsOf: staged.map {
+                .init(title: $0.title, source: $0.source, message: error.localizedDescription)
+            })
         }
+    }
+
+    func finish() -> (books: [LibraryUpdateProgress.Book], failures: [LibraryUpdateProgress.Failure]) {
+        saveBatch()
+        return (savedBooks.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.source < $1.source : order == .orderedAscending
+        }, saveFailures)
     }
 }
 
@@ -583,9 +600,6 @@ final class LibraryManager {
                     print("Failed to update \(outcome.title): \(error)")
                     updateProgress?.failures.append(.init(
                         title: outcome.title, source: outcome.sourceName, message: error))
-                } else {
-                    updateProgress?.newChapters += outcome.fresh
-                    if outcome.fresh > 0 { updateProgress?.titlesWithNewChapters += 1 }
                 }
 
                 if updateCancelRequested || Task.isCancelled {
@@ -596,7 +610,9 @@ final class LibraryManager {
             }
         }
 
-        await merger.flush()
+        let report = await merger.finish()
+        updateProgress?.books = report.books
+        updateProgress?.failures.append(contentsOf: report.failures)
         LibraryChapterCounts.shared.invalidate(changed)
         if updateCancelRequested { updateProgress?.wasCancelled = true }
     }
@@ -616,7 +632,8 @@ final class LibraryManager {
         chapters: [SourceChapter],
         context: ModelContext,
         saveImmediately: Bool = true,
-        invalidatesCounts: Bool = true
+        invalidatesCounts: Bool = true,
+        recordNewChapters: Bool = false
     ) -> ChapterSyncResult {
         if !details.title.isEmpty { entry.title = details.title }
         if let thumbnail = details.thumbnailURL { entry.thumbnailURL = thumbnail }
@@ -627,7 +644,8 @@ final class LibraryManager {
         entry.status = details.status
         entry.lastUpdate = .now
 
-        let result = ChapterSourceSync.merge(chapters, into: entry, context: context)
+        let result = ChapterSourceSync.merge(chapters, into: entry, context: context,
+                                            recordNewChapters: recordNewChapters)
         if invalidatesCounts, !result.isNoOp {
             LibraryChapterCounts.notify([entry.persistentModelID])
         }
@@ -673,7 +691,14 @@ final class LibraryManager {
 
 /// A snapshot of a library update, shown by `LibraryUpdateBanner`.
 struct LibraryUpdateProgress: Equatable {
-    struct Failure: Equatable, Identifiable {
+    struct Book: Equatable, Identifiable, Sendable {
+        let id: PersistentIdentifier
+        let title: String
+        let source: String
+        let chapters: [RefreshChapter]
+    }
+
+    struct Failure: Equatable, Identifiable, Sendable {
         let id = UUID()
         let title: String
         let source: String
@@ -683,8 +708,9 @@ struct LibraryUpdateProgress: Equatable {
     var total: Int
     var automatic: Bool
     var completed = 0
-    var newChapters = 0
-    var titlesWithNewChapters = 0
+    var books: [Book] = []
+    var newChapters: Int { books.reduce(0) { $0 + $1.chapters.count } }
+    var titlesWithNewChapters: Int { books.count }
     var failures: [Failure] = []
     /// Titles being fetched right now.
     var inFlight: [String] = []

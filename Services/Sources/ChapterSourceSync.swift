@@ -7,6 +7,12 @@
 import Foundation
 import SwiftData
 
+/// Value captured at insert time; no SwiftData model crosses the merge actor.
+struct RefreshChapter: Identifiable, Equatable, Sendable {
+    let id: String // source-relative chapter URL, unique within its book
+    let name: String
+}
+
 /// What a merge changed, for logging and for deciding whether to save.
 struct ChapterSyncResult: Equatable {
     var added = 0
@@ -14,7 +20,7 @@ struct ChapterSyncResult: Equatable {
     var removed = 0
     /// Of the added chapters, the ones that count as new: not hidden and not a
     /// duplicate of a chapter already read. What Updates and the banner show.
-    var fresh = 0
+    var newChapters: [RefreshChapter] = []
 
     var isNoOp: Bool { added == 0 && updated == 0 && removed == 0 }
 }
@@ -38,7 +44,8 @@ enum ChapterSourceSync {
         _ incoming: [SourceChapter],
         into entry: Entry,
         context: ModelContext,
-        removeMissing: Bool = true
+        removeMissing: Bool = true,
+        recordNewChapters: Bool = false
     ) -> ChapterSyncResult {
         var result = ChapterSyncResult()
 
@@ -103,7 +110,13 @@ enum ChapterSourceSync {
         if !result.isNoOp { ChapterVisibility.reconcile(entry) }
         if result.added > 0 {
             ChapterTwins.reconcile(entry)
-            result.fresh = addedChapters.count { !$0.hidden && !$0.read }
+            if recordNewChapters {
+                // Already normalized oldest-first. The notification lists the
+                // newest first, excluding old rows, hidden copies and read twins.
+                result.newChapters = addedChapters.reversed().compactMap {
+                    $0.hidden || $0.read ? nil : RefreshChapter(id: $0.url, name: $0.name)
+                }
+            }
         }
 
         return result
