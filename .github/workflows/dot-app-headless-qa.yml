@@ -1,0 +1,24 @@
+name: Cover and navigation focused QA
+on:
+  push:
+    branches: ['dot/lnreader-app-headless-qa-dec22']
+permissions:
+  contents: read
+jobs:
+  headless:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact product tree and native toolchain
+        run: |
+          test "$(git rev-parse HEAD^)" = "afbc7498408e78edf9a6408ab9b10a4ec03f0103"
+          test "$(git rev-parse HEAD^^{tree})" = "b8f03dddf24001f15dd163b5f6384fff849f30e9"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/dot-app-headless-qa.yml"
+          xcodebuild -version
+          xcrun swiftc --version
+      - run: ./scripts/check.sh navigation
+      - run: ./scripts/check.sh cover-pipeline
