@@ -112,17 +112,19 @@ struct UpdatesView: View {
                     }
 
                     Button(action: {
+                        if libraryManager.isUpdating {
+                            libraryManager.cancelUpdate()
+                            return
+                        }
                         Task {
                             await libraryManager.updateLibrary(context: modelContext, sourceManager: sourceManager)
                         }
                     }) {
-                        if libraryManager.isUpdating {
-                            ProgressView()
-                        } else {
-                            AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body)
-                        }
+                        AppIcon(systemName: libraryManager.isUpdating ? "stop.circle" : "arrow.clockwise",
+                                size: 17, relativeTo: .body)
                     }
-                    .disabled(libraryManager.isUpdating)
+                    .accessibilityLabel(libraryManager.isUpdating ? "Stop library update" : "Refresh library")
+                    .disabled(libraryManager.updateProgress?.isCancelling == true && libraryManager.isUpdating)
                 }
             }
             // Owned by the screen, not the toolbar button: a dialog attached

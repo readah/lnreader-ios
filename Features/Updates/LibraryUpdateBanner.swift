@@ -1,25 +1,151 @@
-// LibraryUpdateBanner.swift - Where a library update can be watched.
-//
-// A compact bar above the tab bar while an update runs, and a summary after it
-// ends. Tapping it opens the detail sheet: what is being fetched, what failed
-// and why, and a way to stop.
-
+// Library refresh is a dismissible top notification, not a tab-bar activity.
+// Backups keep their existing progress accessory and controls.
+import SwiftData
 import SwiftUI
 
-struct LibraryUpdateBanner: View {
-    @Environment(LibraryManager.self) private var libraryManager
+/// Hosted by the whole app so the classic and native sheet presenters both
+/// have the full screen. Only the named chapter action can set the receipt.
+struct LibraryUpdateNoticeHost: ViewModifier {
+    @Environment(\.modelContext) private var context
+    @State private var receipt: LibraryUpdateProgress.Receipt?
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                LibraryUpdateNotice { receipt = $0 }
+            }
+            .onChange(of: ObjectIdentifier(context.container)) { receipt = nil }
+            .appSheet(item: $receipt) { receipt in
+                RefreshChapterList(receipt: receipt)
+                    .appPresentationDetents([.medium, .large])
+            }
+    }
+}
+
+private struct LibraryUpdateNotice: View {
+    @Environment(\.modelContext) private var context
+    @Environment(LibraryManager.self) private var library
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
+    let showChapters: (LibraryUpdateProgress.Receipt) -> Void
+
+    var body: some View {
+        if let run = library.updateProgress, !run.noticeDismissed,
+           run.storeID == ObjectIdentifier(context.container) {
+            HStack(alignment: .top, spacing: 10) {
+                statusIcon(run)
+                    .padding(.top, 7)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(run.headline).font(Typography.headline)
+                        Text(run.detail).font(Typography.caption).foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .accessibilityLabel(run.detail)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                    if let receipt = run.receipt {
+                        Button {
+                            Haptics.shared.selection()
+                            showChapters(receipt)
+                        } label: {
+                            Text("View new chapters")
+                                .font(Typography.caption.weight(.semibold))
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows only the chapters added in this refresh")
+                    }
+                }
+                .padding(.top, 4)
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.shared.selection()
+                    library.dismissUpdateNotice(id: run.id)
+                } label: {
+                    AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss update notification")
+                .accessibilityHint("Does not stop the library update")
+            }
+            .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
+            .frame(maxWidth: 480)
+            .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            // Don't make an uneventful automatic check a permanent obstacle.
+            // Never time out actionable results, failures, or VoiceOver users.
+            .task(id: expiryID(for: run)) {
+                guard let id = expiryID(for: run) else { return }
+                do { try await Task.sleep(for: .seconds(7)) } catch { return }
+                library.dismissUpdateNotice(id: id)
+            }
+        }
+    }
+
+    private func expiryID(for run: LibraryUpdateProgress) -> UUID? {
+        guard scenePhase == .active, !voiceOver, run.isFinished, run.books.isEmpty,
+              !run.hasProblems, !run.wasCancelled, run.note == nil, run.notInstalled == 0 else { return nil }
+        return run.id
+    }
+
+    @ViewBuilder private func statusIcon(_ run: LibraryUpdateProgress) -> some View {
+        if run.isFinished {
+            let symbol = run.hasProblems ? "exclamationmark.triangle" :
+                (run.wasCancelled || run.note != nil || run.total == 0 ? "info.circle" : "checkmark.circle")
+            AppIcon(systemName: symbol, size: 19)
+                .foregroundStyle(run.hasProblems ? AppTheme.warning : .primary)
+        } else if run.total > 0 {
+            ProgressView(value: run.fraction).progressViewStyle(.circular)
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+}
+
+private struct RefreshChapterList: View {
+    @Environment(\.appDismiss) private var dismiss
+    let receipt: LibraryUpdateProgress.Receipt
+
+    var body: some View {
+        AppNavigationStack {
+            List {
+                ForEach(receipt.books) { book in
+                    Section {
+                        ForEach(book.chapters) { chapter in
+                            Text(chapter.name.isEmpty ? chapter.id : chapter.name)
+                                .font(Typography.body)
+                        }
+                    } header: {
+                        VStack(alignment: .leading) {
+                            Text(book.title).font(Typography.headline)
+                            Text(book.source).font(Typography.caption)
+                        }
+                        .textCase(nil)
+                    }
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).appBackdrop()
+            .appNavigationTitle("New chapters")
+            .appToolbar {
+                AppToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct BackupActivityBanner: View {
     @State private var backupManager = BackupManager.shared
-    @State private var showDetail = false
     @State private var showBackupDetail = false
 
     var body: some View {
-        if let progress = libraryManager.updateProgress {
-            Button { showDetail = true } label: { bannerLabel(progress) }
-                .buttonStyle(AppPlainButtonStyle())
-                .appSheet(isPresented: $showDetail) {
-                    LibraryUpdateSheet().appPresentationDetents([.medium, .large])
-                }
-        } else if let progress = backupManager.progress {
+        if let progress = backupManager.progress {
             Button { showBackupDetail = true } label: { backupBannerLabel(progress) }
                 .buttonStyle(AppPlainButtonStyle())
                 .appSheet(isPresented: $showBackupDetail) {
@@ -53,132 +179,5 @@ struct LibraryUpdateBanner: View {
         if progress.error != nil { return AppTheme.destructive }
         if progress.wasCancelled { return AppTheme.warning }
         return progress.unmatchedSources.isEmpty ? Color.green : AppTheme.warning
-    }
-
-    private func bannerLabel(_ progress: LibraryUpdateProgress) -> some View {
-        HStack(spacing: 12) {
-            if progress.isFinished {
-                AppIcon(systemName: icon(for: progress), size: 17)
-                    .foregroundStyle(progress.failures.isEmpty ? Color.green : AppTheme.warning)
-            } else {
-                ProgressView(value: progress.fraction)
-                    .progressViewStyle(.circular)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(headline(progress)).font(.subheadline.weight(.semibold))
-                Text(subtitle(progress)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            AppIcon(systemName: "chevron.up", size: 12, relativeTo: .caption).font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .contentShape(.rect)
-    }
-
-    private func icon(for progress: LibraryUpdateProgress) -> String {
-        if progress.wasCancelled { return "stop.circle.fill" }
-        return progress.failures.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-    }
-
-    private func headline(_ progress: LibraryUpdateProgress) -> String {
-        if let note = progress.note { return note }
-        if progress.isFinished {
-            return progress.wasCancelled ? "Update stopped" : "Library updated"
-        }
-        if progress.isCancelling { return "Stopping…" }
-        return "Updating library · \(progress.completed) of \(progress.total)"
-    }
-
-    private func subtitle(_ progress: LibraryUpdateProgress) -> String {
-        if progress.note != nil { return "Tap for details" }
-        if progress.isFinished {
-            var parts = ["\(progress.newChapters) new chapters"]
-            if !progress.failures.isEmpty { parts.append("\(progress.failures.count) failed") }
-            return parts.joined(separator: " · ")
-        }
-        return progress.inFlight.first.map { "Now: \($0)" } ?? "Starting…"
-    }
-}
-
-struct LibraryUpdateSheet: View {
-    @Environment(LibraryManager.self) private var libraryManager
-    @Environment(\.appDismiss) private var dismiss
-
-    var body: some View {
-        AppNavigationStack {
-            AppForm {
-                if let progress = libraryManager.updateProgress {
-                    Section {
-                        if let note = progress.note {
-                            Text(note)
-                        } else {
-                            ProgressView(value: progress.fraction) {
-                                Text("\(progress.completed) of \(progress.total) titles")
-                            }
-                            LabeledContent("New chapters", value: "\(progress.newChapters)")
-                            LabeledContent("Titles with new chapters", value: "\(progress.titlesWithNewChapters)")
-                            LabeledContent(progress.isFinished ? "Took" : "Running for") {
-                                Text(progress.startedAt, style: .timer).monospacedDigit()
-                                    .hidden().overlay(alignment: .trailing) { elapsed(progress) }
-                            }
-                            if progress.notInstalled > 0 {
-                                LabeledContent("Skipped (source not installed)", value: "\(progress.notInstalled)")
-                            }
-                            LabeledContent("Started", value: progress.automatic ? "Automatically" : "By you")
-                        }
-                    }
-
-                    if !progress.isFinished, !progress.inFlight.isEmpty {
-                        Section("Fetching now") {
-                            ForEach(progress.inFlight, id: \.self) { Text($0).lineLimit(1) }
-                        }
-                    }
-
-                    if !progress.failures.isEmpty {
-                        Section("Failed (\(progress.failures.count))") {
-                            ForEach(progress.failures) { failure in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(failure.title).lineLimit(1)
-                                    Text("\(failure.source): \(failure.message)")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .appNavigationTitle("Library update")
-            .navigationBarTitleDisplayMode(.inline)
-            .appToolbar {
-                AppToolbarItem(placement: .topBarLeading) {
-                    if libraryManager.isUpdating {
-                        Button("Stop", role: .destructive) { libraryManager.cancelUpdate() }
-                            .disabled(libraryManager.updateProgress?.isCancelling == true)
-                    } else {
-                        Button {
-                            libraryManager.dismissUpdateSummary()
-                            dismiss()
-                        } label: {
-                            AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
-                        }
-                        .accessibilityLabel("Dismiss")
-                    }
-                }
-                AppToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func elapsed(_ progress: LibraryUpdateProgress) -> some View {
-        if let end = progress.finishedAt {
-            Text(Duration.seconds(end.timeIntervalSince(progress.startedAt)),
-                 format: .time(pattern: .minuteSecond))
-        } else {
-            Text(progress.startedAt, style: .timer)
-        }
     }
 }

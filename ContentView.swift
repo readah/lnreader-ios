@@ -63,6 +63,7 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
         }
+        .modifier(LibraryUpdateNoticeHost())
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 libraryManager.flushProgress(context: modelContext)
@@ -143,8 +144,8 @@ struct ContentView: View {
     /// The full app: five tabs with our custom icon-only tab bar. The tab-only
     /// chrome lives here so it disappears with the tabs in Minimal Mode.
     private var tabRoot: some View {
-        let bannerActive = libraryManager.updateProgress != nil || BackupManager.shared.progress != nil
-        let hasBottomChrome = !classicTabBarHidden || (bannerActive && !noLiquidGlass)
+        let backupActive = BackupManager.shared.progress != nil
+        let hasBottomChrome = !classicTabBarHidden || (backupActive && !noLiquidGlass)
         let fallbackBarHeight = noLiquidGlass ? ChromeAppearance.classicTabBarHeight : ChromeAppearance.floatingTabBarHeight
         let activeBarHeight = hasBottomChrome
             ? (measuredTabBarHeight > 0 ? measuredTabBarHeight : fallbackBarHeight)
@@ -204,13 +205,13 @@ struct ContentView: View {
         // Lists and forms stay clear so each screen's `appBackdrop` reaches the
         // edges instead of sitting around an opaque card.
         .scrollContentBackground(.hidden)
-        .modifier(UpdateBannerHost(isActive: bannerActive && noLiquidGlass))
+        .modifier(BackupBannerHost(isActive: backupActive && noLiquidGlass))
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
                 if !noLiquidGlass {
                     VStack(spacing: 8) {
-                        if bannerActive {
-                            LibraryUpdateBanner()
+                        if backupActive {
+                            BackupActivityBanner()
                                 .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
                                 .padding(.horizontal, 16)
                         }
@@ -300,19 +301,19 @@ private struct SyncProgressToast: View {
     }
 }
 
-/// Puts the library update banner where the system provides a slot for it: the
+/// Backups are ongoing activities and keep their existing accessory: the
 /// tab bar accessory on iOS 26.1+, a bottom inset before that.
-private struct UpdateBannerHost: ViewModifier {
+private struct BackupBannerHost: ViewModifier {
     @Environment(\.noLiquidGlass) private var classic
     let isActive: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             content
-                .tabViewBottomAccessory(isEnabled: isActive && !classic) { LibraryUpdateBanner() }
+                .tabViewBottomAccessory(isEnabled: isActive && !classic) { BackupActivityBanner() }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if isActive && classic {
-                        LibraryUpdateBanner()
+                        BackupActivityBanner()
                             .background(.thinMaterial, in: .rect(cornerRadius: 22))
                             .padding(.horizontal, 16)
                             .padding(.bottom, 12)
@@ -322,7 +323,7 @@ private struct UpdateBannerHost: ViewModifier {
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
                 if isActive {
-                    LibraryUpdateBanner().background(.bar)
+                    BackupActivityBanner().background(.bar)
                         .padding(.bottom, classic ? 12 : 0)
                         .offset(y: classic ? -ChromeAppearance.classicTabBarHeight : 0)
                 }
