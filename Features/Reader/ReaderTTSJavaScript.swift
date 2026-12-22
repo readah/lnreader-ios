@@ -241,7 +241,11 @@ enum ReaderTTSJavaScript {
                 clearTimeout(window.__ttsSingleTap);
                 window.__ttsSingleTap = setTimeout(function() {
                     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.toggleControls) {
-                        window.webkit.messageHandlers.toggleControls.postMessage("");
+                        window.webkit.messageHandlers.toggleControls.postMessage({
+                            x: e.clientX / Math.max(1, window.innerWidth),
+                            y: e.clientY / Math.max(1, window.innerHeight),
+                            height: window.innerHeight
+                        });
                     }
                 }, window.__ttsSpeechMode ? 320 : 0);
             }

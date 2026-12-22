@@ -3,6 +3,8 @@ import SwiftUI
 
 struct TTSPlaybackControls: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let controlSpace: Namespace.ID
+    let matchTransport: Bool
     let isPlaying: Bool
     let isBuffering: Bool
     let elapsed: Double
@@ -115,6 +117,7 @@ struct TTSPlaybackControls: View {
             transportButton("gobackward.15", label: "Rewind 15 seconds", action: onSkipBack)
 
             playPauseButton
+                .readerTransportMatch(in: controlSpace, enabled: matchTransport && !reduceMotion)
                 .frame(maxWidth: .infinity)
 
             transportButton("goforward.30", label: "Fast forward 30 seconds", action: onSkipForward)
@@ -173,6 +176,7 @@ struct TTSPlaybackControls: View {
                 }
                 .buttonStyle(AppBorderlessButtonStyle())
                 .foregroundStyle(.primary)
+                .readerControlSource(.playerSettings, in: controlSpace)
 
                 Spacer()
 
@@ -194,6 +198,7 @@ struct TTSPlaybackControls: View {
             }
             .buttonStyle(AppPlainButtonStyle())
             .accessibilityLabel("Voice: \(voiceName)")
+            .readerControlSource(.voice, in: controlSpace)
             .padding(.horizontal, 52)
         }
     }

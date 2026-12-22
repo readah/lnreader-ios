@@ -54,7 +54,11 @@ struct ChapterDisplay { let path: String; let name: String; let position: Int }
 @MainActor final class ReaderInteractionChecks: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var continuation: CheckedContinuation<Void, Error>?
     var messages: [String] = []
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { messages.append(message.name) }
+    var tapOrigin: ReaderChromeOrigin?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        messages.append(message.name)
+        if message.name == "toggleControls" { tapOrigin = ReaderChromeOrigin(message: message.body) }
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { continuation?.resume(); continuation = nil }
     func run() async throws {
         let config = WKWebViewConfiguration()
@@ -115,10 +119,55 @@ struct ChapterDisplay { let path: String; let name: String; let position: Int }
         _ = try await webView.evaluateJavaScript(tap)
         try await Task.sleep(for: .milliseconds(400))
         precondition(messages.filter { $0 == "toggleControls" }.count == 1, "A listening single tap must toggle focus")
+        guard let origin = tapOrigin,
+              let viewport = try await webView.evaluateJavaScript("[window.innerWidth, window.innerHeight]") as? [NSNumber],
+              viewport.count == 2 else { fatalError("Missing tapped viewport anchor") }
+        let w = CGFloat(viewport[0].doubleValue), h = CGFloat(viewport[1].doubleValue)
+        precondition(abs(origin.x * w - 55) < 0.001 && abs(origin.y * h - 55) < 0.001)
+        precondition(origin == ReaderChromeOrigin(point: CGPoint(x: 55, y: 55), viewport: CGSize(width: w, height: h)),
+                     "Novel and manga must agree on a tap in the same viewport")
+        precondition(ReaderChromeOrigin(message: "") == nil && ReaderChromeOrigin(point: .zero, viewport: .zero) == nil)
+        precondition(ReaderChromeOrigin(x: .nan, y: 0, viewportHeight: 900) == nil)
+        for height in [CGFloat(680), 1024, 1366] {
+            let size = CGSize(width: 390, height: 86)
+            for top in [true, false] {
+                let point = CGPoint(x: 30, y: height * 0.26)
+                let tap = ReaderChromeOrigin(point: point, viewport: CGSize(width: size.width, height: height))!
+                let local = CGPoint(x: point.x, y: point.y - (top ? 0 : height - size.height))
+                for phase in [CGFloat(0), 0.35, 1, 0.35, 0] {
+                    let m = tap.transform(size: size, top: top, phase: phase)
+                    let projected = local.applying(m)
+                    precondition(abs(projected.x - local.x) < 0.001 && abs(projected.y - local.y) < 0.001,
+                                 "The actual tap is a fixed pivot on entry and return")
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let moved = center.applying(m)
+                    precondition(hypot(moved.x - center.x, moved.y - center.y) <= 38.001 && m.a == m.d)
+                    if phase == 0 { precondition(m.isIdentity) }
+                }
+            }
+        }
         _ = try await webView.evaluateJavaScript(tap + tap + "var r=document.createRange(); r.setStart(p.firstChild,0); r.setEnd(p.firstChild,4); var rect=r.getBoundingClientRect(); p.dispatchEvent(new MouseEvent('dblclick',{clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2,bubbles:true,cancelable:true}));")
         try await Task.sleep(for: .milliseconds(400))
         precondition(messages.filter { $0 == "toggleControls" }.count == 1, "Double tap seeking must not toggle focus")
         precondition(messages.filter { $0 == "ttsWordTap" }.count == 1, "Double tap must still seek the tapped word")
+        _ = try await webView.evaluateJavaScript(#"""
+        (() => {
+            const p = document.querySelector('p'), a = document.createElement('a');
+            a.href = '#fixture'; a.textContent = 'link'; p.appendChild(a);
+            const pair = (el, x, endX) => {
+                for (const [type, clientX] of [['pointerdown',x],['pointerup',endX]]) {
+                    el.dispatchEvent(new PointerEvent(type,{isPrimary:true,clientX,clientY:30,bubbles:true}));
+                }
+            };
+            pair(a, 40, 40); pair(p, 40, 95);
+            const r = document.createRange(); r.selectNodeContents(p);
+            window.getSelection().removeAllRanges(); window.getSelection().addRange(r);
+            pair(p, 60, 60); window.getSelection().removeAllRanges(); a.remove();
+        })()
+        """#)
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(messages.filter { $0 == "toggleControls" }.count == 1, "Links, swipes and text selection own their gestures")
+        print("PASS: tap-centred novel/manga chrome, bounded undistorted transforms, and gesture ownership")
         _ = try await webView.evaluateJavaScript("window.ttsSetFollowing(false); window.setTTSControlsVisible(true);")
         let restored = try await webView.evaluateJavaScript("window.__ttsControlsVisible && !window.__ttsFollowing && getComputedStyle(document.body).paddingBottom === '190px'") as? Bool
         precondition(restored == true, "Showing controls must preserve a manually detached reading position")
