@@ -39,7 +39,7 @@ compile_and_run_plain() {
 # The checks that take no arguments, in dependency order: the cheap layers
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
-reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export mihon-backup tts-contracts \
+reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export epub-import mihon-backup tts-contracts \
 sync migration cover-art continued-tasks cover-pipeline source-search surface-motion"
 
 usage() {
@@ -51,7 +51,7 @@ all                run every check that takes no arguments
 <check>            run one check
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
-        reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export mihon-backup
+        reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export epub-import mihon-backup
         tts-contracts sync migration cover-art continued-tasks cover-pipeline source-search surface-motion native-comments player
 
 Checks needing setup, not part of `all`:
@@ -292,6 +292,27 @@ run() {
         Features/Entry/ScanlatorRules.swift \
         Services/OfflineChapters.swift \
         tests/OfflineLibraryChecks.swift
+      ;;
+    epub-import)
+      compile_and_run epub-import \
+        Models/Schema/ContentKind.swift \
+        Models/Schema/EntryStatus.swift \
+        Models/Schema/UpdateStrategy.swift \
+        Models/Schema/DownloadState.swift \
+        Models/Schema/SchemaV1.swift \
+        Models/Schema/SchemaV2.swift \
+        Models/Schema/SchemaV3.swift \
+        Models/Schema/SchemaV4.swift \
+        Models/UserProfile.swift \
+        Services/Sources/SourceKey.swift \
+        Services/Sources/SourceModels.swift \
+        Services/ChapterOrder.swift \
+        Services/OfflineChapters.swift \
+        Services/EpubExporter.swift \
+        Utilities/MiniZIP.swift \
+        Services/EPUBBookImport.swift \
+        Utilities/TinyXMLParser.swift \
+        tests/EpubImportChecks.swift
       ;;
     epub-export)
       compile_and_run epub-export \
