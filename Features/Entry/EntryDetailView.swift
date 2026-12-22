@@ -1027,7 +1027,7 @@ struct EntryDetailScrollView<Content: View>: View {
                 // A cleared filter rebuilds the rows first; scroll once they exist.
                 Task { @MainActor in
                     await Task.yield()
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
+                    withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
                         proxy.scrollTo(request.id, anchor: .center)
                     }
                     try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 350))
