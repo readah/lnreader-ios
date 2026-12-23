@@ -6,20 +6,7 @@ import SwiftSoup
 @main
 struct NativeSourceDriftChecks {
     static func main() async throws {
-        let filters = try await AllMangaSource().filters()
-        guard let sort = filters.first(where: { $0.id == "sort" }),
-              case let .select(_, _, options, defaultOption) = sort else {
-            preconditionFailure("AllManga must expose its catalog sort picker")
-        }
-        precondition(defaultOption == "")
-        precondition(options == [
-            FilterOption(id: "", name: "Update"),
-            FilterOption(id: "Popular", name: "Popular"),
-            FilterOption(id: "Top", name: "Top"),
-            FilterOption(id: "Release_Year", name: "Release Year"),
-            FilterOption(id: "Name_ASC", name: "Name Ascending"),
-            FilterOption(id: "Name_DESC", name: "Name Descending"),
-        ])
+        try await checkAllMangaCatalog()
 
         // A season marker anywhere in the list numbers every valid chapter.
         precondition(WeebCentralSource.chapterNumbers(["Chapter 2", "Season 2 Chapter 1", "Chapter 99"]) == [3, 2, 1])
@@ -82,5 +69,51 @@ struct NativeSourceDriftChecks {
         } catch { }
 
         print("PASS native-source-drift fixtures")
+    }
+
+    static func checkAllMangaCatalog() async throws {
+        let source = AllMangaSource()
+        let filters = try await source.filters()
+        guard let sort = filters.first(where: { $0.id == "sort" }),
+              case let .select(_, _, options, defaultOption) = sort else {
+            preconditionFailure("AllManga must expose its catalog sort picker")
+        }
+        precondition(defaultOption == "")
+        precondition(options == [
+            FilterOption(id: "", name: "Update"),
+            FilterOption(id: "Popular", name: "Popular"),
+            FilterOption(id: "Top", name: "Top"),
+            FilterOption(id: "Release_Year", name: "Release Year"),
+            FilterOption(id: "Name_ASC", name: "Name Ascending"),
+            FilterOption(id: "Name_DESC", name: "Name Descending"),
+        ])
+
+        let details = source.details(from: [
+            "name": "Original Title", "englishName": "Catalog Title",
+            "authors": [" A. Smith ", " ", "B. Lee"], "genres": ["Action"],
+            "tags": ["theme:male_protagonist", "theme:action", "Plain Tag"],
+            "status": "Cancelled", "malId": "123", "altNames": ["Alternate", "Original Title", "Catalog Title"],
+        ], url: "/manga/fixture/saved-slug")
+        precondition(details.url == "/manga/fixture/saved-slug" && details.title == "Catalog Title")
+        precondition(details.author == "A. Smith, B. Lee" && details.artist == "A. Smith")
+        precondition(details.genres == ["Action", "Male Protagonist", "Plain Tag"])
+        precondition(details.status == .cancelled)
+        precondition(details.description?.contains("https://myanimelist.net/manga/123") == true)
+        precondition(details.description?.hasSuffix("Alternative Titles:\n- Original Title\n- Alternate") == true)
+        let sparse = source.details(from: ["name": "Original Title", "status": "Not Yet Released"], url: "fixture")
+        precondition(sparse.author == nil && sparse.genres.isEmpty && sparse.status == .unknown)
+
+        let chapters = AllMangaSource.chapters(from: [
+            "name": "A Series", "availableChaptersDetail": ["sub": ["3.5", 2, 1]],
+        ], episodeInfos: [
+            ["episodeIdNum": "3.5", "notes": "Chapter 3.50"],
+            ["episodeIdNum": 2, "notes": "The 7 Days"],
+            ["episodeIdNum": 1, "notes": "District 9"],
+        ], id: "fixture")
+        precondition(chapters.map(\.name) == ["Chapter 3.5", "Chapter 2: The 7 Days", "Chapter 1: District 9"])
+        precondition(chapters.map(\.url) == [
+            "/read/fixture/a-series/chapter-3.5-sub", "/read/fixture/a-series/chapter-2-sub",
+            "/read/fixture/a-series/chapter-1-sub",
+        ])
     }
 }
