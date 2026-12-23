@@ -1,89 +1,65 @@
-// Library refresh is a dismissible top notification, not a tab-bar activity.
-// Backups keep their existing progress accessory and controls.
-import SwiftData
+// The library refresh notice and its per-run chapter receipt.
 import SwiftUI
 
-/// Hosted by the whole app so the classic and native sheet presenters both
-/// have the full screen. Only the named chapter action can set the receipt.
-struct LibraryUpdateNoticeHost: ViewModifier {
-    @Environment(\.modelContext) private var context
-    @State private var receipt: LibraryUpdateProgress.Receipt?
-
-    func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .top, spacing: 0) {
-                LibraryUpdateNotice { receipt = $0 }
-            }
-            .onChange(of: ObjectIdentifier(context.container)) { receipt = nil }
-            .appSheet(item: $receipt) { receipt in
-                RefreshChapterList(receipt: receipt)
-                    .appPresentationDetents([.medium, .large])
-            }
-    }
-}
-
-private struct LibraryUpdateNotice: View {
-    @Environment(\.modelContext) private var context
+struct LibraryUpdateNotice: View {
     @Environment(LibraryManager.self) private var library
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
+    let run: LibraryUpdateProgress
     let showChapters: (LibraryUpdateProgress.Receipt) -> Void
 
     var body: some View {
-        if let run = library.updateProgress, !run.noticeDismissed,
-           run.storeID == ObjectIdentifier(context.container) {
-            HStack(alignment: .top, spacing: 10) {
-                statusIcon(run)
-                    .padding(.top, 7)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(run.headline).font(Typography.headline)
-                        Text(run.detail).font(Typography.caption).foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .accessibilityLabel(run.detail)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityElement(children: .combine)
-                    if let receipt = run.receipt {
-                        Button {
-                            Haptics.shared.selection()
-                            showChapters(receipt)
-                        } label: {
-                            Text("View new chapters")
-                                .font(Typography.caption.weight(.semibold))
-                                .frame(minHeight: 44, alignment: .leading)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows only the chapters added in this refresh")
-                    }
+        HStack(alignment: .top, spacing: 10) {
+            statusIcon(run)
+                .padding(.top, 7)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(run.headline).font(Typography.headline)
+                    Text(run.detail).font(Typography.caption).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .accessibilityLabel(run.detail)
                 }
-                .padding(.top, 4)
-                Spacer(minLength: 0)
-                Button {
-                    Haptics.shared.selection()
-                    library.dismissUpdateNotice(id: run.id)
-                } label: {
-                    AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                if let receipt = run.receipt {
+                    Button {
+                        Haptics.shared.selection()
+                        showChapters(receipt)
+                    } label: {
+                        Text("View new chapters")
+                            .font(Typography.caption.weight(.semibold))
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows only the chapters added in this refresh")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss update notification")
-                .accessibilityHint("Does not stop the library update")
             }
-            .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
-            .frame(maxWidth: 480)
-            .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-            .padding(.horizontal, 12).padding(.vertical, 4)
-            // Don't make an uneventful automatic check a permanent obstacle.
-            // Never time out actionable results, failures, or VoiceOver users.
-            .task(id: expiryID(for: run)) {
-                guard let id = expiryID(for: run) else { return }
-                do { try await Task.sleep(for: .seconds(7)) } catch { return }
-                library.dismissUpdateNotice(id: id)
+            .padding(.top, 4)
+            Spacer(minLength: 0)
+            Button {
+                Haptics.shared.selection()
+                library.dismissUpdateNotice(id: run.id)
+            } label: {
+                AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss update notification")
+            .accessibilityHint("Does not stop the library update")
+        }
+        .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
+        .frame(maxWidth: 480)
+        .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        // Don't make an uneventful automatic check a permanent obstacle.
+        // Never time out actionable results, failures, or VoiceOver users.
+        .task(id: expiryID(for: run)) {
+            guard let id = expiryID(for: run) else { return }
+            do { try await Task.sleep(for: .seconds(7)) } catch { return }
+            library.dismissUpdateNotice(id: id)
         }
     }
 
@@ -107,7 +83,7 @@ private struct LibraryUpdateNotice: View {
     }
 }
 
-private struct RefreshChapterList: View {
+struct RefreshChapterList: View {
     @Environment(\.appDismiss) private var dismiss
     let receipt: LibraryUpdateProgress.Receipt
 

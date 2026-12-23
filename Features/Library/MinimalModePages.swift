@@ -216,6 +216,7 @@ private enum MinimalWindow {
 struct MinimalModeView: View {
     /// An entry a `lnreader://entry` link asked for; the library page pushes it.
     @Binding var openedEntry: SourceEntry?
+    let updateNotice: LibraryUpdateNotice?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
@@ -236,8 +237,9 @@ struct MinimalModeView: View {
     /// The book the resume chip offers: the one read most recently.
     @Query private var recent: [Entry]
 
-    init(openedEntry: Binding<SourceEntry?>) {
+    init(openedEntry: Binding<SourceEntry?>, updateNotice: LibraryUpdateNotice?) {
         _openedEntry = openedEntry
+        self.updateNotice = updateNotice
         _recent = Query(MinimalResumeFeed.descriptor)
     }
 
@@ -267,57 +269,53 @@ struct MinimalModeView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { screenHeight = $0 }
                     .animation(.easeInOut(duration: 0.55), value: pager.ambientTint)
 
-                // The pages are handed to the stack once. A drag frame then
-                // moves one offset and rebuilds nothing: recreating three page
-                // views — a binding and a `@Query` each — sixty times a second
-                // is what made the movement choppy.
-                MinimalPageStack {
-                    // Only the pages that have been visited exist. Building all
-                    // three on the way into Minimal Mode cost a list and a
-                    // fetch each, for screens the user may never open.
-                    page(.library) {
-                        MinimalLibraryView(
-                            openedEntry: $openedEntry,
-                            screenHeight: height,
-                            safeTop: safeTop,
-                            searchText: $searchText,
-                            showSearch: $showSearch,
-                            onRefresh: refreshLibrary
-                        )
+                VStack(spacing: 0) {
+                    GeometryReader { viewport in
+                        // The pages are handed to the stack once. A drag frame then
+                        // moves one offset and rebuilds nothing: recreating three page
+                        // views — a binding and a `@Query` each — sixty times a second
+                        // is what made the movement choppy.
+                        MinimalPageStack {
+                            // Only the pages that have been visited exist. Building all
+                            // three on the way into Minimal Mode cost a list and a
+                            // fetch each, for screens the user may never open.
+                            page(.library) {
+                                MinimalLibraryView(
+                                    openedEntry: $openedEntry,
+                                    screenHeight: viewport.size.height,
+                                    safeTop: safeTop,
+                                    searchText: $searchText,
+                                    showSearch: $showSearch,
+                                    onRefresh: refreshLibrary
+                                )
+                            }
+                            page(.history) {
+                                MinimalHistoryPage(safeTop: safeTop, screenHeight: viewport.size.height)
+                            }
+                            page(.updates) {
+                                MinimalUpdatesPage(safeTop: safeTop, screenHeight: viewport.size.height)
+                            }
+                        }
+                        .frame(width: viewport.size.width, height: viewport.size.height)
+                        .overlay(alignment: .bottom) {
+                            // With no notice the shelf still runs behind its floating controls.
+                            if updateNotice == nil {
+                                bottomBar.padding(.bottom, 14 + safeBottom)
+                            }
+                        }
                     }
-                    page(.history) {
-                        MinimalHistoryPage(safeTop: safeTop, screenHeight: height)
-                    }
-                    page(.updates) {
-                        MinimalUpdatesPage(safeTop: safeTop, screenHeight: height)
+                    if let updateNotice {
+                        // This row participates in layout; even a multiline receipt
+                        // gets its own space rather than covering the last chapter.
+                        VStack(spacing: 0) {
+                            updateNotice
+                            bottomBar
+                        }
+                        .padding(.bottom, 14 + safeBottom)
                     }
                 }
                 .frame(width: screenGeo.size.width, height: height)
-                // The stack is a full screen tall inside a reader that is inset
-                // by the status bar: lift it so page 0 starts at the screen top.
-                // Only the stack moves — the wash behind it stays put.
                 .offset(y: -safeTop)
-
-                // The bar sits above the stack and never moves, so
-                // a swipe changes the page behind them. A pushed book covers
-                // the page it came from, so the chrome steps out of its way.
-                if !pager.isPagePushed {
-                    VStack(spacing: 10) {
-                        Spacer(minLength: 0)
-                        MinimalLibraryBar(
-                            resumeCoverURL: resumeEntry?.displayThumbnailURL,
-                            canResume: resumeEntry != nil,
-                            isSearching: showSearch,
-                            isUpdating: libraryManager.isUpdating,
-                            onSearch: toggleSearch,
-                            onResume: resumeReading,
-                            onRefresh: refreshLibrary
-                        )
-                    }
-                    .padding(.bottom, 14 + safeBottom)
-                    .offset(y: -safeTop)
-                    .transition(.opacity)
-                }
             }
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: pager.isPagePushed)
         }
@@ -372,6 +370,21 @@ struct MinimalModeView: View {
     }
 
     // MARK: - Chrome
+
+    @ViewBuilder private var bottomBar: some View {
+        if !pager.isPagePushed {
+            MinimalLibraryBar(
+                resumeCoverURL: resumeEntry?.displayThumbnailURL,
+                canResume: resumeEntry != nil,
+                isSearching: showSearch,
+                isUpdating: libraryManager.isUpdating,
+                onSearch: toggleSearch,
+                onResume: resumeReading,
+                onRefresh: refreshLibrary
+            )
+            .transition(.opacity)
+        }
+    }
 
     /// The book the resume chip offers.
     private var resumeEntry: Entry? { recent.first }
