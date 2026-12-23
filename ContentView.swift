@@ -22,7 +22,8 @@ struct ContentView: View {
     @AppStorage(AppearanceTint.enabledKey) private var tintDetails = false
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     @State private var classicTabBarHidden = false
-    @State private var measuredTabBarHeight: CGFloat = 0
+    @State private var measuredBottomChromeHeight: CGFloat = 0
+    @State private var updateReceipt: LibraryUpdateProgress.Receipt?
     @State private var keyboardVisible = false
     @State private var selectedTab: AppTab
 
@@ -49,7 +50,7 @@ struct ContentView: View {
         // switch crawl.
         ZStack {
             if minimalMode {
-                MinimalModeView(openedEntry: $openedEntry)
+                MinimalModeView(openedEntry: $openedEntry, updateNotice: updateNotice)
                     .transition(.opacity)
             } else {
                 tabRoot
@@ -63,7 +64,11 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
         }
-        .modifier(LibraryUpdateNoticeHost())
+        // Present from the root, not the banner: a classic sheet needs the whole screen.
+        .appSheet(item: $updateReceipt) { receipt in
+            RefreshChapterList(receipt: receipt).appPresentationDetents([.medium, .large])
+        }
+        .onChange(of: ObjectIdentifier(modelContext.container)) { updateReceipt = nil }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 libraryManager.flushProgress(context: modelContext)
@@ -72,6 +77,14 @@ struct ContentView: View {
             } else if phase == .active {
                 ChapterDownloadManager.shared.resume()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, frame.height > 100 {
+                keyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
         }
         .environment(readerRouter)
         .onChange(of: openingPreference) { _, choice in
@@ -141,14 +154,22 @@ struct ContentView: View {
         .environment(\.coverTintStrength, tintDetails ? tintStrength : 0)
     }
 
+    private var updateNotice: LibraryUpdateNotice? {
+        guard !keyboardVisible, readerRouter.request == nil,
+              let run = libraryManager.updateProgress, !run.noticeDismissed,
+              run.storeID == ObjectIdentifier(modelContext.container) else { return nil }
+        return LibraryUpdateNotice(run: run) { updateReceipt = $0 }
+    }
+
     /// The full app: five tabs with our custom icon-only tab bar. The tab-only
     /// chrome lives here so it disappears with the tabs in Minimal Mode.
     private var tabRoot: some View {
         let backupActive = BackupManager.shared.progress != nil
-        let hasBottomChrome = !classicTabBarHidden || (backupActive && !noLiquidGlass)
+        let notice = updateNotice
+        let hasBottomChrome = !classicTabBarHidden || backupActive || notice != nil
         let fallbackBarHeight = noLiquidGlass ? ChromeAppearance.classicTabBarHeight : ChromeAppearance.floatingTabBarHeight
         let activeBarHeight = hasBottomChrome
-            ? (measuredTabBarHeight > 0 ? measuredTabBarHeight : fallbackBarHeight)
+            ? (measuredBottomChromeHeight > 0 ? measuredBottomChromeHeight : fallbackBarHeight)
             : 0
         let tabBarInset: CGFloat = keyboardVisible ? 0 : activeBarHeight
 
@@ -205,49 +226,42 @@ struct ContentView: View {
         // Lists and forms stay clear so each screen's `appBackdrop` reaches the
         // edges instead of sitting around an opaque card.
         .scrollContentBackground(.hidden)
-        .modifier(BackupBannerHost(isActive: backupActive && noLiquidGlass))
+        // Measure one stack for both appearances. A receipt or a concurrent backup
+        // can be taller than a running notice; the pages reserve its actual height.
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
-                if !noLiquidGlass {
-                    VStack(spacing: 8) {
-                        if backupActive {
-                            BackupActivityBanner()
-                                .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-                                .padding(.horizontal, 16)
+                if let notice { notice }
+                if backupActive {
+                    BackupActivityBanner()
+                        .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, noLiquidGlass ? 12 : 8)
+                }
+                if !classicTabBarHidden {
+                    if noLiquidGlass {
+                        ClassicTabBar(selected: selectedTab) { tab in
+                            if tab == .history, selectedTab == .history { historyResume += 1 }
+                            selectedTab = tab
                         }
-                        if !classicTabBarHidden {
-                            CustomTabBar(
-                                selection: $selectedTab,
-                                onReselect: { tab in
-                                    if tab == .history { historyResume += 1 }
-                                }
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, -6)
-                        }
-                    }
-                } else if !classicTabBarHidden {
-                    ClassicTabBar(selected: selectedTab) { tab in
-                        if tab == .history, selectedTab == .history { historyResume += 1 }
-                        selectedTab = tab
+                    } else {
+                        CustomTabBar(
+                            selection: $selectedTab,
+                            onReselect: { tab in
+                                if tab == .history { historyResume += 1 }
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, -6)
                     }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _, height in
-                measuredTabBarHeight = height
+                measuredBottomChromeHeight = height
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .zIndex(100)
         }
         .onPreferenceChange(ClassicTabBarHiddenKey.self) { classicTabBarHidden = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
-            if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, frame.height > 100 {
-                keyboardVisible = true
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
-        }
     }
 }
 
@@ -298,37 +312,6 @@ private struct SyncProgressToast: View {
             }
         }
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: syncManager.progress?.id)
-    }
-}
-
-/// Backups are ongoing activities and keep their existing accessory: the
-/// tab bar accessory on iOS 26.1+, a bottom inset before that.
-private struct BackupBannerHost: ViewModifier {
-    @Environment(\.noLiquidGlass) private var classic
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.1, *) {
-            content
-                .tabViewBottomAccessory(isEnabled: isActive && !classic) { BackupActivityBanner() }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if isActive && classic {
-                        BackupActivityBanner()
-                            .background(.thinMaterial, in: .rect(cornerRadius: 22))
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 12)
-                            .offset(y: -ChromeAppearance.classicTabBarHeight)
-                    }
-                }
-        } else {
-            content.safeAreaInset(edge: .bottom, spacing: 0) {
-                if isActive {
-                    BackupActivityBanner().background(.bar)
-                        .padding(.bottom, classic ? 12 : 0)
-                        .offset(y: classic ? -ChromeAppearance.classicTabBarHeight : 0)
-                }
-            }
-        }
     }
 }
 
