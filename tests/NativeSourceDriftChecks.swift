@@ -6,6 +6,21 @@ import SwiftSoup
 @main
 struct NativeSourceDriftChecks {
     static func main() async throws {
+        let filters = try await AllMangaSource().filters()
+        guard let sort = filters.first(where: { $0.id == "sort" }),
+              case let .select(_, _, options, defaultOption) = sort else {
+            preconditionFailure("AllManga must expose its catalog sort picker")
+        }
+        precondition(defaultOption == "")
+        precondition(options == [
+            FilterOption(id: "", name: "Update"),
+            FilterOption(id: "Popular", name: "Popular"),
+            FilterOption(id: "Top", name: "Top"),
+            FilterOption(id: "Release_Year", name: "Release Year"),
+            FilterOption(id: "Name_ASC", name: "Name Ascending"),
+            FilterOption(id: "Name_DESC", name: "Name Descending"),
+        ])
+
         // A season marker anywhere in the list numbers every valid chapter.
         precondition(WeebCentralSource.chapterNumbers(["Chapter 2", "Season 2 Chapter 1", "Chapter 99"]) == [3, 2, 1])
         precondition(WeebCentralSource.chapterNumbers(["Chapter 10", "Extras 2"]) == [-1, -1])

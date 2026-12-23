@@ -38,6 +38,9 @@ final class AllMangaSource: MangaSource {
 
     private static let sortOptions = [
         FilterOption(id: "", name: "Update"),
+        FilterOption(id: "Popular", name: "Popular"),
+        FilterOption(id: "Top", name: "Top"),
+        FilterOption(id: "Release_Year", name: "Release Year"),
         FilterOption(id: "Name_ASC", name: "Name Ascending"),
         FilterOption(id: "Name_DESC", name: "Name Descending"),
     ]
