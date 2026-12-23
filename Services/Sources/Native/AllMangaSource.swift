@@ -38,6 +38,9 @@ final class AllMangaSource: MangaSource {
 
     private static let sortOptions = [
         FilterOption(id: "", name: "Update"),
+        FilterOption(id: "Popular", name: "Popular"),
+        FilterOption(id: "Top", name: "Top"),
+        FilterOption(id: "Release_Year", name: "Release Year"),
         FilterOption(id: "Name_ASC", name: "Name Ascending"),
         FilterOption(id: "Name_DESC", name: "Name Descending"),
     ]
@@ -130,17 +133,29 @@ final class AllMangaSource: MangaSource {
         let data = try await mangaDocument(id: try Self.mangaID(of: entry.url))
         guard let manga = data["manga"] as? [String: Any] else { throw SourceError.entryNotFound(entry.url) }
 
-        let author = (manga["authors"] as? [String])?.first?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return details(from: manga, url: entry.url)
+    }
+
+    func details(from manga: [String: Any], url: String) -> SourceEntry {
+        let authors = (manga["authors"] as? [String] ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let tags = (manga["tags"] as? [String] ?? []).map { tag in
+            guard let colon = tag.firstIndex(of: ":") else { return tag }
+            return tag[tag.index(after: colon)...].split(separator: "_").map {
+                $0.prefix(1).uppercased() + $0.dropFirst()
+            }.joined(separator: " ")
+        }
         var seen = Set<String>()
-        let genres = (((manga["genres"] as? [String]) ?? []) + ((manga["tags"] as? [String]) ?? []))
+        let genres = ((manga["genres"] as? [String] ?? []) + tags)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
 
         return SourceEntry(
-            sourceKey: key, kind: kind, url: entry.url,
+            sourceKey: key, kind: kind, url: url,
             title: Self.title(of: manga),
             thumbnailURL: Self.thumbnail(manga["thumbnail"] as? String),
-            author: author, artist: author,
+            author: authors.isEmpty ? nil : authors.joined(separator: ", "), artist: authors.first,
             description: Self.description(of: manga),
             genres: genres,
             status: Self.status(manga["status"] as? String)
@@ -152,9 +167,13 @@ final class AllMangaSource: MangaSource {
         let data = try await mangaDocument(id: id)
         guard let manga = data["manga"] as? [String: Any] else { throw SourceError.entryNotFound(entry.url) }
 
+        return Self.chapters(from: manga, episodeInfos: data["episodeInfos"] as? [[String: Any]] ?? [], id: id)
+    }
+
+    static func chapters(from manga: [String: Any], episodeInfos: [[String: Any]], id: String) -> [SourceChapter] {
         let slug = Self.slug(of: manga["name"] as? String ?? "")
         var infos: [String: [String: Any]] = [:]
-        for info in (data["episodeInfos"] as? [[String: Any]]) ?? [] {
+        for info in episodeInfos {
             if let number = Self.string(info["episodeIdNum"]) { infos[number] = info }
         }
         let available = (((manga["availableChaptersDetail"] as? [String: Any])?["sub"]) as? [Any]) ?? []
@@ -162,8 +181,10 @@ final class AllMangaSource: MangaSource {
         return available.compactMap { raw in
             guard let number = Self.string(raw), let info = infos[number] else { return nil }
             var name = "Chapter \(number)"
-            if let notes = info["notes"] as? String, !notes.isEmpty, notes.rangeOfCharacter(from: .decimalDigits) == nil {
-                name += ": \(notes)"
+            if let notes = (info["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                let trailingNumber = notes.range(of: #"[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression)
+                    .flatMap { Double(notes[$0]) }
+                if trailingNumber == nil || trailingNumber != Double(number) { name += ": \(notes)" }
             }
             let uploaded = (info["uploadDates"] as? [String: Any])?["sub"] as? String
             return SourceChapter(
@@ -325,7 +346,7 @@ final class AllMangaSource: MangaSource {
         let text = (value ?? "").lowercased()
         if text.contains("releasing") { return .ongoing }
         if text.contains("finished") { return .completed }
-        return .unknown
+        return EntryStatus.parse(value)
     }
 
     private static func slug(of name: String) -> String {
@@ -365,7 +386,11 @@ final class AllMangaSource: MangaSource {
         if let mal = string(manga["malId"]), !mal.isEmpty { text += "[MyAnimeList](https://myanimelist.net/manga/\(mal))\n" }
         if let ani = string(manga["aniListId"]), !ani.isEmpty { text += "[AniList](https://anilist.co/manga/\(ani))\n" }
         text += "\n\n"
-        if let alt = manga["altNames"] as? [String], !alt.isEmpty {
+        var seen = Set([title(of: manga).lowercased()])
+        let alt = ([manga["name"] as? String].compactMap { $0 } + (manga["altNames"] as? [String] ?? []))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        if !alt.isEmpty {
             text += "Alternative Titles:\n" + alt.map { "- \($0)" }.joined(separator: "\n")
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
