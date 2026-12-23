@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.5.2",
+          "buildVersion": "34",
+          "date": "2026-12-23",
+          "localizedDescription": "Fix the library update notice obscuring top navigation and content. Move it above the bottom controls with reserved space and preserve dismissal and progress.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.5.2/LNReader-2.5.2.ipa",
+          "size": 21178544,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.1",
           "buildVersion": "33",
           "date": "2026-12-22",
