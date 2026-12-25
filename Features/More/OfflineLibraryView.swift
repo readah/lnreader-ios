@@ -387,39 +387,6 @@ struct TachibkBackupDocument: FileDocument {
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
-/// The system document picker, asked for a **copy** of the file.
-///
-/// SwiftUI's `fileImporter` opens in place when the app declares
-/// `LSSupportsOpeningDocumentsInPlace` — which this app does. A backup that cannot be
-/// opened in place (one still in iCloud, or in another app's container) then never
-/// resolves: the picker sits there and the tap does nothing, and the completion never
-/// runs, so the screen cannot even report why. `asCopy` always hands back a local URL.
-struct BackupDocumentPicker: UIViewControllerRepresentable {
-    let types: [UTType]
-    let onPick: (URL?) -> Void
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let onPick: (URL?) -> Void
-        init(onPick: @escaping (URL?) -> Void) { self.onPick = onPick }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            onPick(urls.first)
-        }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            onPick(nil)
-        }
-    }
-}
 enum BackupOperationKind: Equatable {
     case export
     case exportTachibk
@@ -1361,8 +1328,8 @@ struct LibraryBackupView: View {
             }
         }
         .appSheet(isPresented: $importing, onDismiss: openPicked) {
-            BackupDocumentPicker(types: [.lnreaderBackup, .tachibkBackup, .data]) { url in
-                picked = url
+            CopyDocumentPicker(types: [.lnreaderBackup, .tachibkBackup, .data]) { urls in
+                picked = urls?.first
                 importing = false
             }
             .ignoresSafeArea()

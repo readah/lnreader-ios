@@ -70,13 +70,23 @@ enum EpubImportChecks {
         for edition in [2, 3] {
             let title = "Field Notes " + String(edition)
             let fixture = root.appendingPathComponent("fixture" + String(edition) + ".epub")
-            let imported = try EPUBBookImport.importPickedFile(at: fixture, context: ModelContext(store), documents: documents)
-            try check(imported == title, "File-picker import returned the wrong book")
+            let original = try Data(contentsOf: fixture)
+            let received = root.appendingPathComponent("Picker Copy " + String(edition), isDirectory: true)
+            try fm.createDirectory(at: received, withIntermediateDirectories: true)
+            let copy = received.appendingPathComponent(fixture.lastPathComponent)
+            try fm.copyItem(at: fixture, to: copy)
+            let imported = try EPUBBookImport.importPickedFile(at: copy, context: ModelContext(store), documents: documents)
+            try check(imported == title, "File-picker copy import returned the wrong book")
+            try check(try Data(contentsOf: fixture) == original, "Original document changed during copy-mode import")
+            try check(try Data(contentsOf: copy) == original, "Picker copy changed during import")
+            // After import the app must read its own persisted chapters, even
+            // when Files' temporary copy disappears.
+            try fm.removeItem(at: received)
             try readBack(title, author: "F. Author", names: ["First stop", "Last stop"],
                          markers: ["chapter-first-" + String(edition), "chapter-last-" + String(edition)],
                          cover: Data(contentsOf: root.appendingPathComponent("cover.png")))
         }
-        print("PASS: independent deflated EPUB 2/3 via picker import, prefixed OPF/NCX, percent-encoded chapter/cover paths, spine order and real files in fresh SwiftData contexts")
+        print("PASS: independent deflated EPUB 2/3 via picker copies, original unchanged, copy removed, prefixed OPF/NCX, percent-encoded chapter/cover paths, spine order and real files in fresh SwiftData contexts")
 
         let opf = "Volumes/Leaf/book.opf"
         try check(EPUBBookImport.resolve("Text/Caf%C3%A9%20One.xhtml#first", relativeTo: opf)
