@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.5.4",
+          "buildVersion": "36",
+          "date": "2026-12-25",
+          "localizedDescription": "Fixes EPUB and PDF selection in Files by importing a native document copy instead of opening in place; starts import after the picker closes and reports empty selections or errors. Existing archive verification and rollback remain intact.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.5.4/LNReader-2.5.4.ipa",
+          "size": 21181983,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.3",
           "buildVersion": "35",
           "date": "2026-12-24",
