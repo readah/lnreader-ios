@@ -59,6 +59,7 @@ private struct LocalBookImporter: ViewModifier {
     @Binding var isPresented: Bool
     @Environment(\.modelContext) private var modelContext
     @State private var activeImports = 0
+    @State private var pickedURLs: [URL]?
     @State private var notice = ""
     @State private var succeeded = false
     @State private var showNotice = false
@@ -73,39 +74,47 @@ private struct LocalBookImporter: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            .fileImporter(isPresented: $isPresented, allowedContentTypes: [.epub, .pdf],
-                          allowsMultipleSelection: false) { result in
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    let container = modelContext.container
-                    activeImports += 1
-                    Task {
-                        defer { activeImports -= 1 }
-                        do {
-                            let title = try await LocalBookManager.importSelection(at: url, container: container)
-                            succeeded = true
-                            notice = "“\(title)” was saved to your library."
-                        } catch {
-                            succeeded = false
-                            if error is EPUBBookImport.Failure || error is MiniZIP.Failure || error is TTSError {
-                                notice = error.localizedDescription
-                            } else {
-                                notice = "The file could not be read or saved. Download it in Files and try again."
-                            }
-                        }
-                        showNotice = true
-                    }
-                case .failure(let error):
-                    let failure = error as NSError
-                    guard !(failure.domain == NSCocoaErrorDomain && failure.code == NSUserCancelledError) else { return }
-                    succeeded = false
-                    notice = "Files could not open the selected document. Download it and try again."
-                    showNotice = true
+            // The same copy-mode Files picker used for backup imports. Publish
+            // the selected URL before dismissing; only start the worker (or
+            // present an error) after the system sheet has finished closing.
+            .appSheet(isPresented: $isPresented, systemBackground: true, onDismiss: importPicked) {
+                CopyDocumentPicker(types: [.epub, .pdf]) { urls in
+                    pickedURLs = urls
+                    isPresented = false
                 }
+                .ignoresSafeArea()
             }
             .appAlert(succeeded ? "Book imported" : "Import Error", isPresented: $showNotice) {
                 Button("OK", role: .cancel) {}
             } message: { Text(notice) }
+    }
+
+    private func importPicked() {
+        guard let urls = pickedURLs else { return } // Cancel or swipe down.
+        pickedURLs = nil
+        guard let url = urls.first else {
+            succeeded = false
+            notice = "Files did not provide the selected document. Download it and try again."
+            showNotice = true
+            return
+        }
+        let container = modelContext.container
+        activeImports += 1
+        Task {
+            defer { activeImports -= 1 }
+            do {
+                let title = try await LocalBookManager.importSelection(at: url, container: container)
+                succeeded = true
+                notice = "“\(title)” was saved to your library."
+            } catch {
+                succeeded = false
+                if error is EPUBBookImport.Failure || error is MiniZIP.Failure || error is TTSError {
+                    notice = error.localizedDescription
+                } else {
+                    notice = "The file could not be read or saved. Download it in Files and try again."
+                }
+            }
+            showNotice = true
+        }
     }
 }

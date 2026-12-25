@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 /// Our detents are plain values; no system sheet is created in classic mode.
 enum AppPresentationDetent: Hashable {
@@ -392,5 +394,51 @@ struct ClassicPopup<Content: View>: View {
             .classicSheetReveal(offsetY: 8, blur: 6, delay: 0.025)
         }
         .appCompactSheetDetent()
+    }
+}
+
+
+/// Imports a copy instead of opening the original in place. LNReader declares
+/// LSSupportsOpeningDocumentsInPlace for its Files integration; providers that
+/// cannot open a document in place can leave SwiftUI's fileImporter in the
+/// browser without ever calling its completion. Copy mode lets Files download
+/// or materialize a local document without requiring open-in-place support.
+/// A nil result means cancellation; an empty successful selection is distinct.
+struct CopyDocumentPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let onPick: ([URL]?) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {
+        context.coordinator.onPick = onPick
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        var onPick: ([URL]?) -> Void
+        private var finished = false
+
+        init(onPick: @escaping ([URL]?) -> Void) { self.onPick = onPick }
+
+        private func finish(_ urls: [URL]?) {
+            guard !finished else { return }
+            finished = true
+            onPick(urls)
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            finish(nil)
+        }
     }
 }
