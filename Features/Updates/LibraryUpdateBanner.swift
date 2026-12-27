@@ -39,16 +39,21 @@ struct LibraryUpdateNotice: View {
             .padding(.top, 4)
             Spacer(minLength: 0)
             Button {
+                guard library.updateProgress?.id == run.id else { return }
                 Haptics.shared.selection()
-                library.dismissUpdateNotice(id: run.id)
+                if run.isFinished || run.isCancelling {
+                    library.dismissUpdateNotice(id: run.id)
+                } else {
+                    library.cancelUpdate()
+                }
             } label: {
                 AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss update notification")
-            .accessibilityHint("Does not stop the library update")
+            .accessibilityLabel(run.isFinished || run.isCancelling
+                ? "Dismiss update notification" : "Cancel library update")
         }
         .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
         .frame(maxWidth: .infinity)
