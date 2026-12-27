@@ -202,16 +202,6 @@ struct ChapterRow: View {
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .overlay(alignment: .leading) {
                 // Fixed gutter, not another HStack column: long chapter titles keep their width.
-                // A mounted row draws/retracts its ink; newly mounted rows already have the
-                // correct model value. No onAppear pulse, delayed callback or replay on reuse.
-                ChapterInkStroke(arrow: 0, check: 1)
-                    .trim(from: 0, to: chapter.unread ? 0 : 1)
-                    .stroke(.secondary, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
-                    .frame(width: 15, height: 15)
-                    .opacity(chapter.unread || isSelecting ? 0 : 1)
-                    .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chapter.unread)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
                 leadingIndicator
                     .padding(.leading, 16)
             }
