@@ -1,4 +1,4 @@
-// The library refresh notice and its per-run chapter receipt.
+// The library refresh notice and its per-run failure report.
 import SwiftUI
 
 struct LibraryUpdateNotice: View {
@@ -6,7 +6,9 @@ struct LibraryUpdateNotice: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
     let run: LibraryUpdateProgress
-    let showChapters: (LibraryUpdateProgress.Receipt) -> Void
+    let showFailures: (LibraryUpdateProgress.Receipt) -> Void
+
+    private var canCancel: Bool { !run.isFinished && !run.isCancelling }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -25,15 +27,15 @@ struct LibraryUpdateNotice: View {
                 if let receipt = run.receipt {
                     Button {
                         Haptics.shared.selection()
-                        showChapters(receipt)
+                        showFailures(receipt)
                     } label: {
-                        Text("View new chapters")
+                        Text("View failed updates")
                             .font(Typography.caption.weight(.semibold))
                             .frame(minHeight: 44, alignment: .leading)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Shows only the chapters added in this refresh")
+                    .accessibilityHint("Review errors and open affected entries")
                 }
             }
             .padding(.top, 4)
@@ -41,10 +43,10 @@ struct LibraryUpdateNotice: View {
             Button {
                 guard library.updateProgress?.id == run.id else { return }
                 Haptics.shared.selection()
-                if run.isFinished || run.isCancelling {
-                    library.dismissUpdateNotice(id: run.id)
-                } else {
+                if canCancel {
                     library.cancelUpdate()
+                } else {
+                    library.dismissUpdateNotice(id: run.id)
                 }
             } label: {
                 AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
@@ -52,12 +54,11 @@ struct LibraryUpdateNotice: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(run.isFinished || run.isCancelling
-                ? "Dismiss update notification" : "Cancel library update")
+            .accessibilityLabel(canCancel ? "Cancel library update" : "Dismiss update notification")
         }
         .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
         .frame(maxWidth: .infinity)
-        // Don't make an uneventful automatic check a permanent obstacle.
+        // Don't make a successful check a permanent obstacle.
         // Never time out actionable results, failures, or VoiceOver users.
         .task(id: expiryID(for: run)) {
             guard let id = expiryID(for: run) else { return }
@@ -67,7 +68,7 @@ struct LibraryUpdateNotice: View {
     }
 
     private func expiryID(for run: LibraryUpdateProgress) -> UUID? {
-        guard scenePhase == .active, !voiceOver, run.isFinished, run.books.isEmpty,
+        guard scenePhase == .active, !voiceOver, run.isFinished,
               !run.hasProblems, !run.wasCancelled, run.note == nil, run.notInstalled == 0 else { return nil }
         return run.id
     }
@@ -86,30 +87,51 @@ struct LibraryUpdateNotice: View {
     }
 }
 
-struct RefreshChapterList: View {
+struct RefreshFailureList: View {
     @Environment(\.appDismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var path = NavigationPath()
+    @State private var missingEntry = false
     let receipt: LibraryUpdateProgress.Receipt
 
     var body: some View {
-        AppNavigationStack {
-            List {
-                ForEach(receipt.books) { book in
-                    Section {
-                        ForEach(book.chapters) { chapter in
-                            Text(chapter.name.isEmpty ? chapter.id : chapter.name)
-                                .font(Typography.body)
-                        }
-                    } header: {
-                        VStack(alignment: .leading) {
-                            Text(book.title).font(Typography.headline)
-                            Text(book.source).font(Typography.caption)
-                        }
-                        .textCase(nil)
+        AppNavigationStack(path: $path) {
+            List(receipt.failures) { failure in
+                Button {
+                    guard let entry = context.model(for: failure.id) as? Entry,
+                          !entry.isDeleted else {
+                        missingEntry = true
+                        return
                     }
+                    path.append(entry)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(failure.title).font(Typography.headline)
+                        Text(failure.source).font(Typography.caption).foregroundStyle(.secondary)
+                        Text(failure.message).font(Typography.body).foregroundStyle(.secondary)
+                        AppLabel("Open entry", systemName: "chevron.forward", size: 12, relativeTo: .caption)
+                            .font(Typography.caption.weight(.semibold))
+                            .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
             }
             .listStyle(.plain).scrollContentBackground(.hidden).appBackdrop()
-            .appNavigationTitle("New chapters")
+            .appNavigationTitle("Failed updates")
+            .appAlert("Entry no longer available", isPresented: $missingEntry) {
+                Button("OK", role: .cancel) {}
+            }
+            .appNavigationDestination(for: Entry.self) { entry in
+                EntryDetailView(entry: entry) { replacement in
+                    if !path.isEmpty { path.removeLast() }
+                    path.append(replacement)
+                }
+                .id(entry.persistentModelID)
+            }
             .appToolbar {
                 AppToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -183,6 +205,16 @@ struct BottomActivityPanel<Controls: View>: View {
             controls()
         }
         .frame(maxWidth: .infinity)
+        .padding(.top, expanded && placement != .classic ? 6 : 0)
+        .background {
+            if expanded {
+                // Catch taps between controls before they reach the library.
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
+            }
+        }
 
         Group {
             if placement == .classic {
@@ -190,7 +222,7 @@ struct BottomActivityPanel<Controls: View>: View {
                     FrostedBackdrop(dense: true).ignoresSafeArea(edges: .bottom)
                 }
             } else {
-                rows.padding(.top, expanded ? 6 : 0)
+                rows
                     .background {
                         if placement != .tabs || expanded {
                             Color.clear.appGlassEffect(.regular, in: .rect(cornerRadius: 31))

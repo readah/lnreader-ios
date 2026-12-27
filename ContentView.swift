@@ -68,7 +68,7 @@ struct ContentView: View {
         }
         // Present from the root, not the banner: a classic sheet needs the whole screen.
         .appSheet(item: $updateReceipt) { receipt in
-            RefreshChapterList(receipt: receipt).appPresentationDetents([.medium, .large])
+            RefreshFailureList(receipt: receipt).appPresentationDetents([.medium, .large])
         }
         .onChange(of: ObjectIdentifier(modelContext.container)) { updateReceipt = nil }
         .onChange(of: scenePhase) { _, phase in

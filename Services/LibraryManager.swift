@@ -32,7 +32,7 @@ struct UpdateResult: Sendable {
 /// scrolling or UI interactions.
 actor LibraryUpdateMerger {
     let context: ModelContext
-    private var staged: [LibraryUpdateProgress.Book] = []
+    private var staged: [LibraryUpdateProgress.PendingSave] = []
     private var saved = LibraryUpdateProgress.SavedBatches()
 
     init(container: ModelContainer) {
@@ -61,9 +61,9 @@ actor LibraryUpdateMerger {
             // cache 300 times during a 300-title update.
             let sync = LibraryManager.applyUpdate(entry, details: details, chapters: result.chapters,
                                                   context: context, saveImmediately: false,
-                                                  invalidatesCounts: false, recordNewChapters: true)
+                                                  invalidatesCounts: false)
             staged.append(.init(id: result.job.id, title: entry.displayTitle,
-                                source: result.job.sourceName, chapters: sync.newChapters))
+                                source: result.job.sourceName, newChapterCount: sync.newChapterCount))
             if staged.count >= 10 { saveBatch() }
             return Outcome(id: result.job.id, title: result.job.title,
                            sourceName: result.job.sourceName,
@@ -75,8 +75,7 @@ actor LibraryUpdateMerger {
         }
     }
 
-    /// A detail refresh commits just this book. It has no bulk receipt,
-    /// and reports a missing entry or failed save to the existing alert.
+    /// A detail refresh commits just this book and reports a missing entry or failed save to the existing alert.
     func updateOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter]) throws {
         let result = try ChapterSourceSync.saveOne(id: id, details: details, chapters: chapters, context: context)
         if !result.isNoOp { LibraryChapterCounts.notify([id]) }
@@ -90,21 +89,16 @@ actor LibraryUpdateMerger {
         return added.persistentModelID
     }
 
-    /// Only a successful save earns a place in this refresh's chapter list.
-    /// Keep the existing ten-title batching; a failed batch must not appear as
-    /// newly available or be silently retried by the next unrelated save.
+    /// Roll back failed batches so a later save cannot silently retry them.
     private func saveBatch() {
         let ctx = context
         saved.commit(staged, save: { try ctx.save() }, rollback: { ctx.rollback() })
         staged.removeAll(keepingCapacity: true)
     }
 
-    func finish() -> (books: [LibraryUpdateProgress.Book], failures: [LibraryUpdateProgress.Failure]) {
+    func finish() -> LibraryUpdateProgress.SavedBatches {
         saveBatch()
-        return (saved.books.sorted {
-            let order = $0.title.localizedStandardCompare($1.title)
-            return order == .orderedSame ? $0.source < $1.source : order == .orderedAscending
-        }, saved.failures)
+        return saved
     }
 }
 
@@ -566,6 +560,7 @@ final class LibraryManager {
         let merger = LibraryUpdateMerger(container: context.container)
         var changed: [PersistentIdentifier] = []
 
+        var failures: [LibraryUpdateProgress.Failure] = []
         await withTaskGroup(of: UpdateResult.self) { group in
             let maxConcurrent = 4
             var queue = pending[...]
@@ -603,8 +598,8 @@ final class LibraryManager {
                 updateProgress?.completed += 1
                 if let error = outcome.error {
                     print("Failed to update \(outcome.title): \(error)")
-                    updateProgress?.failures.append(.init(
-                        title: outcome.title, source: outcome.sourceName, message: error))
+                    failures.append(.init(
+                        id: outcome.id, title: outcome.title, source: outcome.sourceName, message: error))
                 }
 
                 if updateCancelRequested || Task.isCancelled {
@@ -616,8 +611,10 @@ final class LibraryManager {
         }
 
         let report = await merger.finish()
-        updateProgress?.books = report.books
-        updateProgress?.failures.append(contentsOf: report.failures)
+        updateProgress?.newChapters = report.newChapterCount
+        updateProgress?.failures = (failures + report.failures).sorted {
+            $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
         LibraryChapterCounts.shared.invalidate(changed)
         if updateCancelRequested { updateProgress?.wasCancelled = true }
     }
@@ -637,11 +634,10 @@ final class LibraryManager {
         chapters: [SourceChapter],
         context: ModelContext,
         saveImmediately: Bool = true,
-        invalidatesCounts: Bool = true,
-        recordNewChapters: Bool = false
+        invalidatesCounts: Bool = true
     ) -> ChapterSyncResult {
         let result = ChapterSourceSync.apply(details: details, chapters: chapters, into: entry,
-                                            context: context, recordNewChapters: recordNewChapters)
+                                            context: context)
         if invalidatesCounts, !result.isNoOp {
             LibraryChapterCounts.notify([entry.persistentModelID])
         }

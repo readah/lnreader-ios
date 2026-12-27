@@ -1,4 +1,4 @@
-// The current library refresh and its committed, per-run chapter receipt.
+// The current library refresh and its failed entries.
 import Foundation
 import SwiftData
 
@@ -7,41 +7,40 @@ struct LibraryUpdateProgress: Equatable, Identifiable {
     /// it is open, its rows and identity must not silently switch underneath it.
     struct Receipt: Equatable, Identifiable {
         let id: UUID
-        let books: [Book]
+        let failures: [Failure]
     }
     let id = UUID()
     let storeID: ObjectIdentifier
     private(set) var noticeDismissed = false
 
-    struct Book: Equatable, Identifiable, Sendable {
+    struct PendingSave: Sendable {
         let id: PersistentIdentifier
         let title: String
         let source: String
-        let chapters: [RefreshChapter]
+        let newChapterCount: Int
     }
 
-    /// One writer, one commit boundary. Rows are only handed to the notice
-    /// after the same save that made them readable from another context.
+    /// One writer, one commit boundary. Count additions only after a successful save.
     struct SavedBatches {
-        private(set) var books: [Book] = []
+        private(set) var newChapterCount = 0
         private(set) var failures: [Failure] = []
 
-        mutating func commit(_ staged: [Book], save: () throws -> Void, rollback: () -> Void) {
+        mutating func commit(_ staged: [PendingSave], save: () throws -> Void, rollback: () -> Void) {
             guard !staged.isEmpty else { return }
             do {
                 try save()
-                books.append(contentsOf: staged.filter { !$0.chapters.isEmpty })
+                newChapterCount += staged.reduce(0) { $0 + $1.newChapterCount }
             } catch {
                 rollback()
                 failures.append(contentsOf: staged.map {
-                    Failure(title: $0.title, source: $0.source, message: error.localizedDescription)
+                    Failure(id: $0.id, title: $0.title, source: $0.source, message: error.localizedDescription)
                 })
             }
         }
     }
 
     struct Failure: Equatable, Identifiable, Sendable {
-        let id = UUID()
+        let id: PersistentIdentifier
         let title: String
         let source: String
         let message: String
@@ -50,9 +49,7 @@ struct LibraryUpdateProgress: Equatable, Identifiable {
     var total: Int
     var automatic: Bool
     var completed = 0
-    var books: [Book] = []
-    var newChapters: Int { books.reduce(0) { $0 + $1.chapters.count } }
-
+    var newChapters = 0
     var failures: [Failure] = []
     /// Titles being fetched right now.
     var inFlight: [String] = []
@@ -76,14 +73,14 @@ struct LibraryUpdateProgress: Equatable, Identifiable {
     }
 
     var receipt: Receipt? {
-        guard isFinished, !books.isEmpty else { return nil }
-        return Receipt(id: id, books: books)
+        guard isFinished, !failures.isEmpty else { return nil }
+        return Receipt(id: id, failures: failures)
     }
 
     var hasProblems: Bool { errorMessage != nil || !failures.isEmpty }
 
     var headline: String {
-        if errorMessage != nil { return "Library update failed" }
+        if isFinished && errorMessage != nil { return "Library update failed" }
         if note != nil { return "Library update skipped" }
         if !isFinished { return isCancelling ? "Stopping library update…" : "Updating library…" }
         if wasCancelled { return "Library update stopped" }
