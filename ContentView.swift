@@ -22,6 +22,7 @@ struct ContentView: View {
     @AppStorage(AppearanceTint.enabledKey) private var tintDetails = false
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     @State private var classicTabBarHidden = false
+    @State private var bottomSafeArea: CGFloat = 0
     @State private var measuredBottomChromeHeight: CGFloat = 0
     @State private var updateReceipt: LibraryUpdateProgress.Receipt?
     @State private var keyboardVisible = false
@@ -241,9 +242,15 @@ struct ContentView: View {
         .scrollContentBackground(.hidden)
         // Measure one stack for both appearances. A receipt or a concurrent backup
         // can be taller than a running notice; the pages reserve its actual height.
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { _, inset in
+            bottomSafeArea = inset
+        }
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
-                if let notice { notice }
+                if let notice {
+                    // The floating UITabBar draws its glass inside the UIKit frame.
+                    notice.padding(.horizontal, noLiquidGlass ? 0 : 16)
+                }
                 if backupActive {
                     BackupActivityBanner()
                         .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
@@ -255,8 +262,8 @@ struct ContentView: View {
                         ClassicTabBar(selected: selectedTab, select: selectTab)
                     } else {
                         CustomTabBar(selection: $selectedTab, onReselect: selectTab)
-                        .padding(.horizontal, ChromeAppearance.bottomBarMargin)
-                        .padding(.bottom, -10)
+                            .padding(.horizontal, ChromeAppearance.bottomBarMargin)
+                            .padding(.bottom, 4 - bottomSafeArea)
                     }
                 }
             }
