@@ -123,9 +123,3 @@ Locally a check needs `GH_TOKEN` (any token with `issues: write`) and `GITHUB_RE
 A deletion is not a port update: do not record the deletion commit as `ported_sha`. If LNReader
 retains the native implementation independently, retire its drift entry and record the last real
 baseline and the upstream removal here. Keep the registered source key and persisted URLs intact.
-
-- **Kagane** was ported from [`3a59f85`](https://github.com/keiyoushi/extensions-source/commit/3a59f85357ad901be3c1ff16bba5c0196a836051).
-  Keiyoushi deleted `src/all/kagane` at [`e518070`](https://github.com/keiyoushi/extensions-source/commit/e518070d0fdb608680da68a9af60c976c786026c),
-  so there is no active upstream implementation to compare. LNReader retains `builtin:kagane`
-  and its existing URLs to preserve library entries, downloads and backup mappings. This tracking
-  change does not verify current online access: the live check received a Cloudflare challenge.

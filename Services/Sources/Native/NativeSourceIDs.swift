@@ -36,7 +36,6 @@ enum NativeSourceIDs {
         // Upstream's versionId is 2 since the JSON API rewrite.
         MihonSourceID.make(name: "Atsumaru", lang: "en", versionId: 2): SourceKey.makeBuiltin(id: "atsumaru"),
         MihonSourceID.make(name: "Weeb Central", lang: "en"): SourceKey.makeBuiltin(id: "weebcentral"),
-        MihonSourceID.make(name: "Kagane", lang: "en"): SourceKey.makeBuiltin(id: "kagane"),
     ]
 
     /// Builtin keys mapped back to their canonical Mihon source ids.
@@ -56,7 +55,6 @@ enum NativeSourceIDs {
         MihonSourceID.make(name: "Metart Hunter", lang: "all"): "MetArt Hunter",
         MihonSourceID.make(name: "Atsumaru", lang: "en", versionId: 2): "Atsumaru",
         MihonSourceID.make(name: "Weeb Central", lang: "en"): "Weeb Central",
-        MihonSourceID.make(name: "Kagane", lang: "en"): "Kagane",
     ]
 
     /// Derive or look up a Mihon source id for any sourceKey.

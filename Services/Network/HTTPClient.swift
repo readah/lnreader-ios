@@ -62,9 +62,8 @@ actor HTTPClient {
     ///
     /// No rate limiter (a library grid asks for a dozen covers at once, and one slot every 250 ms
     /// would spend three seconds before the last one started) and no retries. A cover is often
-    /// behind the same gate as the source's own API — Kagane serves them from
-    /// `/api/v2/image/<id>` on the origin that protects its JSON — so it keeps the shared cookie
-    /// jar, the agent that earned `cf_clearance`, and the solver.
+    /// behind the same gate as the source's API, so it keeps the shared cookie jar,
+    /// the agent that earned `cf_clearance`, and the solver.
     static let covers = HTTPClient(
         configuration: .covers,
         interceptors: [UserAgentInterceptor(), CloudflareInterceptor()]

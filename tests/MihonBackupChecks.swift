@@ -151,7 +151,7 @@ struct MihonBackupChecks {
             Set(NativeSourceIDs.mihon.values) == [
                 "builtin:mangafire", "builtin:allmanga", "builtin:manhwa18", "builtin:fourkhd",
                 "builtin:omegascans", "builtin:metarthunter",
-                "builtin:atsumaru", "builtin:weebcentral", "builtin:kagane",
+                "builtin:atsumaru", "builtin:weebcentral",
             ],
             "every native manga source carries a Mihon id")
 
