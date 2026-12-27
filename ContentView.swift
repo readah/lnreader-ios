@@ -32,6 +32,7 @@ struct ContentView: View {
         _selectedTab = State(initialValue: AppTab.openingTab())
     }
     @State private var readerRouter = ReaderRouter()
+    @State private var tabResets: [AppTab: Int] = [:]
     /// Bumped when the History tab is tapped while already showing; resumes the top entry.
     @State private var historyResume = 0
     /// An entry a link asked for. The library pushes it; see `EntryLink`.
@@ -161,6 +162,21 @@ struct ContentView: View {
         return LibraryUpdateNotice(run: run) { updateReceipt = $0 }
     }
 
+    private func selectTab(_ tab: AppTab) {
+        guard tab == selectedTab else {
+            selectedTab = tab
+            return
+        }
+        switch tab {
+        case .library, .browse, .more:
+            tabResets[tab, default: 0] += 1
+        case .history:
+            historyResume += 1
+        case .updates:
+            break
+        }
+    }
+
     /// The full app: five tabs with our custom icon-only tab bar. The tab-only
     /// chrome lives here so it disappears with the tabs in Minimal Mode.
     private var tabRoot: some View {
@@ -173,17 +189,12 @@ struct ContentView: View {
             : 0
         let tabBarInset: CGFloat = keyboardVisible ? 0 : activeBarHeight
 
-        return TabView(selection: Binding(
-            get: { selectedTab },
-            set: { tab in
-                if tab == .history, selectedTab == .history { historyResume += 1 }
-                selectedTab = tab
-            }
-        )) {
+        return TabView(selection: Binding(get: { selectedTab }, set: selectTab)) {
             Tab(value: .library) {
                 LibraryView(openedEntry: $openedEntry) {
                     selectedTab = .browse
                 }
+                .id(tabResets[.library, default: 0])
                 .appBackdrop()
                 .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
@@ -208,7 +219,8 @@ struct ContentView: View {
 
             Tab(value: .browse) {
                 BrowseView()
-                    .appBackdrop()
+                    .id(tabResets[.browse, default: 0])
+                .appBackdrop()
                     .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.browse.title, systemName: AppTab.browse.icon)
@@ -216,7 +228,8 @@ struct ContentView: View {
 
             Tab(value: .more) {
                 MoreView()
-                    .appBackdrop()
+                    .id(tabResets[.more, default: 0])
+                .appBackdrop()
                     .modifier(AppTabChrome(bottomInset: tabBarInset))
             } label: {
                 AppTabLabel(title: AppTab.more.title, systemName: AppTab.more.icon)
@@ -239,17 +252,9 @@ struct ContentView: View {
                 }
                 if !classicTabBarHidden {
                     if noLiquidGlass {
-                        ClassicTabBar(selected: selectedTab) { tab in
-                            if tab == .history, selectedTab == .history { historyResume += 1 }
-                            selectedTab = tab
-                        }
+                        ClassicTabBar(selected: selectedTab, select: selectTab)
                     } else {
-                        CustomTabBar(
-                            selection: $selectedTab,
-                            onReselect: { tab in
-                                if tab == .history { historyResume += 1 }
-                            }
-                        )
+                        CustomTabBar(selection: $selectedTab, onReselect: selectTab)
                         .padding(.horizontal, ChromeAppearance.bottomBarMargin)
                         .padding(.bottom, -10)
                     }
