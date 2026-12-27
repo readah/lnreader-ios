@@ -246,25 +246,26 @@ struct ContentView: View {
             bottomSafeArea = inset
         }
         .overlay(alignment: .bottom) {
-            VStack(spacing: 0) {
-                if let notice {
-                    // The floating UITabBar draws its glass inside the UIKit frame.
-                    notice.padding(.horizontal, noLiquidGlass ? 0 : 16)
-                }
-                if backupActive {
-                    BackupActivityBanner()
-                        .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-                        .padding(.horizontal, ChromeAppearance.bottomBarMargin)
-                        .padding(.bottom, noLiquidGlass ? 12 : 8)
-                }
-                if !classicTabBarHidden {
-                    if noLiquidGlass {
-                        ClassicTabBar(selected: selectedTab, select: selectTab)
-                    } else {
-                        CustomTabBar(selection: $selectedTab, onReselect: selectTab)
-                            .padding(.horizontal, ChromeAppearance.bottomBarMargin)
-                            .padding(.bottom, 4 - bottomSafeArea)
+            Group {
+                if classicTabBarHidden {
+                    if notice != nil || backupActive {
+                        BottomActivityPanel(notice: notice, backupActive: backupActive) {
+                            EmptyView()
+                        }
+                        .padding(.bottom, 8)
                     }
+                } else if noLiquidGlass {
+                    BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .classic) {
+                        ClassicTabBar(selected: selectedTab, select: selectTab)
+                    }
+                } else {
+                    BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .tabs) {
+                        CustomTabBar(selection: $selectedTab, onReselect: selectTab)
+                            .padding(.horizontal, -ChromeAppearance.tabGlassInset)
+                            .padding(.bottom, -ChromeAppearance.tabGlassBottomInset)
+                    }
+                    .padding(.horizontal, ChromeAppearance.bottomBarMargin + ChromeAppearance.tabGlassInset)
+                    .padding(.bottom, 4 + ChromeAppearance.tabGlassBottomInset - bottomSafeArea)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _, height in

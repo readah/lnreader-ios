@@ -5,6 +5,9 @@ import UIKit
 enum ChromeAppearance {
     static let noLiquidGlassKey = "appearance.noLiquidGlass"
     static let systemFormsKey = "appearance.systemForms"
+    // Visible glass sits inside the native tab bar's layout bounds.
+    static let tabGlassInset: CGFloat = 21
+    static let tabGlassBottomInset: CGFloat = 21
     static let bottomBarMargin: CGFloat = 8
     static let classicTabBarHeight: CGFloat = 64
     /// Fallback clearance above the bottom safe area for the floating Liquid Glass
@@ -372,9 +375,6 @@ struct ClassicTabBar: View {
         }
         .padding(.horizontal, 12)
         .frame(height: ChromeAppearance.classicTabBarHeight)
-        .background {
-            FrostedBackdrop(dense: true).ignoresSafeArea(edges: .bottom)
-        }
         .animation(AppMotion.tabSwitch(reduceMotion: reduceMotion), value: selected)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tab bar")

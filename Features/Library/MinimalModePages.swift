@@ -262,6 +262,8 @@ struct MinimalModeView: View {
             let measuredTop = insets.top > 0 ? insets.top : screenGeo.frame(in: .global).minY
             let safeTop = min(max(0, measuredTop), totalInset)
             let safeBottom = max(0, totalInset - safeTop)
+            let backupActive = BackupManager.shared.progress != nil
+            let hasActivity = updateNotice != nil || backupActive
 
             ZStack(alignment: .top) {
                 ambientBackground
@@ -299,17 +301,16 @@ struct MinimalModeView: View {
                         .frame(width: viewport.size.width, height: viewport.size.height)
                         .overlay(alignment: .bottom) {
                             // With no notice the shelf still runs behind its floating controls.
-                            if updateNotice == nil {
-                                bottomBar.padding(.bottom, 14 + safeBottom)
+                            if !hasActivity {
+                                bottomBar(joined: false).padding(.bottom, 14 + safeBottom)
                             }
                         }
                     }
-                    if let updateNotice {
+                    if hasActivity {
                         // This row participates in layout; even a multiline receipt
                         // gets its own space rather than covering the last chapter.
-                        VStack(spacing: 0) {
-                            updateNotice
-                            bottomBar
+                        BottomActivityPanel(notice: updateNotice, backupActive: backupActive) {
+                            bottomBar(joined: true)
                         }
                         .padding(.bottom, 14 + safeBottom)
                     }
@@ -317,6 +318,7 @@ struct MinimalModeView: View {
                 .frame(width: screenGeo.size.width, height: height)
                 .offset(y: -safeTop)
             }
+            .animation(AppMotion.layoutSettle(reduceMotion: reduceMotion), value: hasActivity)
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: pager.isPagePushed)
         }
         .environment(pager)
@@ -371,9 +373,10 @@ struct MinimalModeView: View {
 
     // MARK: - Chrome
 
-    @ViewBuilder private var bottomBar: some View {
+    @ViewBuilder private func bottomBar(joined: Bool) -> some View {
         if !pager.isPagePushed {
             MinimalLibraryBar(
+                joined: joined,
                 resumeCoverURL: resumeEntry?.displayThumbnailURL,
                 canResume: resumeEntry != nil,
                 isSearching: showSearch,
@@ -1309,6 +1312,7 @@ struct MinimalHistoryPage: View {
 /// the bar, never the bar. It is also the pager's handle, a drag up on it moves
 /// the stack, and the only place the page actions are reachable from VoiceOver.
 private struct MinimalLibraryBar: View {
+    let joined: Bool
     let resumeCoverURL: String?
     let canResume: Bool
     let isSearching: Bool
@@ -1350,7 +1354,11 @@ private struct MinimalLibraryBar: View {
         // The bar's own interactive material, over the whole pill. The chip is
         // an overlay above it rather than a child inside it: glass nested in a
         // glass ancestor sinks below it, and this keeps the bar itself live.
-        .appGlassEffect(.clear.interactive(), in: .capsule)
+        .background {
+            if !joined {
+                Color.clear.appGlassEffect(.clear.interactive(), in: .capsule)
+            }
+        }
         .overlay { resumeChip }
         .contentShape(.capsule)
         .minimalPageHandle()

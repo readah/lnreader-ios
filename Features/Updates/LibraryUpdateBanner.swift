@@ -52,8 +52,6 @@ struct LibraryUpdateNotice: View {
         }
         .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
         .frame(maxWidth: .infinity)
-        .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-        .padding(.horizontal, ChromeAppearance.bottomBarMargin).padding(.vertical, 4)
         // Don't make an uneventful automatic check a permanent obstacle.
         // Never time out actionable results, failures, or VoiceOver users.
         .task(id: expiryID(for: run)) {
@@ -155,5 +153,54 @@ struct BackupActivityBanner: View {
         if progress.error != nil { return AppTheme.destructive }
         if progress.wasCancelled { return AppTheme.warning }
         return progress.unmatchedSources.isEmpty ? Color.green : AppTheme.warning
+    }
+}
+
+
+/// One surface for all live rows and the controls underneath them.
+struct BottomActivityPanel<Controls: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let notice: LibraryUpdateNotice?
+    let backupActive: Bool
+    enum Placement { case floating, tabs, classic }
+    var placement: Placement = .floating
+    @ViewBuilder var controls: () -> Controls
+
+    var body: some View {
+        let expanded = notice != nil || backupActive
+        let rows = VStack(spacing: 0) {
+            if let notice {
+                notice.transition(rowTransition)
+            }
+            if backupActive {
+                BackupActivityBanner().transition(rowTransition)
+            }
+            controls()
+        }
+        .frame(maxWidth: .infinity)
+
+        Group {
+            if placement == .classic {
+                rows.background {
+                    FrostedBackdrop(dense: true).ignoresSafeArea(edges: .bottom)
+                }
+            } else {
+                rows.padding(.top, expanded ? 6 : 0)
+                    .background {
+                        if placement != .tabs || expanded {
+                            Color.clear.appGlassEffect(.regular, in: .rect(cornerRadius: 31))
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                        }
+                    }
+                    .padding(.horizontal, placement == .floating ? ChromeAppearance.bottomBarMargin : 0)
+            }
+        }
+        .animation(AppMotion.layoutSettle(reduceMotion: reduceMotion), value: notice != nil)
+        .animation(AppMotion.layoutSettle(reduceMotion: reduceMotion), value: backupActive)
+    }
+
+    private var rowTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom))
     }
 }
