@@ -5,6 +5,7 @@ import UIKit
 enum ChromeAppearance {
     static let noLiquidGlassKey = "appearance.noLiquidGlass"
     static let systemFormsKey = "appearance.systemForms"
+    static let bottomBarMargin: CGFloat = 8
     static let classicTabBarHeight: CGFloat = 64
     /// Fallback clearance above the bottom safe area for the floating Liquid Glass
     /// tab bar before `ContentView` measures its exact rendered height.

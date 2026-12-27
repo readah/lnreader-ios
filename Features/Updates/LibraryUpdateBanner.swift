@@ -51,9 +51,9 @@ struct LibraryUpdateNotice: View {
             .accessibilityHint("Does not stop the library update")
         }
         .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
-        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
         .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-        .padding(.horizontal, 12).padding(.vertical, 4)
+        .padding(.horizontal, ChromeAppearance.bottomBarMargin).padding(.vertical, 4)
         // Don't make an uneventful automatic check a permanent obstacle.
         // Never time out actionable results, failures, or VoiceOver users.
         .task(id: expiryID(for: run)) {

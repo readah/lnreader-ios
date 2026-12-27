@@ -234,7 +234,7 @@ struct ContentView: View {
                 if backupActive {
                     BackupActivityBanner()
                         .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, ChromeAppearance.bottomBarMargin)
                         .padding(.bottom, noLiquidGlass ? 12 : 8)
                 }
                 if !classicTabBarHidden {
@@ -250,8 +250,8 @@ struct ContentView: View {
                                 if tab == .history { historyResume += 1 }
                             }
                         )
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, -6)
+                        .padding(.horizontal, ChromeAppearance.bottomBarMargin)
+                        .padding(.bottom, -10)
                     }
                 }
             }

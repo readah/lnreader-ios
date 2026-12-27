@@ -61,8 +61,8 @@ struct TTSPlaybackControls: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .appGlassEffect(.regular, in: .rect(cornerRadius: 26))
-        .frame(maxWidth: 500)
-        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, ChromeAppearance.bottomBarMargin)
         .padding(.bottom, 2)
         .frame(maxWidth: .infinity)
     }
