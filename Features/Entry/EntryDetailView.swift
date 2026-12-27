@@ -1021,6 +1021,10 @@ struct EntryDetailScrollView<Content: View>: View {
             ScrollView {
                 content
             }
+            // Keep the first swipe's offset as the entry finishes laying out.
+            .transaction { transaction in
+                transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            }
             .scrollDismissesKeyboard(.immediately)
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
