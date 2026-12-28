@@ -146,6 +146,7 @@ enum NativeSources {
     static func all() -> [any CatalogSource] {
         [
             NovelFireSource(), NovelPhoenixSource(), FreeWebNovelSource(),
+            NovGoSource(),
             MangaFireSource(), AllMangaSource(), Manhwa18Source(), FourKHDSource(), OmegaScansSource(),
             AtsumaruSource(), WeebCentralSource(),
             // The `masonry` family. Upstream also ships FemJoy, XArt, FTV, JoyMii, Playboy Playmates

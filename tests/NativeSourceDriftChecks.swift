@@ -6,6 +6,7 @@ import SwiftSoup
 @main
 struct NativeSourceDriftChecks {
     static func main() async throws {
+        try await NovGoChecks.run()
         try await checkAllMangaCatalog()
 
         // A season marker anywhere in the list numbers every valid chapter.
