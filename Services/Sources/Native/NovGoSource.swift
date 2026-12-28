@@ -8,6 +8,7 @@ actor NovGoSource: NovelSource {
     nonisolated let kind = ContentKind.novel
     nonisolated let name = "NovGo"
     nonisolated let lang = "English"
+    nonisolated let iconAsset: String? = "NovGoIcon"
     nonisolated let supportsLatest = true
     nonisolated var homepage: URL? { Self.site }
 

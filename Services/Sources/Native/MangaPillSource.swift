@@ -8,6 +8,7 @@ struct MangaPillSource: MangaSource {
     let kind = ContentKind.manga
     let name = "MangaPill"
     let lang = "en"
+    let iconAsset: String? = "MangaPillIcon"
     let supportsLatest = true
     let homepage = URL(string: "https://mangapill.com")
     private let load: @Sendable (String) async throws -> Document

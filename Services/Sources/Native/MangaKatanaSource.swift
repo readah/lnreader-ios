@@ -12,6 +12,7 @@ final class MangaKatanaSource: MangaSource {
     let kind = ContentKind.manga
     let name = "MangaKatana"
     let lang = "en"
+    let iconAsset: String? = "MangaKatanaIcon"
     let supportsLatest = true
     var homepage: URL? { URL(string: Self.site.baseURL) }
 
