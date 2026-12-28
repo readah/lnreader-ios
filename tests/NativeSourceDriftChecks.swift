@@ -68,6 +68,7 @@ struct NativeSourceDriftChecks {
             preconditionFailure("A corrupt GCM tag must be rejected")
         } catch { }
 
+        try await checkMangaPill()
         print("PASS native-source-drift fixtures")
     }
 
@@ -128,5 +129,77 @@ struct NativeSourceDriftChecks {
             "/read/fixture/a-series/chapter-3.5-sub", "/read/fixture/a-series/chapter-2-sub",
             "/read/fixture/a-series/chapter-1-sub",
         ])
+    }
+}
+
+extension NativeSourceDriftChecks {
+    static func checkMangaPill() async throws {
+        let card = """
+        <div><a class="relative block" href="/manga/12/example"><figure><img data-src="https://example.invalid/cover.jpg"></figure></a>
+        <div><a href="/manga/12/example"><div class="font-black">Example</div></a>
+        <div class="flex flex-wrap gap-1"><div>manga</div><div>2025</div><div>publishing</div></div>
+        <div class="flex flex-wrap gap-1"><div>Comedy</div></div></div></div>
+        """
+        let source: any MangaSource = MangaPillSource(load: { path in
+            let html: String
+            switch path {
+            case "/":
+                html = "<div><div><h4>Trending Mangas</h4></div><div>\(card)</div></div>"
+            case "/chapters":
+                let recent = """
+                <div><a href="/chapters/12-456/example"><figure><img data-src="https://example.invalid/cover.jpg"></figure></a>
+                <div><a href="/manga/12/example"><div class="font-bold">Example</div></a></div></div>
+                """
+                html = recent + recent
+            case "/manga/12/example":
+                html = """
+                <h1>Example</h1><img class="lazy absolute" data-src="https://example.invalid/cover.jpg">
+                <div><label>Type</label><div>manga</div></div><div><label>Status</label><div>finished</div></div>
+                <div><label>Year</label><div>2025</div></div><p class="text--secondary">Summary</p>
+                <a href="/search?genre=Comedy">Comedy</a><div id="chapters">
+                <a href="/chapters/12-456/example-2">Chapter 2</a><a href="/chapters/99-abc/unrelated">Chapter 4</a>
+                <a href="/chapters/12-345/example-1.5">Chapter 1.5</a></div>
+                """
+            case "/chapters/12-456/example-2":
+                html = """
+                <img src="https://example.invalid/advertisement.png">
+                <img class="js-page" data-src="https://example.invalid/001.jpg?token=opaque">
+                <img class="js-page" src="https://example.invalid/002.jpg">
+                """
+            default:
+                let query = URLComponents(string: path)?.queryItems ?? []
+                precondition(query.contains(.init(name:"q", value:"A+B & C")))
+                precondition(query.contains(.init(name:"status", value:"finished")))
+                precondition(query.contains(.init(name:"type", value:"manga")))
+                precondition(query.contains(.init(name:"page", value:"2")))
+                let novel = card.replacingOccurrences(of: "/manga/12/example", with: "/manga/11/novel")
+                    .replacingOccurrences(of: ">manga<", with: ">novel<")
+                html = "<form action='/search'></form>\(card)\(novel)\(card)<a href='/search?q=test&amp;page=3'>Next</a>"
+            }
+            return try SwiftSoup.parse(html, "https://mangapill.com")
+        })
+        let popular = try await source.popular(page: 1, filters: FilterState())
+        let noMore = try await source.popular(page: 2, filters: FilterState())
+        let recent = try await source.latest(page: 1, filters: FilterState())
+        precondition(popular.entries.count == 1 && !popular.hasNextPage && noMore.entries.isEmpty)
+        precondition(recent.entries.count == 1 && !recent.hasNextPage)
+        let search = try await source.search(query: " A+B & C ", page: 2,
+                                             filters: FilterState(values: ["type": .option("manga"), "status": .option("finished")]))
+        precondition(search.entries.count == 1 && search.hasNextPage)
+        let entry = try await source.details(search.entries[0])
+        precondition(entry.title == "Example" && entry.status == .completed && entry.genres == ["Comedy"])
+        precondition(entry.description?.contains("Source: MangaPill") == true)
+        precondition(source.webURL(entry.url)?.absoluteString == "https://mangapill.com/manga/12/example")
+        let chapters = try await source.chapters(entry)
+        precondition(chapters.map(\.chapterNumber) == [1.5, 2])
+        let pages = try await source.pages(chapters[1])
+        precondition(pages.count == 2 && pages.map(\.index) == [0, 1])
+        precondition(pages[0].url.hasSuffix("?token=opaque"))
+        let request = try await source.imageRequest(pages[0])
+        precondition(request.value(forHTTPHeaderField: "Referer") == "https://mangapill.com/chapters/12-456/example-2")
+        let bad = MangaPillSource(load: { _ in try SwiftSoup.parse("<img class='js-page'>", "https://mangapill.com") })
+        do { _ = try await bad.pages(chapters[1]); preconditionFailure("Invalid reader manifest should fail instead of dropping pages") }
+        catch SourceError.parseFailed { }
+        print("PASS MangaPill public-HTML fixtures")
     }
 }

@@ -42,6 +42,7 @@
 		3253871A4BEFE6D3ACBB44AA /* NativeSourceIDs.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CEC803D2D54F63F2623B1E /* NativeSourceIDs.swift */; };
 		B3E561896188CDE5A0778F45 /* Manhwa18Source.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BDBC49D7A327FB29D1F1F75 /* Manhwa18Source.swift */; };
 		F508555D38959D45248F4182 /* MangaFireVrf.swift in Sources */ = {isa = PBXBuildFile; fileRef = B140F678A4A9C73B4259BBB2 /* MangaFireVrf.swift */; };
+		7C574E82AA6972BEDB273C55 /* MangaPillSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F58E01FE7A8B4EE56919F0 /* MangaPillSource.swift */; };
 		F65355FDBB07E13AB8A7C2D3 /* MangaFireSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ADD35816DCE6D8914DA3F69 /* MangaFireSource.swift */; };
 		E852C66BEF19581AB507D030 /* HeanCmsSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30AFE8752682D2A26DA89A3 /* HeanCmsSource.swift */; };
 		7CFA6CF496639481F0468E99 /* FreeWebNovelSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB052A191E9CB632A280E18 /* FreeWebNovelSource.swift */; };
@@ -267,6 +268,7 @@
 		B5CEC803D2D54F63F2623B1E /* NativeSourceIDs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSourceIDs.swift; sourceTree = "<group>"; };
 		9BDBC49D7A327FB29D1F1F75 /* Manhwa18Source.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manhwa18Source.swift; sourceTree = "<group>"; };
 		B140F678A4A9C73B4259BBB2 /* MangaFireVrf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaFireVrf.swift; sourceTree = "<group>"; };
+		C3F58E01FE7A8B4EE56919F0 /* MangaPillSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaPillSource.swift; sourceTree = "<group>"; };
 		0ADD35816DCE6D8914DA3F69 /* MangaFireSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaFireSource.swift; sourceTree = "<group>"; };
 		A30AFE8752682D2A26DA89A3 /* HeanCmsSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeanCmsSource.swift; sourceTree = "<group>"; };
 		DEB052A191E9CB632A280E18 /* FreeWebNovelSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeWebNovelSource.swift; sourceTree = "<group>"; };
@@ -890,6 +892,7 @@
 				3D7E8B7838CE53629CB23B03 /* FreeWebNovelEngine.swift */,
 				DEB052A191E9CB632A280E18 /* FreeWebNovelSource.swift */,
 				A30AFE8752682D2A26DA89A3 /* HeanCmsSource.swift */,
+				C3F58E01FE7A8B4EE56919F0 /* MangaPillSource.swift */,
 				0ADD35816DCE6D8914DA3F69 /* MangaFireSource.swift */,
 				B140F678A4A9C73B4259BBB2 /* MangaFireVrf.swift */,
 				9BDBC49D7A327FB29D1F1F75 /* Manhwa18Source.swift */,
@@ -993,6 +996,7 @@
 				3253871A4BEFE6D3ACBB44AA /* NativeSourceIDs.swift in Sources */,
 				B3E561896188CDE5A0778F45 /* Manhwa18Source.swift in Sources */,
 				F508555D38959D45248F4182 /* MangaFireVrf.swift in Sources */,
+				7C574E82AA6972BEDB273C55 /* MangaPillSource.swift in Sources */,
 				F65355FDBB07E13AB8A7C2D3 /* MangaFireSource.swift in Sources */,
 				E852C66BEF19581AB507D030 /* HeanCmsSource.swift in Sources */,
 				7CFA6CF496639481F0468E99 /* FreeWebNovelSource.swift in Sources */,
