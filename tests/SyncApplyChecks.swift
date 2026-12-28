@@ -27,6 +27,7 @@ struct SyncApplyChecks {
         try checkLocalBookSurvives(context)
         try checkReleaseDateRoundTrip()
         try checkReadingStateAndHighlights(context)
+        try checkPartialDirectorySync(context)
         try checkLocalFiles()
 
         print("PASS: sync apply — restore into an empty store, idempotent re-apply, "
@@ -202,6 +203,59 @@ struct SyncApplyChecks {
         precondition(second.progress == 0 && second.paragraphIndex == nil && !second.bookmark && second.history == nil)
         let clearedHighlights = try context.fetch(FetchDescriptor<Highlight>())
         precondition(clearedHighlights.isEmpty)
+    }
+
+    private static func checkPartialDirectorySync(_ context: ModelContext) throws {
+        let entry = Entry(kind: .novel, sourceKey: "builtin:novgo", url: "/directory-sync.html", title: "Local complete")
+        entry.inLibrary = true
+        entry.lastUpdate = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = Chapter(url: "/directory-sync/one.html", name: "One", chapterNumber: 1, sourceOrder: 0)
+        let second = Chapter(url: "/directory-sync/two.html", name: "Two", chapterNumber: 2, sourceOrder: 1)
+        context.insert(entry)
+        context.insert(first); first.entry = entry
+        context.insert(second); second.entry = entry
+        try context.save()
+
+        let baseline = entry.lastUpdate
+        var sparse = SyncNovelPayload(entry: entry)
+        sparse.lastUpdate = nil
+        sparse.name = "Old remote metadata"
+        sparse.chapters = [sparse.chapters[0]]
+        sparse.chapters[0].position = 1
+        sparse.chapters[0].name = "Old remote chapter metadata"
+        sparse.chapters[0].bookmark = true
+        sparse.chapters[0].progress = 28
+        var cacheOnly = sparse.chapters[0]
+        cacheOnly.path = "/directory-sync/cache-only.html"
+        cacheOnly.bookmark = false
+        cacheOnly.unread = true
+        cacheOnly.progress = 0
+        cacheOnly.lastReadParagraphIndex = nil
+        cacheOnly.lastRead = nil
+        cacheOnly.timeRead = nil
+        sparse.chapters.append(cacheOnly)
+        try SyncApplier.apply(data([sparse]), context: context)
+        precondition(entry.lastUpdate == baseline && entry.title == "Local complete")
+        precondition(first.sourceOrder == 0 && first.name == "One" && first.bookmark && first.progress == 28)
+        precondition(second.sourceOrder == 1 && entry.chapters.count == 2)
+        sparse.chapters[0].progress = 0
+        sparse.chapters[0].bookmark = false
+        try SyncApplier.apply(data([sparse]), context: context)
+        precondition(first.bookmark && first.progress == 28 && first.sourceOrder == 0)
+
+        // A remote chapter with real user state must survive even if it is not
+        // in the local complete index. Its position is observed, not invented.
+        var remoteOnly = cacheOnly
+        remoteOnly.path = "/directory-sync/new.html"
+        remoteOnly.bookmark = true
+        remoteOnly.progress = 47
+        sparse.chapters.append(remoteOnly)
+        try SyncApplier.apply(data([sparse]), context: context)
+        precondition(entry.lastUpdate == nil && entry.title == "Local complete")
+        precondition(first.sourceOrder == 0 && second.sourceOrder == 1)
+        let retained = entry.chapters.first { $0.url == remoteOnly.path }
+        precondition(retained?.sourceOrder == remoteOnly.position && retained?.bookmark == true && retained?.progress == 47)
+        precondition(entry.chapters.count == 3 && !entry.chapters.contains { $0.url == cacheOnly.path })
     }
 
     private static func checkLocalFiles() throws {

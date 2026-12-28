@@ -19,6 +19,7 @@ struct V2ChapterSyncChecks {
         try checkSavedRefreshBatch()
         try checkSingleEntryRefresh()
         try checkPartialDirectorySaves()
+        try checkPagedScanlatorsAndStalePages()
         try checkHiddenReceipt()
         try checkMissingChapterGuard()
         try checkReaddedChapterKeepsState()
@@ -364,6 +365,83 @@ struct V2ChapterSyncChecks {
                                     chapters: [], into: empty, context: endContext, isPagedDirectory: true)
         precondition(empty.lastUpdate != nil && empty.chapters.isEmpty)
         print("PASS: sparse absolute chapter positions, persisted read/download state, initial complete baseline and subsequent real updates")
+    }
+
+    private static func checkPagedScanlatorsAndStalePages() throws {
+        let store = try makeContainer()
+        let context = ModelContext(store)
+        let entry = Entry(kind: .manga, sourceKey: "builtin:paging-fixture", url: "/multigroup", title: "Original")
+        context.insert(entry)
+        try context.save()
+        let id = entry.persistentModelID
+        let a = SourceChapter(url: "group-a", name: "Chapter 1", chapterNumber: 1, scanlator: "A")
+        let b = SourceChapter(url: "group-b", name: "Chapter 1", chapterNumber: 1, scanlator: "B")
+        let first = try SourceChapterPage(offset: 0, total: 2, chapters: [a], revision: "r")
+        let second = try SourceChapterPage(offset: 1, total: 2, chapters: [b], revision: "r")
+        _ = try ChapterSourceSync.savePage(id: id, page: first, context: ModelContext(store))
+        _ = try ChapterSourceSync.savePage(id: id, page: second, context: ModelContext(store))
+        let loaded = ModelContext(store)
+        let partial = try unwrap(try loaded.fetch(FetchDescriptor<Entry>()).first)
+        let savedA = try unwrap(partial.chapters.first { $0.url == a.url })
+        let savedB = try unwrap(partial.chapters.first { $0.url == b.url })
+        savedA.bookmark = true; savedA.progress = 31
+        savedB.progress = 52; savedB.paragraphIndex = 4
+        let queued = DownloadItem(chapter: savedB, order: 1)
+        loaded.insert(queued); savedB.downloadItem = queued
+        try loaded.save()
+        let repeatPage = try ChapterSourceSync.savePage(id: id, page: second, context: ModelContext(store))
+        precondition(repeatPage.isNoOp && partial.chapters.count == 2)
+        let replacement = SourceChapter(url: "unseen", name: "Chapter 1", chapterNumber: 1, scanlator: "C")
+        let collision = try SourceChapterPage(offset: 1, total: 2, chapters: [replacement], revision: "new")
+        let attemptedDetails = SourceEntry(sourceKey: partial.sourceKey, kind: partial.kind, url: partial.url, title: "Not saved")
+        do {
+            _ = try ChapterSourceSync.savePage(id: id, details: attemptedDetails, page: collision, context: ModelContext(store))
+            preconditionFailure("An occupied absolute position cannot be overwritten by a partial page")
+        } catch SourceError.parseFailed {}
+        let verifiedContext = ModelContext(store)
+        let verified = try unwrap(try verifiedContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(verified.title == "Original" && verified.lastUpdate == nil && verified.chapters.count == 2)
+
+        // A context opened before the full refresh must not be trusted for the
+        // subsequent write. The save API re-reads the committed baseline.
+        let staleContext = ModelContext(store)
+        _ = try staleContext.fetch(FetchDescriptor<Entry>())
+        let fullDetails = SourceEntry(sourceKey: partial.sourceKey, kind: partial.kind, url: partial.url, title: "Authoritative")
+        _ = try ChapterSourceSync.saveOne(id: id, details: fullDetails, chapters: [a, b],
+                                         context: ModelContext(store), isPagedDirectory: true)
+        let readComplete = ModelContext(store)
+        let completed = try unwrap(try readComplete.fetch(FetchDescriptor<Entry>()).first)
+        let timestamp = try unwrap(completed.lastUpdate)
+        let matching = try ChapterSourceSync.savePage(id: id, details: fullDetails, page: first, context: staleContext)
+        precondition(matching.isNoOp)
+        let staleOrder = try SourceChapterPage(offset: 1, total: 2, chapters: [a], revision: "old")
+        let staleMetadata = try SourceChapterPage(offset: 0, total: 2, chapters: [
+            SourceChapter(url: a.url, name: "Old chapter label", chapterNumber: 1, scanlator: "A")
+        ], revision: "old")
+        for page in [staleOrder, staleMetadata, collision] {
+            do {
+                _ = try ChapterSourceSync.savePage(id: id, page: page, context: staleContext)
+                preconditionFailure("Stale page must not overwrite authoritative rows")
+            } catch SourceError.parseFailed {}
+        }
+        do {
+            _ = try ChapterSourceSync.savePage(id: id, details: attemptedDetails, page: first, context: staleContext)
+            preconditionFailure("Stale book metadata must not overwrite the complete baseline")
+        } catch SourceError.parseFailed {}
+
+        let finalContext = ModelContext(store)
+        let final = try unwrap(try finalContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(final.title == "Authoritative" && final.lastUpdate == timestamp)
+        let afterA = try unwrap(final.chapters.first { $0.url == a.url })
+        let afterB = try unwrap(final.chapters.first { $0.url == b.url })
+        precondition(afterA.sourceOrder == 0 && afterA.name == a.name && afterA.bookmark && afterA.progress == 31)
+        precondition(afterB.sourceOrder == 1 && !afterB.bookmark && afterB.progress == 52 && afterB.downloadItem != nil)
+        var preference = ScanlatorPreference()
+        preference.priorityEnabled = true
+        preference.priority = ["B", "A"]
+        ChapterVisibility.reconcile(final, preference: preference)
+        precondition(afterA.hidden && !afterB.hidden && final.chapters.count == 2)
+        print("PASS: stale-window rejection preserves completed ordering, scanlator identity, read and download state")
     }
 
     private static func checkSavedRefreshBatch() throws {

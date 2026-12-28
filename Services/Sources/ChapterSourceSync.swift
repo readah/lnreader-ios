@@ -20,6 +20,14 @@ struct ChapterSyncResult: Equatable {
 }
 
 enum ChapterSourceSync {
+    // Paged writes may come from a reader, a detail screen, or a background
+    // refresh running in separate contexts. Serialize their *transactions* and
+    // read from a fresh context inside the lock, never a stale actor-held model.
+    private static let directoryWriteLock = NSLock()
+
+    static func withDirectoryWrite<T>(_ operation: () throws -> T) rethrows -> T {
+        try directoryWriteLock.withLock(operation)
+    }
 
     /// Common metadata + chapter edits for a bulk pass and a manual single-book refresh.
     static func apply(details: SourceEntry, chapters: [SourceChapter], into entry: Entry,
@@ -52,6 +60,20 @@ enum ChapterSourceSync {
     /// Fetch by identity so a deleted book never becomes a fault.
     static func saveOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
                         context: ModelContext, isPagedDirectory: Bool = false) throws -> ChapterSyncResult {
+        if isPagedDirectory {
+            return try withDirectoryWrite {
+                let fresh = ModelContext(context.container)
+                fresh.autosaveEnabled = false
+                return try saveOneInContext(id: id, details: details, chapters: chapters,
+                                            context: fresh, isPagedDirectory: true)
+            }
+        }
+        return try saveOneInContext(id: id, details: details, chapters: chapters,
+                                    context: context, isPagedDirectory: false)
+    }
+
+    private static func saveOneInContext(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
+                                         context: ModelContext, isPagedDirectory: Bool) throws -> ChapterSyncResult {
         var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
         request.fetchLimit = 1
         guard let entry = try context.fetch(request).first else {
@@ -75,6 +97,15 @@ enum ChapterSourceSync {
     /// never delete unseen rows, never stamp old chapters as new.
     static func savePage(id: PersistentIdentifier, details: SourceEntry? = nil,
                          page: SourceChapterPage, context: ModelContext) throws -> ChapterSyncResult {
+        try withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            return try savePageInContext(id: id, details: details, page: page, context: fresh)
+        }
+    }
+
+    private static func savePageInContext(id: PersistentIdentifier, details: SourceEntry?,
+                                          page: SourceChapterPage, context: ModelContext) throws -> ChapterSyncResult {
         var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
         request.fetchLimit = 1
         guard let entry = try context.fetch(request).first else {
@@ -99,10 +130,52 @@ enum ChapterSourceSync {
             guard details.kind == entry.kind, details.sourceKey == entry.sourceKey, details.url == entry.url else {
                 throw SourceError.parseFailed("Chapter page belongs to a different title")
             }
-            applyMetadata(details, into: entry)
         }
+
+        let incomingPositions = Dictionary(uniqueKeysWithValues: page.chapters.enumerated().map {
+            ($0.element.url, page.offset + $0.offset)
+        })
+        let changed = SourceError.parseFailed("The chapter directory changed. Refresh the complete list to continue.")
+        // Never rewrite an authoritative baseline with an older or newer window.
+        // If a window is an exact match, its fetch has nothing new to persist.
+        if entry.lastUpdate != nil {
+            if let details, metadataDiffers(details, from: entry) { throw changed }
+            let storedByURL = Dictionary(entry.chapters.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+            for (index, incoming) in page.chapters.enumerated() {
+                guard let stored = storedByURL[incoming.url],
+                      stored.sourceOrder == page.offset + index,
+                      stored.name == incoming.name, stored.scanlator == incoming.scanlator,
+                      stored.dateUpload == incoming.dateUpload,
+                      incoming.chapterNumber <= -1 || stored.chapterNumber == incoming.chapterNumber else { throw changed }
+            }
+            // A retained cached row can occupy an old position; don't pretend two
+            // URLs are one verified position in this completed directory.
+            for stored in entry.chapters where page.contains(stored.sourceOrder) {
+                guard incomingPositions[stored.url] == stored.sourceOrder else { throw changed }
+            }
+            return ChapterSyncResult()
+        }
+
+        // A provider can move chapters between revisions. A page can relocate
+        // the same URLs together, but must not introduce a duplicate position
+        // with a different cached row outside the page. Keep user data and ask
+        // for an authoritative refresh instead of guessing which row vanished.
+        for stored in entry.chapters where page.contains(stored.sourceOrder) {
+            guard incomingPositions[stored.url] != nil else { throw changed }
+        }
+        if let details { applyMetadata(details, into: entry) }
         return mergeOrdered(page.chapters, startingAt: page.offset, into: entry, context: context,
                             removeMissing: false, announceNew: false)
+    }
+
+    private static func metadataDiffers(_ details: SourceEntry, from entry: Entry) -> Bool {
+        (!details.title.isEmpty && details.title != entry.title)
+            || (details.thumbnailURL != nil && details.thumbnailURL != entry.thumbnailURL)
+            || (details.description.map { !$0.isEmpty && $0 != entry.summary } ?? false)
+            || (details.author != nil && details.author != entry.author)
+            || (details.artist != nil && details.artist != entry.artist)
+            || (!details.genres.isEmpty && details.genres != entry.genres)
+            || details.status != entry.status
     }
 
     /// A full paged snapshot must not silently collapse repeated or missing
