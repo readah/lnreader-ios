@@ -28,6 +28,7 @@ struct SyncApplyChecks {
         try checkReleaseDateRoundTrip()
         try checkReadingStateAndHighlights(context)
         try checkPartialDirectorySync(context)
+        try checkRestoreUsesCommittedDirectory(container)
         try checkLocalFiles()
 
         print("PASS: sync apply — restore into an empty store, idempotent re-apply, "
@@ -256,6 +257,45 @@ struct SyncApplyChecks {
         let retained = entry.chapters.first { $0.url == remoteOnly.path }
         precondition(retained?.sourceOrder == remoteOnly.position && retained?.bookmark == true && retained?.progress == 47)
         precondition(entry.chapters.count == 3 && !entry.chapters.contains { $0.url == cacheOnly.path })
+    }
+
+    /// The production restore uses its own context. A paged full refresh may
+    /// commit after the remote sparse copy was received, before it is applied.
+    private static func checkRestoreUsesCommittedDirectory(_ container: ModelContainer) throws {
+        let context = ModelContext(container)
+        let entry = Entry(kind: .novel, sourceKey: "builtin:novgo", url: "/restore-directory.html", title: "Partial")
+        entry.inLibrary = true
+        let only = Chapter(url: "/restore-directory/one.html", name: "One", chapterNumber: 1, sourceOrder: 0)
+        context.insert(entry)
+        context.insert(only); only.entry = entry
+        try context.save()
+        let id = entry.persistentModelID
+
+        var remote = SyncNovelPayload(entry: entry)
+        precondition(remote.lastUpdate == nil)
+        remote.chapters[0].bookmark = true
+        remote.chapters[0].progress = 32
+
+        let details = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url, title: "Complete")
+        let full = [
+            SourceChapter(url: "/restore-directory/prologue.html", name: "Prologue", chapterNumber: 0),
+            SourceChapter(url: only.url, name: "One", chapterNumber: 1),
+        ]
+        _ = try ChapterSourceSync.saveOne(id: id, details: details, chapters: full,
+                                         context: context, isPagedDirectory: true)
+        let request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+        let committed = try ModelContext(container).fetch(request).first!.lastUpdate
+        precondition(committed != nil)
+        var progressReported = false
+        try SyncApplier.apply(data([remote]), container: container) { done, total, _ in
+            progressReported = done == total && total == 1
+        }
+        let refreshed = ModelContext(container)
+        let restored = try refreshed.fetch(request).first!
+        let one = restored.chapters.first { $0.url == only.url }!
+        precondition(progressReported)
+        precondition(restored.title == "Complete" && restored.lastUpdate == committed && restored.chapters.count == 2)
+        precondition(one.sourceOrder == 1 && one.bookmark && one.progress == 32)
     }
 
     private static func checkLocalFiles() throws {

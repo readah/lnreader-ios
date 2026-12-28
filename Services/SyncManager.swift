@@ -234,7 +234,7 @@ final class SyncManager {
             let report = transferProgress("Restoring reading state and bookmarks", start: 0.9, span: 0.09)
             try await Task.detached(priority: .userInitiated) {
                 try SyncFiles.install(files, staging: staging)
-                try SyncApplier.apply(data, context: ModelContext(container)) { done, total, _ in
+                try SyncApplier.apply(data, container: container) { done, total, _ in
                     report(Double(done) / Double(max(1, total)))
                 }
             }.value

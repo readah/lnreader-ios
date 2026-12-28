@@ -391,6 +391,8 @@ run() {
         Services/Sources/SourceModels.swift \
         Utilities/DateParsing.swift \
         Services/SyncApply.swift \
+        Services/Sources/ChapterRecognition.swift \
+        Services/Sources/ChapterSourceSync.swift \
         Services/ChapterOrder.swift \
         Services/ChapterVisibility.swift \
         Features/Entry/ScanlatorRules.swift \

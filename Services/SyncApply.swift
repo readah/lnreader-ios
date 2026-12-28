@@ -169,6 +169,15 @@ enum SyncApplier {
         }
     }
 
+    /// Restore against the directory that is committed when the transaction
+    /// starts. A paged refresh can finish while the copy is being downloaded.
+    static func apply(_ data: RemoteSyncData, container: ModelContainer,
+                      onProgress: ((Int, Int, String) -> Void)? = nil) throws {
+        try ChapterSourceSync.withDirectoryWrite {
+            try apply(data, context: ModelContext(container), onProgress: onProgress)
+        }
+    }
+
     static func apply(_ data: RemoteSyncData, context: ModelContext,
                       onProgress: ((Int, Int, String) -> Void)? = nil) throws {
         try validate(data)
