@@ -161,199 +161,31 @@ struct EntryDetailView: View {
     }
 
     var body: some View {
-        let window = chapterWindow
-        let displayed = window.rows
-        EntryDetailScrollView(
-            scrollRequest: scrollRequest,
-            onArrive: flashChapter,
-            content: VStack(spacing: 0) {
-                EntryHeaderView(
-                    transitionNamespace: chapterTransition,
-                    name: displayTitle,
-                    author: displayAuthor,
-                    artist: localEntry?.displayArtist ?? details?.artist,
-                    cover: displayCover,
-                    tappedCover: coverFlight,
-                    status: localEntry?.status ?? details?.status ?? .unknown,
-                    source: sourceName,
-                    hasStartedReading: hasStartedReading,
-                    isFinished: isFinished,
-                    continueChapterName: resumeChapter?.name,
-                    canStartReading: !allChapters.isEmpty && !isFinished,
-                    inLibrary: localEntry?.inLibrary ?? false,
-                    isAddingToLibrary: isAddingToLibrary,
-                    onContinueReading: continueReading,
-                    onToggleLibrary: toggleLibrary,
-                    onScrollToCurrent: scrollToCurrentChapter,
-                    onCopyTitle: copyTitle
-                ) {
-                    EntryActionBar(
-                        entry: localEntry,
-                        isManga: isManga,
-                        track: localEntry.flatMap { tracking.aniListTrack(for: $0) },
-                        onTracking: { showTracker = true },
-                        onAudio: { showAudioDownloads = true },
-                        hasCompleteDirectory: hasCompleteDirectory,
-                        onRequestFullDownload: isNativePagedSource ? requestFullDownload : nil
-                    )
-                }
-                .background { BookHeroAnchor() }
-                .padding(.bottom, 16)
+        entryLifecycle
+        .fileExporter(isPresented: $showEPUBExporter, document: exportDocument,
+                      contentType: .epubBook, defaultFilename: exportFilename,
+                      onCompletion: finishExport)
+        .appAlert("Couldn't export EPUB", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(exportError ?? "")
+        }
+        .modifier(BookCoverZoom(flight: coverFlight, artwork: displayCover))
+    }
 
-                if isLoading && localEntry == nil && details == nil {
-                    ProgressView("Loading entry details…")
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
-                } else {
-                    if localEntry != nil || details != nil {
-                        EntryInfoSection(
-                            summary: localEntry?.displaySummary ?? details?.description,
-                            genres: displayGenres,
-                            showFullDescription: $showFullDescription
-                        )
-                    }
+    private func finishExport(_ result: Result<URL, Error>) {
+        exportDocument = nil
+        if case .failure(let error) = result {
+            exportError = "Export failed: \(error.localizedDescription)"
+        }
+    }
 
-                    if let error = errorMessage {
-                        ContentUnavailableView {
-                            Label("Couldn't finish loading", systemImage: "exclamationmark.triangle")
-                        } description: {
-                            Text(error)
-                        } actions: {
-                            if canRefetch {
-                                Button("Retry", action: retryEntry)
-                                    .disabled(fetchRequest != nil)
-                            }
-                        }
-                    }
-                    if errorMessage == nil || !allChapters.isEmpty {
-                        ChapterListView(
-                            entry: localEntry,
-                            allChapters: allChapters,
-                            chapters: displayed,
-                            totalCount: directoryPage?.total ?? orderedChapters.count,
-                            filteredCount: directoryPage != nil ? displayed.count : filteredChapters.count,
-                            showsChapterNumbers: !isManga,
-                            highlightedChapterID: highlightedChapterID,
-                            scanlatorSettings: scanlatorSettings,
-                            precomputedScanlators: availableScanlators,
-                            sourceKey: sourceKey,
-                            isLoading: isLoading,
-                            selection: localEntry == nil ? nil : chapterSelection,
-                            selectedFilter: $selectedFilter,
-                            searchText: $chapterSearch,
-                            fetchStatus: fetchStatus,
-                            directory: readerDirectory,
-                            pageBounds: (window.offset, window.end, window.total),
-                            isPaging: pageRequest != nil,
-                            pageControlsDisabled: isRefetching,
-                            searchLimitedToPage: directoryPage != nil,
-                            pageError: pageError,
-                            onSelectPage: { selectChapterPage($0) },
-                            onRetryPage: retryChapterPage
-                        )
-                    }
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                hideKeyboard()
-            }
-        )
-        .scrollDisabled(chapterSelection.isDragSelecting)
-        .chapterSelectionToolbar(
-            selection: chapterSelection, entry: localEntry,
-            ordered: displayed, allChapters: allChapters, sourceKey: sourceKey,
-            selectionLimited: window.total > displayed.count,
-            completeDirectory: hasCompleteDirectory)
-        // `allChapters` is a snapshot of `ChapterDisplay` values, so a read-state
-        // change has to be rebuilt from the store before the rows can show it.
-        .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in
-            refreshChapters()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ChapterVisibility.didChange)) { _ in
-            refreshChapters()
-        }
-        // One colour from the cover, reused for the page, the chapter card and
-        // the chapter list's buttons. Recomputed only when the cover changes.
-        .task(id: tintDetails ? (displayCover ?? "") : "") {
-            let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
-            guard !Task.isCancelled else { return }
-            coverTint = result
-        }
-        // Look for a better cover once per title; a hit is written as the
-        // entry's custom cover, so it survives refreshes and backups.
-        .task(id: coverLookupKey) { await resolveCoverArtIfNeeded() }
-        .environment(\.coverTint, coverTint)
-        .background {
-            if tintDetails {
-                EntryAtmosphericBackdrop(
-                    coverURL: displayCover,
-                    tint: coverTint,
-                    strength: tintStrength
-                )
-            } else {
-                OnboardingBackdrop().ignoresSafeArea()
-            }
-        }
-        // A screen-level overlay, so the confirmation is where the eye lands
-        // after a hold, not inside the hero that scrolls it away.
-        .overlay(alignment: .bottom) { copyToast }
-        .task(id: titleCopied) { await retireCopyToast() }
-        .onDisappear { chapterSelection.end() }
-        .toolbar(removing: .title)
-        .appToolbar {
-            AppToolbarItem(placement: .topBarTrailing) { moreMenu }
-            if canRefetch {
-                AppToolbarItem(placement: .topBarTrailing) { refreshButton }
-            }
-        }
-        // The sheet reports the new entry; this screen closes it, and only once the
-        // sheet is gone does it ask the stack to show that entry in its place. The
-        // entry on screen is no longer in the library, so it is not worth going
-        // back to.
-        .appSheet(isPresented: $showMigrate, onDismiss: {
-            guard let newEntry = migratedInto else { return }
-            migratedInto = nil
-            if let onReplace { onReplace(newEntry) } else { dismiss() }
-        }) {
-            if let localEntry {
-                MigrateEntrySheet(entry: localEntry) { newEntry in
-                    migratedInto = newEntry
-                    showMigrate = false
-                }
-            }
-        }
-        .appSheet(isPresented: $showWebView) {
-            if let webURL { EntryWebView(url: webURL, title: displayTitle) }
-        }
-        .appSheet(isPresented: $showTracker) {
-            if let localEntry { TrackerSheet(entry: localEntry) }
-        }
-        .appSheet(isPresented: $showAudioDownloads) {
-            BookAudioDownloadsView(
-                bookId: TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath),
-                bookTitle: hasCompleteDirectory ? displayTitle : displayTitle + " (loaded chapter page)",
-                sourceKey: sourceKey,
-                entryURL: bookPath,
-                chapters: (hasCompleteDirectory ? allChapters : pagedChapters).map { TTSChapterChoice($0) },
-                coverURL: displayCover,
-                // The sheet's chapter, download and range actions start where
-                // the reader is, not at the oldest chapter of a long book.
-                initialChapter: resumeChapter?.path
-            )
-            // Applied to the sheet content directly: the sheet is chained after
-            // the `.environment(\.coverTint,…)` above, so it does not inherit it.
-            .environment(\.coverTint, coverTint)
-        }
-        .appSheet(isPresented: $showCoverPicker) {
-            CoverPickerSheet(
-                title: displayTitle,
-                isNovel: !isManga,
-                currentCover: displayCover,
-                sourceCover: sourceCover,
-                onChoose: pickCover)
-                .appPresentationDetents([.medium, .large])
-        }
+    // Keep each SwiftUI modifier group independently type-checkable.
+    private var entryLifecycle: some View {
+        entrySheets
         // The reader is a full-screen window of its own; this screen only
         // decides which chapter to open.
         .onChange(of: navigateToChapter) { _, chapter in
@@ -414,22 +246,223 @@ struct EntryDetailView: View {
         } message: {
             Text(refetchError ?? "")
         }
-        .fileExporter(isPresented: $showEPUBExporter, document: exportDocument,
-                      contentType: .epubBook, defaultFilename: exportFilename) { result in
-            exportDocument = nil
-            if case .failure(let error) = result {
-                exportError = "Export failed: \(error.localizedDescription)"
+    }
+
+    private var entrySheets: some View {
+        entryAppearance
+        // The sheet reports the new entry; this screen closes it, and only once the
+        // sheet is gone does it ask the stack to show that entry in its place. The
+        // entry on screen is no longer in the library, so it is not worth going
+        // back to.
+        .appSheet(isPresented: $showMigrate, onDismiss: {
+            guard let newEntry = migratedInto else { return }
+            migratedInto = nil
+            if let onReplace { onReplace(newEntry) } else { dismiss() }
+        }) {
+            if let localEntry {
+                MigrateEntrySheet(entry: localEntry) { newEntry in
+                    migratedInto = newEntry
+                    showMigrate = false
+                }
             }
         }
-        .appAlert("Couldn't export EPUB", isPresented: Binding(
-            get: { exportError != nil },
-            set: { if !$0 { exportError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(exportError ?? "")
+        .appSheet(isPresented: $showWebView) {
+            if let webURL { EntryWebView(url: webURL, title: displayTitle) }
         }
-        .modifier(BookCoverZoom(flight: coverFlight, artwork: displayCover))
+        .appSheet(isPresented: $showTracker) {
+            if let localEntry { TrackerSheet(entry: localEntry) }
+        }
+        .appSheet(isPresented: $showAudioDownloads) {
+            BookAudioDownloadsView(
+                bookId: TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath),
+                bookTitle: hasCompleteDirectory ? displayTitle : displayTitle + " (loaded chapter page)",
+                sourceKey: sourceKey,
+                entryURL: bookPath,
+                chapters: (hasCompleteDirectory ? allChapters : pagedChapters).map { TTSChapterChoice($0) },
+                coverURL: displayCover,
+                // The sheet's chapter, download and range actions start where
+                // the reader is, not at the oldest chapter of a long book.
+                initialChapter: resumeChapter?.path
+            )
+            // Applied to the sheet content directly: the sheet is chained after
+            // the `.environment(\.coverTint,…)` above, so it does not inherit it.
+            .environment(\.coverTint, coverTint)
+        }
+        .appSheet(isPresented: $showCoverPicker) {
+            CoverPickerSheet(
+                title: displayTitle,
+                isNovel: !isManga,
+                currentCover: displayCover,
+                sourceCover: sourceCover,
+                onChoose: pickCover)
+                .appPresentationDetents([.medium, .large])
+        }
+    }
+
+    private var entryAppearance: some View {
+        entryScroll
+        // One colour from the cover, reused for the page, the chapter card and
+        // the chapter list's buttons. Recomputed only when the cover changes.
+        .task(id: tintDetails ? (displayCover ?? "") : "") {
+            let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
+            guard !Task.isCancelled else { return }
+            coverTint = result
+        }
+        // Look for a better cover once per title; a hit is written as the
+        // entry's custom cover, so it survives refreshes and backups.
+        .task(id: coverLookupKey) { await resolveCoverArtIfNeeded() }
+        .environment(\.coverTint, coverTint)
+        .background {
+            if tintDetails {
+                EntryAtmosphericBackdrop(
+                    coverURL: displayCover,
+                    tint: coverTint,
+                    strength: tintStrength
+                )
+            } else {
+                OnboardingBackdrop().ignoresSafeArea()
+            }
+        }
+        // A screen-level overlay, so the confirmation is where the eye lands
+        // after a hold, not inside the hero that scrolls it away.
+        .overlay(alignment: .bottom) { copyToast }
+        .task(id: titleCopied) { await retireCopyToast() }
+        .onDisappear { chapterSelection.end() }
+        .toolbar(removing: .title)
+        .appToolbar {
+            AppToolbarItem(placement: .topBarTrailing) { moreMenu }
+            if canRefetch {
+                AppToolbarItem(placement: .topBarTrailing) { refreshButton }
+            }
+        }
+    }
+
+    private var entryScroll: some View {
+        let window = chapterWindow
+        return EntryDetailScrollView(
+            scrollRequest: scrollRequest,
+            onArrive: flashChapter,
+            content: entryContent(window: window)
+        )
+        .scrollDisabled(chapterSelection.isDragSelecting)
+        .chapterSelectionToolbar(
+            selection: chapterSelection, entry: localEntry,
+            ordered: window.rows, allChapters: allChapters, sourceKey: sourceKey,
+            selectionLimited: window.total > window.rows.count,
+            completeDirectory: hasCompleteDirectory)
+        // `allChapters` is a snapshot of `ChapterDisplay` values, so a read-state
+        // change has to be rebuilt from the store before the rows can show it.
+        .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in
+            refreshChapters()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ChapterVisibility.didChange)) { _ in
+            refreshChapters()
+        }
+    }
+
+    private func entryContent(window: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int)) -> some View {
+        VStack(spacing: 0) {
+            entryHeader
+
+            if isLoading && localEntry == nil && details == nil {
+                ProgressView("Loading entry details…")
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+            } else {
+                if localEntry != nil || details != nil {
+                    EntryInfoSection(
+                        summary: localEntry?.displaySummary ?? details?.description,
+                        genres: displayGenres,
+                        showFullDescription: $showFullDescription
+                    )
+                }
+
+                if let error = errorMessage {
+                    ContentUnavailableView {
+                        Label("Couldn't finish loading", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        if canRefetch {
+                            Button("Retry", action: retryEntry)
+                                .disabled(fetchRequest != nil)
+                        }
+                    }
+                }
+                if errorMessage == nil || !allChapters.isEmpty {
+                    entryChapterList(window: window)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            hideKeyboard()
+        }
+    }
+
+    private var entryHeader: some View {
+        let fullDownload: ((Bool) -> Void)? = isNativePagedSource ? requestFullDownload : nil
+        return EntryHeaderView(
+            transitionNamespace: chapterTransition,
+            name: displayTitle,
+            author: displayAuthor,
+            artist: localEntry?.displayArtist ?? details?.artist,
+            cover: displayCover,
+            tappedCover: coverFlight,
+            status: localEntry?.status ?? details?.status ?? .unknown,
+            source: sourceName,
+            hasStartedReading: hasStartedReading,
+            isFinished: isFinished,
+            continueChapterName: resumeChapter?.name,
+            canStartReading: !allChapters.isEmpty && !isFinished,
+            inLibrary: localEntry?.inLibrary ?? false,
+            isAddingToLibrary: isAddingToLibrary,
+            onContinueReading: continueReading,
+            onToggleLibrary: toggleLibrary,
+            onScrollToCurrent: scrollToCurrentChapter,
+            onCopyTitle: copyTitle
+        ) {
+            EntryActionBar(
+                entry: localEntry,
+                isManga: isManga,
+                track: localEntry.flatMap { tracking.aniListTrack(for: $0) },
+                onTracking: { showTracker = true },
+                onAudio: { showAudioDownloads = true },
+                hasCompleteDirectory: hasCompleteDirectory,
+                onRequestFullDownload: fullDownload
+            )
+        }
+        .background { BookHeroAnchor() }
+        .padding(.bottom, 16)
+    }
+
+    private func entryChapterList(window: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int)) -> ChapterListView {
+        let displayed = window.rows
+        return ChapterListView(
+            entry: localEntry,
+            allChapters: allChapters,
+            chapters: displayed,
+            totalCount: directoryPage?.total ?? orderedChapters.count,
+            filteredCount: directoryPage != nil ? displayed.count : filteredChapters.count,
+            showsChapterNumbers: !isManga,
+            highlightedChapterID: highlightedChapterID,
+            scanlatorSettings: scanlatorSettings,
+            precomputedScanlators: availableScanlators,
+            sourceKey: sourceKey,
+            isLoading: isLoading,
+            selection: localEntry == nil ? nil : chapterSelection,
+            selectedFilter: $selectedFilter,
+            searchText: $chapterSearch,
+            fetchStatus: fetchStatus,
+            directory: readerDirectory,
+            pageBounds: (window.offset, window.end, window.total),
+            isPaging: pageRequest != nil,
+            pageControlsDisabled: isRefetching,
+            searchLimitedToPage: directoryPage != nil,
+            pageError: pageError,
+            onSelectPage: { selectChapterPage($0) },
+            onRetryPage: retryChapterPage
+        )
     }
 
     // MARK: - Fetch status
