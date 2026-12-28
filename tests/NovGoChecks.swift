@@ -70,6 +70,7 @@ enum NovGoChecks {
         var detailRequests = 0
         var blocked = false
         var released = false
+        var tailRevision = false
 
         func fetch(_ url: URL) async throws -> String {
             precondition(url.host == "novgo.net")
@@ -81,8 +82,9 @@ enum NovGoChecks {
             func rows(_ page: Int) -> String {
                 let start = (page - 1) * pageSize + 1
                 let end = min(total, page * pageSize)
-                return (start...end).map {
-                    "<li><a class='con' href='/\(slug)/chapter-\($0).html'><span class='chapter-text'>Chapter \($0)</span></a></li>"
+                return (start...end).map { number in
+                    let suffix = tailRevision && number == total ? "-revised" : ""
+                    return "<li><a class='con' href='/\(slug)/chapter-\(number)\(suffix).html'><span class='chapter-text'>Chapter \(number)</span></a></li>"
                 }.joined()
             }
             if url.path == "/test-novel.html" || url.path == "/other-novel.html" {
@@ -121,6 +123,7 @@ enum NovGoChecks {
         }
 
         func unblock() { released = true }
+        func reviseTail() { tailRevision = true }
     }
 
     @MainActor
@@ -172,12 +175,24 @@ enum NovGoChecks {
         }
         let retriedPages = await fixture.requests
         precondition(retriedPages == [2] + Array(2...80), "Retry must fetch full index, not cache cancelled data")
-        let beforeCache = await fixture.requests
-        let cached = try await source.fetchEntry(entry, onDetails: { _ in },
-                                                onChapterProgress: { _, _ in })
+        let cached = try await source.chapters(entry)
         let afterCache = await fixture.requests
-        precondition(cached.chapters == completed.chapters && beforeCache == afterCache)
-        print("PASS NovGo detail-first load, 3,956 chapters, progress, cancellation, retry and complete cache")
+        precondition(cached == completed.chapters && afterCache == retriedPages)
+
+        // Same total and identical first page do not imply the last rows are
+        // unchanged. Both quick refresh and Refetch All must see revised URLs
+        // instead of returning the short-lived completed cache.
+        await fixture.reviseTail()
+        let latest = try await ChapterDirectorySession(source: source, entry: entry)
+            .open(newestFirst: true, onDetails: { _ in })
+        let afterLatest = await fixture.requests
+        precondition(latest.page.chapters.last?.url == "/test-novel/chapter-3956-revised.html")
+        precondition(afterLatest == afterCache + [80], "Latest refresh should fetch just the latest native page")
+        let refreshed = try await source.fetchEntry(entry, onDetails: { _ in }, onChapterProgress: { _, _ in })
+        let afterRefresh = await fixture.requests
+        precondition(refreshed.chapters.last?.url == "/test-novel/chapter-3956-revised.html")
+        precondition(afterRefresh == afterLatest + Array(2...80), "Refetch All must enumerate fresh pages")
+        print("PASS NovGo detail-first load, 3,956 chapters, progress, cancellation, cache, fresh latest and explicit full refetch")
     }
 
     private actor LegacySource: CatalogSource {
@@ -234,6 +249,38 @@ enum NovGoChecks {
             let rows = try await chapters(entry)
             return try SourceChapterPage(offset: position, total: rows.count, chapters: [rows[position]], revision: "groups")
         }
+    }
+
+    private static func checkFeedSpan() throws {
+        let newest = try SourceChapterPage(offset: 3_950, total: 3_956, chapters: (3_951...3_956).map {
+            SourceChapter(url: "/chapter/\($0)", name: "Chapter \($0)")
+        })
+        let before = try SourceChapterPage(offset: 3_900, total: 3_956, chapters: (3_901...3_950).map {
+            SourceChapter(url: "/chapter/\($0)", name: "Chapter \($0)")
+        })
+        let disjoint = try SourceChapterPage(offset: 0, total: 3_956, chapters: [
+            SourceChapter(url: "/chapter/1", name: "Chapter 1")
+        ])
+        var span = ChapterFeedSpan(page: newest)
+        precondition(span.nextPosition(ascending: false) == 3_949 && span.previousPosition(ascending: false) == nil)
+        precondition(!span.include(disjoint) && span.range == 3_950..<3_956)
+        precondition(span.include(before) && span.range == 3_900..<3_956)
+        precondition(span.nextPosition(ascending: false) == 3_899)
+        let stale = try SourceChapterPage(offset: 3_899, total: 3_957, chapters: [
+            SourceChapter(url: "/chapter/3900", name: "Chapter 3900")
+        ])
+        precondition(!span.include(stale) && span.range == 3_900..<3_956)
+
+        var anchored = ChapterFeedSpan(range: 500..<1_000, total: 1_501)
+        precondition(anchored.previousPosition(ascending: true) == 499)
+        precondition(anchored.nextPosition(ascending: true) == 1_000)
+        precondition(anchored.include(0..<500) && anchored.range == 0..<1_000)
+        precondition(anchored.include(1_000..<1_500) && anchored.include(1_500..<1_501))
+        precondition(anchored.range == 0..<1_501 && anchored.nextPosition(ascending: true) == nil)
+        var local = ChapterFeedSpan(range: 501..<1_001, total: 1_001)
+        precondition(local.include(1..<501) && local.include(0..<1))
+        precondition(local.range == 0..<1_001 && local.nextPosition(ascending: false) == nil)
+        print("PASS contiguous feed newest/oldest, adjacent append/prepend, disjoint/stale rejection, local 500 batches")
     }
 
     private static func checkDirectoryPaging(_ entry: SourceEntry) async throws {
@@ -328,6 +375,7 @@ enum NovGoChecks {
     }
 
     static func run() async throws {
+        try checkFeedSpan()
         let fixture = Fixture()
         let source: any NovelSource = NovGoSource(fetch: { try await fixture.fetch($0) })
         let popular = try await source.popular(page: 1, filters: .init())
