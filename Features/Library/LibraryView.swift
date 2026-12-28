@@ -737,6 +737,11 @@ struct LibraryEntryQuickActions: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SourceManager.self) private var sourceManager
     @Environment(ReaderRouter.self) private var readerRouter
+    @Environment(LibraryManager.self) private var libraryManager
+
+    private var pagedSource: (any PagedChapterSource)? {
+        sourceManager.source(forKey: entry.sourceKey) as? any PagedChapterSource
+    }
 
     var body: some View {
         Button {
@@ -748,15 +753,29 @@ struct LibraryEntryQuickActions: View {
         Button {
             markAllRead()
         } label: {
-            AppMenuLabel("Mark as read", systemImage: "checkmark.circle")
+            AppMenuLabel(pagedSource != nil ? "Mark saved chapters as read" : "Mark as read", systemImage: "checkmark.circle")
         }
 
         if !entry.isLocal {
+            let fetching = libraryManager.fetchingDownloadDirectories.contains(entry.persistentModelID)
             Button {
-                ChapterDownloadManager.shared.enqueueUnread(nil, in: entry)
+                if let source = pagedSource {
+                    Task {
+                        do {
+                            try await libraryManager.downloadUnreadDirectory(entry: entry, source: source, context: modelContext)
+                            Haptics.shared.notify(.success)
+                        } catch {
+                            ChapterDownloadManager.shared.message = error.localizedDescription
+                            Haptics.shared.notify(.error)
+                        }
+                    }
+                } else {
+                    ChapterDownloadManager.shared.enqueueUnread(nil, in: entry)
+                }
             } label: {
-                AppMenuLabel("Download unread", systemImage: "arrow.down.circle")
+                AppMenuLabel(fetching ? "Loading complete chapter list…" : "Download unread", systemImage: "arrow.down.circle")
             }
+            .disabled(fetching)
         }
 
         if let shareURL {

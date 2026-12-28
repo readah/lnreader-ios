@@ -23,7 +23,22 @@ enum ChapterSourceSync {
 
     /// Common metadata + chapter edits for a bulk pass and a manual single-book refresh.
     static func apply(details: SourceEntry, chapters: [SourceChapter], into entry: Entry,
-                      context: ModelContext) -> ChapterSyncResult {
+                      context: ModelContext, isPagedDirectory: Bool = false) -> ChapterSyncResult {
+        // A partial add has never established its baseline. Completing that first
+        // directory must not announce thousands of historical chapters as new.
+        let announceNew = !isPagedDirectory || entry.lastUpdate != nil
+        applyMetadata(details, into: entry)
+        entry.lastUpdate = .now
+        if isPagedDirectory {
+            // A validated directory is already in absolute oldest-first order.
+            // Normalizing by chapter numbers here can reverse volumes or specials.
+            return mergeOrdered(chapters, startingAt: 0, into: entry, context: context,
+                                removeMissing: true, announceNew: announceNew)
+        }
+        return merge(chapters, into: entry, context: context)
+    }
+
+    private static func applyMetadata(_ details: SourceEntry, into entry: Entry) {
         if !details.title.isEmpty { entry.title = details.title }
         if let thumbnail = details.thumbnailURL { entry.thumbnailURL = thumbnail }
         if let summary = details.description, !summary.isEmpty { entry.summary = summary }
@@ -31,24 +46,94 @@ enum ChapterSourceSync {
         if let artist = details.artist { entry.artist = artist }
         if !details.genres.isEmpty { entry.genres = details.genres }
         entry.status = details.status
-        entry.lastUpdate = .now
-        return merge(chapters, into: entry, context: context)
     }
 
     /// Save one detail-screen refresh immediately.
     /// Fetch by identity so a deleted book never becomes a fault.
     static func saveOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
-                        context: ModelContext) throws -> ChapterSyncResult {
+                        context: ModelContext, isPagedDirectory: Bool = false) throws -> ChapterSyncResult {
         var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
         request.fetchLimit = 1
         guard let entry = try context.fetch(request).first else {
             throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
         }
-        let result = apply(details: details, chapters: chapters, into: entry, context: context)
+        if isPagedDirectory {
+            guard details.kind == entry.kind, details.sourceKey == entry.sourceKey, details.url == entry.url else {
+                throw SourceError.parseFailed("Chapter directory belongs to a different title")
+            }
+            try validateComplete(chapters)
+        }
+        let result = apply(details: details, chapters: chapters, into: entry, context: context,
+                           isPagedDirectory: isPagedDirectory)
         do { try context.save() }
         catch { context.rollback(); throw error }
         return result
+    }
+
+    /// Persist only the known rows of a directory. Never change lastUpdate,
+    /// never delete unseen rows, never stamp old chapters as new.
+    static func savePage(id: PersistentIdentifier, details: SourceEntry? = nil,
+                         page: SourceChapterPage, context: ModelContext) throws -> ChapterSyncResult {
+        var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+        request.fetchLimit = 1
+        guard let entry = try context.fetch(request).first else {
+            throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
+        }
+        do {
+            let result = try applyPage(details: details, page: page, into: entry, context: context)
+            try context.save()
+            return result
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    /// The directory supplies absolute positions. Changing the user's sort,
+    /// reading from another page or re-opening a page cannot renumber a row.
+    static func applyPage(details: SourceEntry? = nil, page: SourceChapterPage,
+                          into entry: Entry, context: ModelContext) throws -> ChapterSyncResult {
+        if let details {
+            guard details.kind == entry.kind, details.sourceKey == entry.sourceKey, details.url == entry.url else {
+                throw SourceError.parseFailed("Chapter page belongs to a different title")
+            }
+            applyMetadata(details, into: entry)
+        }
+        return mergeOrdered(page.chapters, startingAt: page.offset, into: entry, context: context,
+                            removeMissing: false, announceNew: false)
+    }
+
+    /// A full paged snapshot must not silently collapse repeated or missing
+    /// identities. Its source is responsible for traversing the entire index.
+    static func validateComplete(_ chapters: [SourceChapter]) throws {
+        guard chapters.allSatisfy({ !$0.url.isEmpty }),
+              Set(chapters.map(\.url)).count == chapters.count else {
+            throw SourceError.parseFailed("Invalid complete chapter directory")
+        }
+    }
+
+    /// Validate before any write; pages can have gaps between them, but cannot
+    /// put two different URLs at one position or one URL at two positions.
+    static func validate(_ pages: [SourceChapterPage]) throws {
+        guard let first = pages.first else { return }
+        var urls: [String: Int] = [:]
+        var positions: [Int: String] = [:]
+        for page in pages {
+            guard page.total == first.total, page.revision == first.revision else {
+                throw SourceError.parseFailed("Chapter directory changed between pages")
+            }
+            for (index, chapter) in page.chapters.enumerated() {
+                let position = page.offset + index
+                guard urls[chapter.url, default: position] == position,
+                      positions[position, default: chapter.url] == chapter.url else {
+                    throw SourceError.parseFailed("Chapter directory changed between pages")
+                }
+                urls[chapter.url] = position
+                positions[position] = chapter.url
+            }
+        }
     }
 
     /// Merge `incoming` into `entry.chapters`.
@@ -70,12 +155,16 @@ enum ChapterSourceSync {
         context: ModelContext,
         removeMissing: Bool = true
     ) -> ChapterSyncResult {
-        var result = ChapterSyncResult()
+        // One boundary for a one-shot source's list.
+        mergeOrdered(ChapterOrder.normalized(incoming), startingAt: 0, into: entry, context: context,
+                     removeMissing: removeMissing, announceNew: true)
+    }
 
-        // One boundary for a source's list: `ChapterOrder` puts it oldest-first,
-        // whatever direction the source counted in, so the index written below
-        // means the same thing for every source.
-        let ordered = ChapterOrder.normalized(incoming)
+    private static func mergeOrdered(
+        _ ordered: [SourceChapter], startingAt offset: Int, into entry: Entry,
+        context: ModelContext, removeMissing: Bool, announceNew: Bool
+    ) -> ChapterSyncResult {
+        var result = ChapterSyncResult()
 
         // Dedupe the incoming list: sources occasionally repeat a chapter URL,
         // and the first occurrence is the one the source itself lists first.
@@ -97,7 +186,7 @@ enum ChapterSourceSync {
 
         for (index, sourceChapter) in unique.enumerated() {
             if let existing = existingByURL[sourceChapter.url] {
-                if update(existing, from: sourceChapter, order: index, entryTitle: entry.title) {
+                if update(existing, from: sourceChapter, order: offset + index, entryTitle: entry.title) {
                     result.updated += 1
                 }
             } else {
@@ -105,12 +194,12 @@ enum ChapterSourceSync {
                     url: sourceChapter.url,
                     name: sourceChapter.name,
                     chapterNumber: resolvedNumber(for: sourceChapter, entryTitle: entry.title),
-                    sourceOrder: index
+                    sourceOrder: offset + index
                 )
                 chapter.scanlator = sourceChapter.scanlator
                 chapter.dateUpload = sourceChapter.dateUpload
-                // Marks the chapter as new; Updates reads this.
-                chapter.dateFetch = .now
+                // Only a completed refresh with a baseline announces newly seen rows.
+                chapter.dateFetch = announceNew ? .now : nil
                 chapter.entry = entry
                 context.insert(chapter)
                 addedChapters.append(chapter)
@@ -133,7 +222,7 @@ enum ChapterSourceSync {
         if !result.isNoOp { ChapterVisibility.reconcile(entry) }
         if result.added > 0 {
             ChapterTwins.reconcile(entry)
-            result.newChapterCount = addedChapters.count { !$0.hidden && !$0.read }
+            if announceNew { result.newChapterCount = addedChapters.count { !$0.hidden && !$0.read } }
         }
 
         return result
@@ -141,7 +230,9 @@ enum ChapterSourceSync {
 
     /// A missing chapter is only safe to drop when nothing depends on it.
     static func canDiscard(_ chapter: Chapter) -> Bool {
-        !chapter.read && !chapter.bookmark && chapter.history == nil
+        !chapter.read && !chapter.bookmark && chapter.history == nil && chapter.downloadItem == nil
+            && chapter.progress == 0 && chapter.lastPageRead == 0 && chapter.pagesLeft == 0
+            && chapter.paragraphIndex == nil && chapter.memo == "{}"
     }
 
     // MARK: - Per-chapter update

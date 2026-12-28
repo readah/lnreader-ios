@@ -16,6 +16,10 @@ struct EntryActionBar: View {
     let track: Track?
     let onTracking: () -> Void
     let onAudio: () -> Void
+    var hasCompleteDirectory = true
+    /// Paged sources enumerate the authoritative directory before a global action.
+    /// true = unread; false = all.
+    var onRequestFullDownload: ((Bool) -> Void)? = nil
 
     @State private var confirmDeleteDownloads = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -104,13 +108,23 @@ struct EntryActionBar: View {
     /// Mihon's download menu: the next few unread chapters, all unread, or all.
     private func downloadMenu(_ entry: Entry) -> some View {
         AppMenu {
-            Button("Next chapter") { ChapterDownloadManager.shared.enqueueUnread(1, in: entry) }
-            Button("Next 5 chapters") { ChapterDownloadManager.shared.enqueueUnread(5, in: entry) }
-            Button("Next 10 chapters") { ChapterDownloadManager.shared.enqueueUnread(10, in: entry) }
-            Button("Next 25 chapters") { ChapterDownloadManager.shared.enqueueUnread(25, in: entry) }
+            Button(hasCompleteDirectory ? "Next chapter" : "1 loaded unread chapter") { ChapterDownloadManager.shared.enqueueUnread(1, in: entry) }
+            ForEach([5, 10, 25], id: \.self) { count in
+                Button(hasCompleteDirectory ? "Next \(count) chapters" : "\(count) loaded unread chapters") {
+                    ChapterDownloadManager.shared.enqueueUnread(count, in: entry)
+                }
+            }
             Divider()
-            Button("All unread chapters") { ChapterDownloadManager.shared.enqueueUnread(nil, in: entry) }
-            Button("All chapters") { ChapterDownloadManager.shared.enqueue(entry.visibleChapters) }
+            Button(hasCompleteDirectory ? "All unread chapters" : "Load & download all unread") {
+                if let onRequestFullDownload { onRequestFullDownload(true) }
+                else if hasCompleteDirectory { ChapterDownloadManager.shared.enqueueUnread(nil, in: entry) }
+            }
+            .disabled(!hasCompleteDirectory && onRequestFullDownload == nil)
+            Button(hasCompleteDirectory ? "All chapters" : "Load & download all chapters") {
+                if let onRequestFullDownload { onRequestFullDownload(false) }
+                else if hasCompleteDirectory { ChapterDownloadManager.shared.enqueue(entry.visibleChapters) }
+            }
+            .disabled(!hasCompleteDirectory && onRequestFullDownload == nil)
             Divider()
             AppMenuButton("Delete downloads", systemImage: "trash", role: .destructive) { confirmDeleteDownloads = true }
         } label: {
