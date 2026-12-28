@@ -1,6 +1,29 @@
 import Foundation
 
 enum ReadNovelFullChecks {
+    private actor ArchiveGate {
+        var waiting = false
+        var released = false
+        func park() async throws {
+            waiting = true
+            while !released { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        func waitForArchive() async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !waiting {
+                guard ContinuousClock.now < deadline else { throw SourceError.parseFailed("Test chapter archive never started") }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        func release() { released = true }
+    }
+
+    @MainActor
+    private final class LoadProbe {
+        var details: SourceEntry?
+        var complete = false
+    }
+
     static func run() async throws {
         let row = """
             <div class="row"><img class="cover" src="//img.readnovelfull.com/test.jpg">
@@ -23,7 +46,7 @@ enum ReadNovelFullChecks {
             <a id="tab-chapters-title"><span class="badge">3</span></a>
             <div id="chapter-archive">\(first)<div class="loading"></div></div>
             """
-        let fixture: any NovelSource = ReadNovelFullSource { path, headers in
+        let load: @Sendable (String, [String: String]) async throws -> String = { path, headers in
             switch path {
             case "/novel-list/most-popular-novel?page=1": return catalog + "</div>" + next
             case "/novel-list/most-popular-novel?page=2": return catalog + "</div>"
@@ -40,6 +63,7 @@ enum ReadNovelFullChecks {
             default: throw SourceError.entryNotFound(path)
             }
         }
+        let fixture: any NovelSource = ReadNovelFullSource(load: load)
         let page = try await fixture.popular(page: 1, filters: FilterState())
         precondition(page.entries.count == 1 && page.hasNextPage)
         let last = try await fixture.popular(page: 2, filters: FilterState())
@@ -62,6 +86,31 @@ enum ReadNovelFullChecks {
             _ = try await fixture.chapterHTML(chapters[1])
             preconditionFailure("Do not render restricted chapters")
         } catch SourceError.emptyResponse {}
-        print("PASS ReadNovelFull fixtures")
+        // ReadNovelFull uses the default fetchEntry implementation. Park the
+        // existing archive request to verify metadata still publishes first.
+        let gate = ArchiveGate()
+        let slow: any CatalogSource = ReadNovelFullSource { path, headers in
+            if path.hasPrefix("/ajax/chapter-archive?") { try await gate.park() }
+            return try await load(path, headers)
+        }
+        let probe = await MainActor.run { LoadProbe() }
+        let task = Task {
+            let result = try await slow.fetchEntry(entry, onDetails: { probe.details = $0 }, onChapterProgress: { _, _ in })
+            await MainActor.run { probe.complete = true }
+            return result
+        }
+        try await gate.waitForArchive()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await MainActor.run(body: { probe.details == nil }) {
+            guard ContinuousClock.now < deadline else { task.cancel(); throw SourceError.parseFailed("Metadata waited for chapter archive") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await MainActor.run {
+            precondition(probe.details?.author == "Author" && !probe.complete)
+        }
+        await gate.release()
+        let completed = try await task.value
+        precondition(completed.details == entry && completed.chapters == chapters)
+        print("PASS ReadNovelFull fixtures and detail-first default load")
     }
 }
