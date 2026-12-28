@@ -18,6 +18,10 @@ struct V2ChapterSyncChecks {
         try checkRefreshNoticeIdentity()
         try checkSavedRefreshBatch()
         try checkSingleEntryRefresh()
+        try checkPartialDirectorySaves()
+        try checkPagedScanlatorsAndStalePages()
+        try checkLatestDirectoryObservation()
+        try checkPartialLatestDirectoryObservation()
         try checkHiddenReceipt()
         try checkMissingChapterGuard()
         try checkReaddedChapterKeepsState()
@@ -266,6 +270,309 @@ struct V2ChapterSyncChecks {
             precondition((error as NSError).domain == "LNReader.LibraryUpdate")
         }
         print("PASS: manual detail refresh saves immediately and reports removed books")
+    }
+
+    private static func checkPartialDirectorySaves() throws {
+        let store = try makeContainer()
+        let writer = ModelContext(store)
+        let entry = Entry(kind: .novel, sourceKey: "builtin:novgo", url: "/partial.html", title: "Sparse")
+        writer.insert(entry)
+        try writer.save()
+        let id = entry.persistentModelID
+        let details = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url, title: "Updated")
+        let chapters = [
+            sourceChapter("one", "Volume 1 Chapter 8", number: 8),
+            sourceChapter("two", "Volume 1 Chapter 7", number: 7),
+            sourceChapter("three", "Volume 2 Chapter 3", number: 3),
+            sourceChapter("four", "Volume 2 Chapter 2", number: 2),
+            sourceChapter("five", "Volume 2 Chapter 1", number: 1),
+        ]
+        // The source explicitly says this is oldest-first despite its numbering.
+        let tail = try SourceChapterPage(offset: 3, total: 5, chapters: Array(chapters.suffix(2)), revision: "a")
+        let head = try SourceChapterPage(offset: 0, total: 5, chapters: Array(chapters.prefix(2)), revision: "a")
+        let first = try ChapterSourceSync.savePage(id: id, details: details, page: tail, context: ModelContext(store))
+        precondition(first.added == 2 && first.newChapterCount == 0)
+        let observer = ModelContext(store)
+        let saved = try unwrap(try observer.fetch(FetchDescriptor<Entry>()).first)
+        precondition(saved.title == "Updated" && saved.lastUpdate == nil)
+        precondition(ChapterOrder.oldestFirst(saved.chapters).map(\.sourceOrder) == [3, 4])
+        precondition(ChapterOrder.oldestFirst(saved.chapters).map(\.url) == ["four", "five"])
+        precondition(saved.chapters.allSatisfy { $0.dateFetch == nil })
+        let progressed = try unwrap(saved.chapters.first { $0.url == "four" })
+        progressed.progress = 27
+        progressed.paragraphIndex = 9
+        let downloaded = try unwrap(saved.chapters.first { $0.url == "five" })
+        let item = DownloadItem(chapter: downloaded, order: 1)
+        observer.insert(item)
+        downloaded.downloadItem = item
+        try observer.save()
+
+        _ = try ChapterSourceSync.savePage(id: id, page: head, context: ModelContext(store))
+        let duplicate = try ChapterSourceSync.savePage(id: id, page: tail, context: ModelContext(store))
+        precondition(duplicate.isNoOp && duplicate.newChapterCount == 0)
+        let readContext = ModelContext(store)
+        let sparse = try unwrap(try readContext.fetch(FetchDescriptor<Entry>()).first)
+        let byURL = Dictionary(uniqueKeysWithValues: sparse.chapters.map { ($0.url, $0) })
+        precondition(sparse.lastUpdate == nil && sparse.chapters.count == 4)
+        precondition(ChapterOrder.oldestFirst(sparse.chapters).map(\.sourceOrder) == [0, 1, 3, 4])
+        precondition(byURL["four"]?.progress == 27 && byURL["four"]?.paragraphIndex == 9)
+        precondition(byURL["five"]?.downloadItem != nil)
+
+        // A conflicting absolute position or directory revision is rejected before save.
+        let conflict = try SourceChapterPage(offset: 3, total: 5, chapters: [chapters[0]], revision: "a")
+        do {
+            try ChapterSourceSync.validate([head, tail, conflict])
+            preconditionFailure("conflicting chapter directory positions")
+        } catch SourceError.parseFailed {}
+        let newRevision = try SourceChapterPage(offset: 0, total: 5, chapters: [chapters[0]], revision: "b")
+        do {
+            try ChapterSourceSync.validate([tail, newRevision])
+            preconditionFailure("mixed directory revisions")
+        } catch SourceError.parseFailed {}
+
+        do {
+            _ = try ChapterSourceSync.saveOne(id: id, details: details, chapters: [chapters[0], chapters[0]],
+                                              context: ModelContext(store), isPagedDirectory: true)
+            preconditionFailure("An invalid full snapshot cannot mark the directory complete")
+        } catch SourceError.parseFailed {}
+        let completed = try ChapterSourceSync.saveOne(id: id, details: details, chapters: chapters,
+                                                         context: ModelContext(store), isPagedDirectory: true)
+        precondition(completed.added == 1 && completed.newChapterCount == 0)
+        let completedContext = ModelContext(store)
+        let full = try unwrap(try completedContext.fetch(FetchDescriptor<Entry>()).first)
+        let baseline = try unwrap(full.lastUpdate)
+        precondition(ChapterOrder.oldestFirst(full.chapters).map(\.url) == chapters.map(\.url))
+        precondition(full.chapters.allSatisfy { $0.dateFetch == nil })
+        let later = try SourceChapterPage(offset: 0, total: 5, chapters: [chapters[0]], revision: "a")
+        _ = try ChapterSourceSync.savePage(id: id, page: later, context: ModelContext(store))
+        let nextContext = ModelContext(store)
+        let afterPage = try unwrap(try nextContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(afterPage.lastUpdate == baseline && afterPage.chapters.count == 5)
+
+        // A later complete refresh can announce truly new rows and remove only
+        // disposable missing rows. Queued downloads and progress are user state.
+        let next = [chapters[0], chapters[1], chapters[2], sourceChapter("six", "Chapter 6", number: 6)]
+        let refresh = try ChapterSourceSync.saveOne(id: id, details: details, chapters: next,
+                                                       context: ModelContext(store), isPagedDirectory: true)
+        precondition(refresh.newChapterCount == 1 && refresh.removed == 0)
+        let endContext = ModelContext(store)
+        let end = try unwrap(try endContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(end.chapters.contains { $0.url == "four" && $0.progress == 27 })
+        precondition(end.chapters.contains { $0.url == "five" && $0.downloadItem != nil })
+        precondition(end.chapters.contains { $0.url == "six" && $0.dateFetch != nil })
+
+        let empty = Entry(kind: .novel, sourceKey: "builtin:novgo", url: "/empty.html", title: "Empty")
+        endContext.insert(empty)
+        _ = ChapterSourceSync.apply(details: SourceEntry(sourceKey: empty.sourceKey, kind: empty.kind, url: empty.url, title: empty.title),
+                                    chapters: [], into: empty, context: endContext, isPagedDirectory: true)
+        precondition(empty.lastUpdate != nil && empty.chapters.isEmpty)
+        print("PASS: sparse absolute chapter positions, persisted read/download state, initial complete baseline and subsequent real updates")
+    }
+
+    private static func checkPagedScanlatorsAndStalePages() throws {
+        let store = try makeContainer()
+        let context = ModelContext(store)
+        let entry = Entry(kind: .manga, sourceKey: "builtin:paging-fixture", url: "/multigroup", title: "Original")
+        context.insert(entry)
+        try context.save()
+        let id = entry.persistentModelID
+        let a = SourceChapter(url: "group-a", name: "Chapter 1", chapterNumber: 1, scanlator: "A")
+        let b = SourceChapter(url: "group-b", name: "Chapter 1", chapterNumber: 1, scanlator: "B")
+        let first = try SourceChapterPage(offset: 0, total: 2, chapters: [a], revision: "r")
+        let second = try SourceChapterPage(offset: 1, total: 2, chapters: [b], revision: "r")
+        _ = try ChapterSourceSync.savePage(id: id, page: first, context: ModelContext(store))
+        _ = try ChapterSourceSync.savePage(id: id, page: second, context: ModelContext(store))
+        let loaded = ModelContext(store)
+        let partial = try unwrap(try loaded.fetch(FetchDescriptor<Entry>()).first)
+        let savedA = try unwrap(partial.chapters.first { $0.url == a.url })
+        let savedB = try unwrap(partial.chapters.first { $0.url == b.url })
+        savedA.bookmark = true; savedA.progress = 31
+        savedB.progress = 52; savedB.paragraphIndex = 4
+        let queued = DownloadItem(chapter: savedB, order: 1)
+        loaded.insert(queued); savedB.downloadItem = queued
+        try loaded.save()
+        let repeatPage = try ChapterSourceSync.savePage(id: id, page: second, context: ModelContext(store))
+        precondition(repeatPage.isNoOp && partial.chapters.count == 2)
+        let replacement = SourceChapter(url: "unseen", name: "Chapter 1", chapterNumber: 1, scanlator: "C")
+        let collision = try SourceChapterPage(offset: 1, total: 2, chapters: [replacement], revision: "new")
+        let attemptedDetails = SourceEntry(sourceKey: partial.sourceKey, kind: partial.kind, url: partial.url, title: "Not saved")
+        do {
+            _ = try ChapterSourceSync.savePage(id: id, details: attemptedDetails, page: collision, context: ModelContext(store))
+            preconditionFailure("An occupied absolute position cannot be overwritten by a partial page")
+        } catch SourceError.parseFailed {}
+        let verifiedContext = ModelContext(store)
+        let verified = try unwrap(try verifiedContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(verified.title == "Original" && verified.lastUpdate == nil && verified.chapters.count == 2)
+
+        // A context opened before the full refresh must not be trusted for the
+        // subsequent write. The save API re-reads the committed baseline.
+        let staleContext = ModelContext(store)
+        _ = try staleContext.fetch(FetchDescriptor<Entry>())
+        let fullDetails = SourceEntry(sourceKey: partial.sourceKey, kind: partial.kind, url: partial.url, title: "Authoritative")
+        _ = try ChapterSourceSync.saveOne(id: id, details: fullDetails, chapters: [a, b],
+                                         context: ModelContext(store), isPagedDirectory: true)
+        let readComplete = ModelContext(store)
+        let completed = try unwrap(try readComplete.fetch(FetchDescriptor<Entry>()).first)
+        let timestamp = try unwrap(completed.lastUpdate)
+        let matching = try ChapterSourceSync.savePage(id: id, details: fullDetails, page: first, context: staleContext)
+        precondition(matching.isNoOp)
+        let staleOrder = try SourceChapterPage(offset: 1, total: 2, chapters: [a], revision: "old")
+        let staleMetadata = try SourceChapterPage(offset: 0, total: 2, chapters: [
+            SourceChapter(url: a.url, name: "Old chapter label", chapterNumber: 1, scanlator: "A")
+        ], revision: "old")
+        for page in [staleOrder, staleMetadata, collision] {
+            do {
+                _ = try ChapterSourceSync.savePage(id: id, page: page, context: staleContext)
+                preconditionFailure("Stale page must not overwrite authoritative rows")
+            } catch SourceError.parseFailed {}
+        }
+        do {
+            _ = try ChapterSourceSync.savePage(id: id, details: attemptedDetails, page: first, context: staleContext)
+            preconditionFailure("Stale book metadata must not overwrite the complete baseline")
+        } catch SourceError.parseFailed {}
+
+        let finalContext = ModelContext(store)
+        let final = try unwrap(try finalContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(final.title == "Authoritative" && final.lastUpdate == timestamp)
+        let afterA = try unwrap(final.chapters.first { $0.url == a.url })
+        let afterB = try unwrap(final.chapters.first { $0.url == b.url })
+        precondition(afterA.sourceOrder == 0 && afterA.name == a.name && afterA.bookmark && afterA.progress == 31)
+        precondition(afterB.sourceOrder == 1 && !afterB.bookmark && afterB.progress == 52 && afterB.downloadItem != nil)
+        var preference = ScanlatorPreference()
+        preference.priorityEnabled = true
+        preference.priority = ["B", "A"]
+        ChapterVisibility.reconcile(final, preference: preference)
+        precondition(afterA.hidden && !afterB.hidden && final.chapters.count == 2)
+        print("PASS: stale-window rejection preserves completed ordering, scanlator identity, read and download state")
+    }
+
+    private static func checkLatestDirectoryObservation() throws {
+        let store = try makeContainer(), writer = ModelContext(store)
+        let entry = Entry(kind: .manga, sourceKey: "builtin:latest-fixture", url: "/latest", title: "Original")
+        writer.insert(entry)
+        try writer.save()
+        let id = entry.persistentModelID
+        let original = (1...50).map { index in
+            // Two existing copies of chapter 1; retain their saved per-URL
+            // reading state even if a third scanlator appears during refresh.
+            SourceChapter(url: "chapter-\(index)", name: "Chapter \(index == 2 ? 1 : index)",
+                          chapterNumber: Double(index == 2 ? 1 : index), scanlator: index == 2 ? "Z" : "A")
+        }
+        let details = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url, title: "Latest")
+        _ = try ChapterSourceSync.saveOne(id: id, details: details, chapters: original,
+                                         context: writer, isPagedDirectory: true)
+        let baselineContext = ModelContext(store)
+        let full = try unwrap(try baselineContext.fetch(FetchDescriptor<Entry>()).first)
+        let baseline = Date(timeIntervalSince1970: 1_700_000_000)
+        full.lastUpdate = baseline
+        let first = try unwrap(full.chapters.first { $0.url == "chapter-1" })
+        first.read = true; first.progress = 100
+        let secondCopy = try unwrap(full.chapters.first { $0.url == "chapter-2" })
+        secondCopy.progress = 21
+        let oldTail = try unwrap(full.chapters.first { $0.url == "chapter-50" })
+        oldTail.bookmark = true; oldTail.progress = 37
+        oldTail.paragraphIndex = 8
+        let download = DownloadItem(chapter: oldTail, order: 1)
+        baselineContext.insert(download); oldTail.downloadItem = download
+        try baselineContext.save()
+
+        // A new scanlation of an old read number is still a distinct URL, but
+        // doesn't become unread/new. The genuinely new chapter does.
+        let alternate = SourceChapter(url: "chapter-1-group-b", name: "Chapter 1", chapterNumber: 1, scanlator: "B")
+        let newChapter = SourceChapter(url: "chapter-51", name: "Chapter 51", chapterNumber: 51, scanlator: "A")
+        let boundaryTail = try SourceChapterPage(offset: 50, total: 51, chapters: [alternate], revision: "new")
+        let anchor = try SourceChapterPage(offset: 0, total: 51, chapters: original, revision: "new")
+        let tail = try SourceChapterPage(offset: 50, total: 52, chapters: [alternate, newChapter], revision: "later")
+        func observe(_ windows: [SourceChapterPage], metadata: SourceEntry? = nil) throws -> LatestChapterObservation {
+            try ChapterSourceSync.observeLatest(id: id, details: metadata ?? details, pages: windows,
+                                               expectedLastUpdate: baseline, context: writer)
+        }
+        let unanchored = try observe([boundaryTail])
+        precondition(unanchored == .needsReconciliation, "newest-only page cannot prove the old tail")
+        let boundaryAppend = try observe([boundaryTail, anchor])
+        precondition(boundaryAppend == .appended(1), "fetch exactly one adjacent anchor at a page boundary")
+        let appended = try observe([tail])
+        precondition(appended == .appended(1))
+        let appendedContext = ModelContext(store)
+        let after = try unwrap(try appendedContext.fetch(FetchDescriptor<Entry>()).first)
+        let byURL = Dictionary(uniqueKeysWithValues: after.chapters.map { ($0.url, $0) })
+        precondition(after.lastUpdate == baseline && after.chapters.count == 52)
+        precondition(byURL["chapter-1"]?.read == true && byURL["chapter-1"]?.dateFetch == nil)
+        precondition(byURL["chapter-2"]?.read == false && byURL["chapter-2"]?.progress == 21
+                     && byURL["chapter-2"]?.dateFetch == nil)
+        precondition(byURL[oldTail.url]?.sourceOrder == 49 && byURL[oldTail.url]?.bookmark == true
+                     && byURL[oldTail.url]?.progress == 37 && byURL[oldTail.url]?.paragraphIndex == 8
+                     && byURL[oldTail.url]?.downloadItem != nil)
+        precondition(byURL[alternate.url]?.sourceOrder == 50 && byURL[alternate.url]?.read == true
+                     && byURL[alternate.url]?.dateFetch == nil)
+        let newDate = try unwrap(byURL[newChapter.url]?.dateFetch)
+        precondition(byURL[newChapter.url]?.sourceOrder == 51 && byURL[newChapter.url]?.read == false)
+        precondition(after.chapters.filter { $0.dateFetch != nil }.map(\.url) == [newChapter.url])
+        let rechecked = try observe([tail])
+        precondition(rechecked == .unchanged)
+
+        let forbiddenDetails = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url, title: "Do not save")
+        let reordered = try SourceChapterPage(offset: 50, total: 52, chapters: [newChapter, alternate])
+        let removed = try SourceChapterPage(offset: 50, total: 51, chapters: [alternate])
+        let remoteOnly = try SourceChapterPage(offset: 52, total: 53,
+            chapters: [SourceChapter(url: "unanchored", name: "New")])
+        let gap = try SourceChapterPage(offset: 49, total: 53, chapters: [original[49]])
+        let duplicate = try SourceChapterPage(offset: 51, total: 53, chapters: [newChapter, original[0]])
+        for windows in [[reordered], [removed], [remoteOnly], [gap, remoteOnly], [duplicate]] {
+            let rejected = try observe(windows, metadata: forbiddenDetails)
+            precondition(rejected == .needsReconciliation)
+        }
+        let rejectedContext = ModelContext(store)
+        let retained = try unwrap(try rejectedContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(retained.title == "Latest" && retained.lastUpdate == baseline && retained.chapters.count == 52)
+        precondition(retained.chapters.first { $0.url == newChapter.url }?.dateFetch == newDate)
+
+        // A full refresh is still authoritative. It does not announce rows
+        // already observed, and an in-flight old latest check cannot overwrite it.
+        let refetchedDetails = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url, title: "Refetched")
+        let refetched = try ChapterSourceSync.saveOne(id: id, details: refetchedDetails,
+            chapters: original + [alternate, newChapter], context: writer, isPagedDirectory: true)
+        precondition(refetched.newChapterCount == 0 && refetched.added == 0)
+        let stale = try observe([tail], metadata: forbiddenDetails)
+        precondition(stale == .needsReconciliation)
+        let finalContext = ModelContext(store)
+        let final = try unwrap(try finalContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(final.title == "Refetched" && final.lastUpdate != baseline && final.chapters.count == 52)
+        precondition(final.chapters.first { $0.url == oldTail.url }?.downloadItem != nil)
+        print("PASS: anchored newest append, adjacent-page anchor (50→51), unchanged/reorder/shrink/gap/stale guards and scanlator state")
+    }
+
+    private static func checkPartialLatestDirectoryObservation() throws {
+        let store = try makeContainer(), writer = ModelContext(store)
+        let entry = Entry(kind: .novel, sourceKey: "builtin:latest-fixture", url: "/sparse-latest", title: "Sparse")
+        writer.insert(entry)
+        try writer.save()
+        let id = entry.persistentModelID
+        let details = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url, title: entry.title)
+        let a = sourceChapter("old", "Chapter 49", number: 49)
+        let b = sourceChapter("tail", "Chapter 50", number: 50)
+        let c = sourceChapter("new", "Chapter 51", number: 51)
+        let old = try SourceChapterPage(offset: 48, total: 50, chapters: [a, b])
+        _ = try ChapterSourceSync.savePage(id: id, page: old, context: writer)
+        let currentContext = ModelContext(store)
+        let current = try unwrap(try currentContext.fetch(FetchDescriptor<Entry>()).first)
+        current.chapters.first { $0.url == a.url }?.progress = 42
+        try currentContext.save()
+        let latest = try SourceChapterPage(offset: 50, total: 51, chapters: [c])
+        let result = try ChapterSourceSync.observeLatest(id: id, details: details, pages: [latest],
+                                                        expectedLastUpdate: nil, context: writer)
+        precondition(result == .partial)
+        let conflict = try SourceChapterPage(offset: 49, total: 51, chapters: [a, c])
+        let rejected = try ChapterSourceSync.observeLatest(id: id, details: details, pages: [conflict],
+                                                          expectedLastUpdate: nil, context: writer)
+        precondition(rejected == .needsReconciliation)
+        let finalContext = ModelContext(store)
+        let final = try unwrap(try finalContext.fetch(FetchDescriptor<Entry>()).first)
+        precondition(final.lastUpdate == nil && final.chapters.count == 3)
+        precondition(final.chapters.allSatisfy { $0.dateFetch == nil })
+        precondition(final.chapters.first { $0.url == a.url }?.progress == 42)
+        precondition(final.chapters.map(\.sourceOrder).sorted() == [48, 49, 50])
+        print("PASS: newest partial window remains sparse, preserves reading state and announces no new rows")
     }
 
     private static func checkSavedRefreshBatch() throws {

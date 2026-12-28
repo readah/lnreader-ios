@@ -46,6 +46,20 @@ struct HTTPRequest: Sendable, Hashable {
         self.init(url: url, method: method, headers: headers, body: body, timeout: timeout)
     }
 
+    /// Cover URLs are saved directly and shared across Browse, Library, and the hero. Use
+    /// the ordinary cross-origin browser Referer for MangaPill's published cover subtree;
+    /// do not add it to chapter pages or unrelated URLs on this shared CDN.
+    static func cover(_ url: URL) -> HTTPRequest {
+        var request = HTTPRequest(url: url)
+        if url.scheme == "https", request.host == "cdn.readdetectiveconan.com",
+           url.port == nil, url.user == nil, url.password == nil,
+           url.path.hasPrefix("/file/mangapill/i/"),
+           url.pathComponents.count == 5 {
+            request.setHeader("Referer", "https://mangapill.com/")
+        }
+        return request
+    }
+
     /// Header lookup that ignores case, as HTTP requires.
     func header(_ name: String) -> String? {
         let target = name.lowercased()

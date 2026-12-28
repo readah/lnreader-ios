@@ -36,6 +36,10 @@ enum NativeSourceIDs {
         // Upstream's versionId is 2 since the JSON API rewrite.
         MihonSourceID.make(name: "Atsumaru", lang: "en", versionId: 2): SourceKey.makeBuiltin(id: "atsumaru"),
         MihonSourceID.make(name: "Weeb Central", lang: "en"): SourceKey.makeBuiltin(id: "weebcentral"),
+        // The published MangaPill and MangaKatana extensions use these names, English,
+        // and versionId 1. Their stored site-relative entry and chapter paths match ours.
+        MihonSourceID.make(name: "MangaPill", lang: "en"): SourceKey.makeBuiltin(id: "mangapill"),
+        MihonSourceID.make(name: "MangaKatana", lang: "en"): SourceKey.makeBuiltin(id: "mangakatana"),
     ]
 
     /// Builtin keys mapped back to their canonical Mihon source ids.
@@ -55,6 +59,8 @@ enum NativeSourceIDs {
         MihonSourceID.make(name: "Metart Hunter", lang: "all"): "MetArt Hunter",
         MihonSourceID.make(name: "Atsumaru", lang: "en", versionId: 2): "Atsumaru",
         MihonSourceID.make(name: "Weeb Central", lang: "en"): "Weeb Central",
+        MihonSourceID.make(name: "MangaPill", lang: "en"): "MangaPill",
+        MihonSourceID.make(name: "MangaKatana", lang: "en"): "MangaKatana",
     ]
 
     /// Derive or look up a Mihon source id for any sourceKey.

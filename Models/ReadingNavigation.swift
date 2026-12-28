@@ -171,3 +171,34 @@ enum AppTab: String, CaseIterable, Identifiable {
         }
     }
 }
+
+
+/// Resolve a reader step from the authoritative page containing the active
+/// chapter, not from an array that may concatenate distant loaded ranges.
+/// A changed directory must not silently open a different chapter.
+enum ChapterDirectoryStep: Equatable {
+    case chapter(Int)
+    case end(position: Int)
+    case stale
+
+    /// A sparse saved cache may hold chapters from different catalog revisions.
+    /// Neither a conflicting current position nor a conflicting adjacent
+    /// position can safely establish reading order without the provider.
+    static func uniqueSavedNeighbor(path: String, position: Int, direction: Int,
+                                    storedPositions: [Int: [String]]) -> String? {
+        let (target, overflow) = position.addingReportingOverflow(direction)
+        guard position >= 0, !overflow, target >= 0, (direction == -1 || direction == 1),
+              storedPositions[position] == [path],
+              let candidates = storedPositions[target],
+              candidates.count == 1, candidates[0] != path else { return nil }
+        return candidates[0]
+    }
+
+    static func resolve(path: String, pageOffset: Int, paths: [String],
+                        total: Int, direction: Int) -> Self {
+        guard let index = paths.firstIndex(of: path) else { return .stale }
+        let position = pageOffset + index
+        let target = position + direction
+        return target >= 0 && target < total ? .chapter(target) : .end(position: position)
+    }
+}

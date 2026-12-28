@@ -98,6 +98,119 @@ struct SourceChapter: Identifiable, Hashable, Sendable {
     }
 }
 
+extension SourceChapter {
+    static func oldestFirst(_ incoming: [SourceChapter]) -> [SourceChapter] {
+        guard incoming.count > 1 else { return incoming }
+
+        let numbered = incoming.filter { $0.chapterNumber >= 0 }
+        let dated = incoming.filter { $0.dateUpload != nil }
+
+        let newestFirst = descending(numbered, by: { $0.chapterNumber })
+            ?? descending(dated, by: { $0.dateUpload?.timeIntervalSince1970 ?? 0 })
+            ?? false
+
+        return newestFirst ? Array(incoming.reversed()) : incoming
+    }
+
+    /// Whether `items` mostly counts down. `nil` when it does not say — fewer
+    /// than two usable values, or as many steps up as down.
+    ///
+    /// Counting adjacent pairs instead of comparing the ends keeps one stray
+    /// chapter (a bonus chapter numbered 0, a pinned announcement) from
+    /// flipping the whole list.
+    private static func descending<T>(_ items: [T], by value: (T) -> Double) -> Bool? {
+        guard items.count > 1 else { return nil }
+        var rising = 0
+        var falling = 0
+        var previous = value(items[0])
+        for item in items.dropFirst() {
+            let current = value(item)
+            if current > previous { rising += 1 } else if current < previous { falling += 1 }
+            previous = current
+        }
+        guard rising != falling else { return nil }
+        return falling > rising
+    }
+}
+
+/// A validated, oldest-first window in the provider's chapter directory.
+/// Offset is absolute, not the position in a currently visible list.
+struct SourceChapterPage: Sendable, Hashable {
+    static let maximumCount = 500
+    let offset: Int
+    let total: Int
+    let chapters: [SourceChapter]
+    /// Sources can identify the index version independently of its count.
+    let revision: String?
+    var end: Int { offset + chapters.count }
+
+    init(offset: Int, total: Int, chapters: [SourceChapter], revision: String? = nil) throws {
+        guard total >= 0, offset >= 0, offset <= total,
+              chapters.count <= Self.maximumCount, chapters.count <= total - offset,
+              (total == 0 && offset == 0) || !chapters.isEmpty,
+              chapters.allSatisfy({ !$0.url.isEmpty }),
+              Set(chapters.map(\.url)).count == chapters.count else {
+            throw SourceError.parseFailed("Invalid chapter directory page")
+        }
+        self.offset = offset
+        self.total = total
+        self.chapters = chapters
+        self.revision = revision
+    }
+
+    func contains(_ position: Int) -> Bool { position >= offset && position < end }
+}
+
+/// Continuous displayed source positions, independent of disjoint cached pages.
+/// Local complete directories use filtered-array positions instead.
+struct ChapterFeedSpan: Equatable, Sendable {
+    let total: Int
+    private(set) var range: Range<Int>
+
+    init(range: Range<Int>, total: Int) {
+        precondition(total >= 0 && range.lowerBound >= 0 && range.upperBound <= total)
+        self.total = total
+        self.range = range
+    }
+
+    init(page: SourceChapterPage) {
+        self.init(range: page.offset..<page.end, total: page.total)
+    }
+
+    func contains(_ position: Int) -> Bool { range.contains(position) }
+
+    mutating func include(_ page: SourceChapterPage) -> Bool {
+        guard total == page.total else { return false }
+        return include(page.offset..<page.end)
+    }
+
+    mutating func include(_ other: Range<Int>) -> Bool {
+        guard other.lowerBound >= 0, other.upperBound <= total,
+              other.lowerBound <= range.upperBound, range.lowerBound <= other.upperBound else { return false }
+        range = min(range.lowerBound, other.lowerBound)..<max(range.upperBound, other.upperBound)
+        return true
+    }
+
+    /// A complete local list can grow after a verified suffix is appended.
+    /// Keep the exposed lower bound and extend an already exposed latest edge
+    /// instead of shifting the same-size window and dropping older rows.
+    func resizedForLocalTotal(_ newTotal: Int) -> ChapterFeedSpan {
+        precondition(newTotal >= 0)
+        if newTotal == total { return self }
+        let upper = range.upperBound == total ? newTotal : min(range.upperBound, newTotal)
+        let lower = min(range.lowerBound, max(0, upper - min(range.count, upper)))
+        return ChapterFeedSpan(range: lower..<upper, total: newTotal)
+    }
+
+    /// The position contiguous with the visible trailing or leading edge.
+    func nextPosition(ascending: Bool) -> Int? {
+        let position = ascending ? range.upperBound : range.lowerBound - 1
+        return position >= 0 && position < total ? position : nil
+    }
+
+    func previousPosition(ascending: Bool) -> Int? { nextPosition(ascending: !ascending) }
+}
+
 // MARK: - Image page
 
 /// One page of a manga chapter.

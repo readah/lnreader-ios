@@ -25,6 +25,40 @@ import Foundation
             precondition(ChapterPages.bounds(total: total, page: -1).lowerBound == 0)
             precondition(ChapterPages.bounds(total: total, page: Int.max).upperBound == total)
         }
+        // First and last provider pages may be cached together. A reader step
+        // at the edge of the first page must request ordinal 50, not 3950.
+        let first = (0..<50).map { "chapter-\($0)" }
+        let last = (3950..<4000).map { "chapter-\($0)" }
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-49", pageOffset: 0, paths: first,
+                                                 total: 4000, direction: 1) == .chapter(50))
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-3950", pageOffset: 3950, paths: last,
+                                                 total: 4000, direction: -1) == .chapter(3949))
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-0", pageOffset: 0, paths: first,
+                                                 total: 4000, direction: -1) == .end(position: 0))
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-3999", pageOffset: 3950, paths: last,
+                                                 total: 4000, direction: 1) == .end(position: 3999))
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-49", pageOffset: 3950, paths: last,
+                                                 total: 4000, direction: 1) == .stale)
+        precondition(ChapterDirectoryStep.resolve(path: "single", pageOffset: 0, paths: ["single"],
+                                                 total: 1, direction: 1) == .end(position: 0))
+        precondition(ChapterDirectoryStep.resolve(path: "missing", pageOffset: 0, paths: [],
+                                                 total: 0, direction: 1) == .stale)
+        let ambiguous: [Int: [String]] = [48: ["chapter-48"], 49: ["chapter-49"],
+                                                   50: ["old-chapter-50", "chapter-50"]]
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-49", position: 49,
+            direction: 1, storedPositions: ambiguous) == nil, "Duplicate target ordinals must never choose arbitrarily")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-50", position: 50,
+            direction: -1, storedPositions: ambiguous) == nil, "Ambiguous current ordinal cannot establish adjacency")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-49", position: 49,
+            direction: -1, storedPositions: ambiguous) == "chapter-48")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-48", position: 48,
+            direction: -1, storedPositions: ambiguous) == nil, "Missing ordinal cannot be skipped")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "stale-chapter-49", position: 49,
+            direction: 1, storedPositions: [49: ["chapter-49"], 50: ["chapter-50"]]) == nil)
+        // The provider's validated page still identifies the correct ordinal,
+        // irrespective of the conflicting offline cache.
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-49", pageOffset: 0, paths: first,
+            total: 4000, direction: 1) == .chapter(50))
         let swipe = LibrarySwipeInteraction()
         precondition(swipe.allowsActivation(at: 0), "A normal tap opens a book")
         swipe.changed(horizontal: 4, vertical: 3)

@@ -169,6 +169,15 @@ enum SyncApplier {
         }
     }
 
+    /// Restore against the directory that is committed when the transaction
+    /// starts. A paged refresh can finish while the copy is being downloaded.
+    static func apply(_ data: RemoteSyncData, container: ModelContainer,
+                      onProgress: ((Int, Int, String) -> Void)? = nil) throws {
+        try ChapterSourceSync.withDirectoryWrite {
+            try apply(data, context: ModelContext(container), onProgress: onProgress)
+        }
+    }
+
     static func apply(_ data: RemoteSyncData, context: ModelContext,
                       onProgress: ((Int, Int, String) -> Void)? = nil) throws {
         try validate(data)
@@ -187,40 +196,86 @@ enum SyncApplier {
             let existing = try context.fetch(FetchDescriptor(predicate: predicate)).first
             let novel = existing ?? Entry(kind: remoteNovel.kind ?? .novel, sourceKey: sourceKey, url: path, title: remoteNovel.name)
             if existing == nil { context.insert(novel) }
-            novel.kind = remoteNovel.kind ?? novel.kind
-            novel.title = remoteNovel.name
-            novel.thumbnailURL = remoteNovel.cover
-            if remoteNovel.cover?.hasPrefix("local://Covers/") == true {
-                novel.customThumbnailURL = remoteNovel.cover
+            let remoteUpdate = SyncWire.date(from: remoteNovel.lastUpdate)
+            let protectDirectory = !novel.isLocal && novel.lastUpdate != nil && remoteUpdate == nil
+            // A partial remote index cannot downgrade a completed local one or
+            // overwrite its source metadata. User state still follows the wire.
+            if !protectDirectory {
+                novel.kind = remoteNovel.kind ?? novel.kind
+                novel.title = remoteNovel.name
+                novel.thumbnailURL = remoteNovel.cover
+                if remoteNovel.cover?.hasPrefix("local://Covers/") == true {
+                    novel.customThumbnailURL = remoteNovel.cover
+                }
+                novel.summary = remoteNovel.summary
+                novel.author = remoteNovel.author
+                novel.artist = remoteNovel.artist
+                novel.status = EntryStatus.parse(remoteNovel.status)
+                novel.genres = splitGenres(remoteNovel.genres)
+                novel.lastUpdate = remoteUpdate
             }
-            novel.summary = remoteNovel.summary
-            novel.author = remoteNovel.author
-            novel.artist = remoteNovel.artist
-            novel.status = EntryStatus.parse(remoteNovel.status)
-            novel.genres = splitGenres(remoteNovel.genres)
             novel.inLibrary = remoteNovel.inLibrary
-            novel.lastReadAt = SyncWire.date(from: remoteNovel.lastReadAt)
-            novel.lastUpdate = SyncWire.date(from: remoteNovel.lastUpdate)
+            let remoteReadAt = SyncWire.date(from: remoteNovel.lastReadAt)
+            if protectDirectory {
+                if let remoteReadAt { novel.lastReadAt = max(novel.lastReadAt ?? .distantPast, remoteReadAt) }
+            } else {
+                novel.lastReadAt = remoteReadAt
+            }
 
             var existingChapters: [String: Chapter] = [:]
             for chapter in novel.chapters { existingChapters[chapter.url] = chapter }
             for remoteChapter in remoteNovel.chapters {
-                let chapter = existingChapters[remoteChapter.path] ?? Chapter(url: remoteChapter.path, name: remoteChapter.name)
+                let known = existingChapters[remoteChapter.path]
+                if protectDirectory && known == nil {
+                    // Cache-only remote rows tell us nothing about the local
+                    // full snapshot. Keep a new URL only if it has user state.
+                    let hasUserState = remoteChapter.bookmark || !remoteChapter.unread || remoteChapter.isDownloaded
+                        || (remoteChapter.progress ?? 0) > 0 || remoteChapter.lastReadParagraphIndex != nil
+                        || (remoteChapter.lastPageRead ?? 0) > 0 || (remoteChapter.pagesLeft ?? 0) > 0
+                        || remoteChapter.lastRead != nil || (remoteChapter.timeRead ?? 0) > 0
+                    guard hasUserState else { continue }
+                    // The remote device saw a chapter our directory cannot
+                    // account for. Retain its actual observed position/state,
+                    // but honestly mark this book as unverified until full refresh.
+                    novel.lastUpdate = nil
+                }
+                let chapter = known ?? Chapter(url: remoteChapter.path, name: remoteChapter.name)
                 if chapter.entry == nil {
                     context.insert(chapter)
                     chapter.entry = novel
                 }
-                chapter.name = remoteChapter.name
-                chapter.dateUpload = DateParsing.parse(remoteChapter.releaseTime)
-                chapter.bookmark = remoteChapter.bookmark
-                chapter.read = !remoteChapter.unread
-                chapter.chapterNumber = remoteChapter.chapterNumber ?? -1
-                chapter.sourceOrder = remoteChapter.position
-                chapter.progress = remoteChapter.progress ?? 0
-                chapter.paragraphIndex = remoteChapter.lastReadParagraphIndex
-                chapter.lastPageRead = remoteChapter.lastPageRead ?? 0
-                chapter.pagesLeft = remoteChapter.pagesLeft ?? 0
-                chapter.scanlator = remoteChapter.scanlator
+                if !protectDirectory || known == nil {
+                    chapter.name = remoteChapter.name
+                    chapter.dateUpload = DateParsing.parse(remoteChapter.releaseTime)
+                    chapter.chapterNumber = remoteChapter.chapterNumber ?? -1
+                    chapter.sourceOrder = remoteChapter.position
+                    chapter.scanlator = remoteChapter.scanlator
+                }
+                if protectDirectory && known != nil {
+                    // A sparse snapshot might be older. Preserve local reading
+                    // state rather than interpreting omitted/reset fields as
+                    // instructions to erase progress from a complete directory.
+                    chapter.bookmark = chapter.bookmark || remoteChapter.bookmark
+                    chapter.read = chapter.read || !remoteChapter.unread
+                    let remoteProgress = remoteChapter.progress ?? 0
+                    if remoteProgress >= chapter.progress {
+                        chapter.progress = max(chapter.progress, remoteProgress)
+                        if let paragraph = remoteChapter.lastReadParagraphIndex {
+                            chapter.paragraphIndex = max(chapter.paragraphIndex ?? 0, paragraph)
+                        }
+                    }
+                    if let page = remoteChapter.lastPageRead, page >= chapter.lastPageRead {
+                        chapter.lastPageRead = page
+                        if let left = remoteChapter.pagesLeft { chapter.pagesLeft = left }
+                    }
+                } else {
+                    chapter.bookmark = remoteChapter.bookmark
+                    chapter.read = !remoteChapter.unread
+                    chapter.progress = remoteChapter.progress ?? 0
+                    chapter.paragraphIndex = remoteChapter.lastReadParagraphIndex
+                    chapter.lastPageRead = remoteChapter.lastPageRead ?? 0
+                    chapter.pagesLeft = remoteChapter.pagesLeft ?? 0
+                }
                 if let date = SyncWire.date(from: remoteChapter.lastRead) {
                     let history = chapter.history ?? History(chapterURL: "\(sourceKey)\u{1F}\(path)\u{1F}\(chapter.url)", lastRead: date)
                     if chapter.history == nil {
@@ -228,9 +283,14 @@ enum SyncApplier {
                         history.chapter = chapter
                         chapter.history = history
                     }
-                    history.lastRead = date
-                    history.timeRead = remoteChapter.timeRead ?? 0
-                } else if data.syncVersion == 2, let history = chapter.history {
+                    if protectDirectory && known != nil {
+                        history.lastRead = max(history.lastRead, date)
+                        history.timeRead = max(history.timeRead, remoteChapter.timeRead ?? 0)
+                    } else {
+                        history.lastRead = date
+                        history.timeRead = remoteChapter.timeRead ?? 0
+                    }
+                } else if !(protectDirectory && known != nil), data.syncVersion == 2, let history = chapter.history {
                     chapter.history = nil
                     context.delete(history)
                 }

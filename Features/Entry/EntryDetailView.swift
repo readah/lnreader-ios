@@ -34,6 +34,50 @@ struct EntryDetailView: View {
     @State private var details: SourceEntry?
     @State private var sourceChapters: [SourceChapter] = []
     @State private var isLoading = true
+    /// Both initial load and refresh belong to the view's task.
+    /// An identity check keeps a cancelled request from publishing into a newer one.
+    private enum FetchMode: Hashable, Sendable { case initial, latest, all }
+    private struct FetchRequest: Hashable, Sendable {
+        let id = UUID()
+        let mode: FetchMode
+        var force: Bool { mode != .initial }
+    }
+    @State private var fetchRequest: FetchRequest? = FetchRequest(mode: .initial)
+    @State private var chapterProgress: (loaded: Int, total: Int)?
+    @State private var directory: ChapterDirectorySession?
+    @State private var remoteFeed: ChapterFeedSpan?
+    @State private var directoryPages: [SourceChapterPage] = []
+    private enum FeedExtension: Hashable, Sendable { case reset, append, prepend, reader }
+    private struct PageRequest: Hashable, Sendable {
+        let id = UUID()
+        let position: Int
+        var extensionMode: FeedExtension = .reset
+        var readAfter = false
+        var scrollAfter = false
+        var anchorID: String? = nil
+    }
+    @State private var pageRequest: PageRequest?
+    @State private var failedPageRequest: PageRequest?
+    @State private var pageError: String?
+    @State private var localFeed: ChapterFeedSpan?
+    @State private var localFeedFilterKey: String?
+    // Scroll tracking is deliberately not observable: visibility callbacks
+    // should not invalidate the entire detail view during every swipe.
+    private final class VisibleRows {
+        var ids = Set<String>()
+
+        func setVisible(_ id: String, _ visible: Bool) {
+            if visible { ids.insert(id) } else { ids.remove(id) }
+        }
+    }
+    @State private var visibleRows = VisibleRows()
+    @State private var chapterRefreshID = UUID()
+    @State private var isRefreshingChapterRows = false
+    @State private var pendingChapterScroll: ChapterScrollRequest?
+    @State private var restoringFeedAnchor = false
+    @State private var fullDownloadUnread: Bool?
+    @State private var retryFetchMode: FetchMode = .initial
+    @State private var latestCheckedAt: Date?
     @State private var showFullDescription = false
     @State private var selectedFilter: ChapterFilter = .all
     @State private var errorMessage: String?
@@ -67,6 +111,7 @@ struct EntryDetailView: View {
     /// The chapter "Continue reading" opens, also shown on the button.
     /// Rebuilt with `orderedChapters` so the body never walks relationships.
     @State private var resumeChapter: ChapterDisplay?
+    @State private var resumePosition: Int?
     @State private var hasUnreadChapters = false
     @State private var hasStartedChapters = false
     @State private var hasDownloadedChapters = false
@@ -136,96 +181,146 @@ struct EntryDetailView: View {
     }
 
     var body: some View {
-        let filtered = filteredChapters
-        let displayed = chaptersAscending ? filtered.reversed() : filtered
-        EntryDetailScrollView(
-            scrollRequest: scrollRequest,
-            onArrive: flashChapter,
-            content: VStack(spacing: 0) {
-                EntryHeaderView(
-                    transitionNamespace: chapterTransition,
-                    name: displayTitle,
-                    author: displayAuthor,
-                    artist: localEntry?.displayArtist ?? details?.artist,
-                    cover: displayCover,
-                    tappedCover: coverFlight,
-                    status: localEntry?.status ?? details?.status ?? .unknown,
-                    source: sourceName,
-                    hasStartedReading: hasStartedReading,
-                    isFinished: isFinished,
-                    continueChapterName: resumeChapter?.name,
-                    canStartReading: !allChapters.isEmpty && !isFinished,
-                    inLibrary: localEntry?.inLibrary ?? false,
-                    isAddingToLibrary: isAddingToLibrary,
-                    onContinueReading: continueReading,
-                    onToggleLibrary: toggleLibrary,
-                    onScrollToCurrent: scrollToCurrentChapter,
-                    onCopyTitle: copyTitle
-                ) {
-                    EntryActionBar(
-                        entry: localEntry,
-                        isManga: isManga,
-                        track: localEntry.flatMap { tracking.aniListTrack(for: $0) },
-                        onTracking: { showTracker = true },
-                        onAudio: { showAudioDownloads = true }
-                    )
-                }
-                .background { BookHeroAnchor() }
-                .padding(.bottom, 16)
+        entryLifecycle
+        .fileExporter(isPresented: $showEPUBExporter, document: exportDocument,
+                      contentType: .epubBook, defaultFilename: exportFilename,
+                      onCompletion: finishExport)
+        .appAlert("Couldn't export EPUB", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(exportError ?? "")
+        }
+        .modifier(BookCoverZoom(flight: coverFlight, artwork: displayCover))
+    }
 
-                if isLoading && localEntry == nil {
-                    ProgressView("Loading entry details…")
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
-                } else if let error = errorMessage {
-                    ContentUnavailableView(
-                        "Error",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(error)
-                    )
-                } else {
-                    EntryInfoSection(
-                        summary: localEntry?.displaySummary ?? details?.description,
-                        genres: displayGenres,
-                        showFullDescription: $showFullDescription
-                    )
+    private func finishExport(_ result: Result<URL, Error>) {
+        exportDocument = nil
+        if case .failure(let error) = result {
+            exportError = "Export failed: \(error.localizedDescription)"
+        }
+    }
 
-                    ChapterListView(
-                        entry: localEntry,
-                        allChapters: allChapters,
-                        chapters: displayed,
-                        totalCount: orderedChapters.count,
-                        filteredCount: filtered.count,
-                        showsChapterNumbers: !isManga,
-                        highlightedChapterID: highlightedChapterID,
-                        scanlatorSettings: scanlatorSettings,
-                        precomputedScanlators: availableScanlators,
-                        sourceKey: sourceKey,
-                        isLoading: isLoading,
-                        selection: localEntry == nil ? nil : chapterSelection,
-                        selectedFilter: $selectedFilter,
-                        searchText: $chapterSearch,
-                        fetchStatus: fetchStatus
-                    )
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                hideKeyboard()
-            }
-        )
-        .scrollDisabled(chapterSelection.isDragSelecting)
-        .chapterSelectionToolbar(
-            selection: chapterSelection, entry: localEntry,
-            ordered: displayed, allChapters: allChapters, sourceKey: sourceKey)
-        // `allChapters` is a snapshot of `ChapterDisplay` values, so a read-state
-        // change has to be rebuilt from the store before the rows can show it.
-        .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in
+    // Keep each SwiftUI modifier group independently type-checkable.
+    private var entryLifecycle: some View {
+        entrySheets
+        // The reader is a full-screen window of its own; this screen only
+        // decides which chapter to open.
+        .onChange(of: navigateToChapter) { _, chapter in
+            guard let chapter else { return }
+            openReader(chapter)
+            navigateToChapter = nil
+        }
+        .onAppear {
+            syncLocalEntry()
             refreshChapters()
         }
-        .onReceive(NotificationCenter.default.publisher(for: ChapterVisibility.didChange)) { _ in
-            refreshChapters()
+        .onChange(of: entry) { refreshChapters() }
+        // The reader is a full-screen cover, so this screen never disappears and
+        // `onAppear` does not run again. Refresh once the reader has closed and
+        // again when its closing write lands.
+        .onChange(of: readerRouter.request == nil) { _, closed in
+            if closed {
+                refreshChapters()
+                if let directory {
+                    Task { @MainActor in
+                        let pages = await directory.loadedPages()
+                        guard self.directory == directory else { return }
+                        directoryPages = pages
+                        refreshChapters()
+                    }
+                }
+            }
         }
+        .onChange(of: libraryManager.progressSaveCount) {
+            if readerRouter.request == nil { refreshChapters() }
+        }
+        .onChange(of: localEntry) { refreshChapters() }
+        // Scanlator priority changes the merge/hide result, so the ordered list
+        // has to be rebuilt — it is no longer a computed property.
+        .onChange(of: scanlatorSettings.value) { rebuildOrderedChapters() }
+        .task(id: fetchRequest) { [fetchRequest] in
+            guard let request = fetchRequest else { return }
+            await fetchDetails(request)
+        }
+        .task(id: pageRequest) { [pageRequest] in
+            guard let request = pageRequest else { return }
+            await loadChapterPage(request)
+        }
+        .onChange(of: chaptersAscending) { _, ascending in
+            chapterSelection.end()
+            localFeed = nil
+            if let feed = remoteFeed, feed.total > 0 {
+                selectChapterPage(ascending ? 0 : feed.total - 1)
+            }
+        }
+        .onChange(of: chapterSearch) { resetFeedForFilter() }
+        .onChange(of: selectedFilter) { resetFeedForFilter() }
+        .appAlert("Couldn't refresh", isPresented: Binding(
+            get: { refetchError != nil },
+            set: { if !$0 { refetchError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(refetchError ?? "")
+        }
+    }
+
+    private var entrySheets: some View {
+        entryAppearance
+        // The sheet reports the new entry; this screen closes it, and only once the
+        // sheet is gone does it ask the stack to show that entry in its place. The
+        // entry on screen is no longer in the library, so it is not worth going
+        // back to.
+        .appSheet(isPresented: $showMigrate, onDismiss: {
+            guard let newEntry = migratedInto else { return }
+            migratedInto = nil
+            if let onReplace { onReplace(newEntry) } else { dismiss() }
+        }) {
+            if let localEntry {
+                MigrateEntrySheet(entry: localEntry) { newEntry in
+                    migratedInto = newEntry
+                    showMigrate = false
+                }
+            }
+        }
+        .appSheet(isPresented: $showWebView) {
+            if let webURL { EntryWebView(url: webURL, title: displayTitle) }
+        }
+        .appSheet(isPresented: $showTracker) {
+            if let localEntry { TrackerSheet(entry: localEntry) }
+        }
+        .appSheet(isPresented: $showAudioDownloads) {
+            BookAudioDownloadsView(
+                bookId: TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath),
+                bookTitle: hasCompleteDirectory ? displayTitle : displayTitle + " (loaded chapters)",
+                sourceKey: sourceKey,
+                entryURL: bookPath,
+                chapters: (hasCompleteDirectory ? allChapters : pagedChapters).map { TTSChapterChoice($0) },
+                coverURL: displayCover,
+                // The sheet's chapter, download and range actions start where
+                // the reader is, not at the oldest chapter of a long book.
+                initialChapter: resumeChapter?.path
+            )
+            // Applied to the sheet content directly: the sheet is chained after
+            // the `.environment(\.coverTint,…)` above, so it does not inherit it.
+            .environment(\.coverTint, coverTint)
+        }
+        .appSheet(isPresented: $showCoverPicker) {
+            CoverPickerSheet(
+                title: displayTitle,
+                isNovel: !isManga,
+                currentCover: displayCover,
+                sourceCover: sourceCover,
+                onChoose: pickCover)
+                .appPresentationDetents([.medium, .large])
+        }
+    }
+
+    private var entryAppearance: some View {
+        entryScroll
         // One colour from the cover, reused for the page, the chapter card and
         // the chapter list's buttons. Recomputed only when the cover changes.
         .task(id: tintDetails ? (displayCover ?? "") : "") {
@@ -260,103 +355,141 @@ struct EntryDetailView: View {
                 AppToolbarItem(placement: .topBarTrailing) { refreshButton }
             }
         }
-        // The sheet reports the new entry; this screen closes it, and only once the
-        // sheet is gone does it ask the stack to show that entry in its place. The
-        // entry on screen is no longer in the library, so it is not worth going
-        // back to.
-        .appSheet(isPresented: $showMigrate, onDismiss: {
-            guard let newEntry = migratedInto else { return }
-            migratedInto = nil
-            if let onReplace { onReplace(newEntry) } else { dismiss() }
-        }) {
-            if let localEntry {
-                MigrateEntrySheet(entry: localEntry) { newEntry in
-                    migratedInto = newEntry
-                    showMigrate = false
+    }
+
+    private var entryScroll: some View {
+        let window = chapterWindow
+        return EntryDetailScrollView(
+            scrollRequest: scrollRequest,
+            onArrive: chapterScrollArrived,
+            content: entryContent(window: window)
+        )
+        .scrollDisabled(chapterSelection.isDragSelecting)
+        .chapterSelectionToolbar(
+            selection: chapterSelection, entry: localEntry,
+            ordered: window.rows, allChapters: allChapters, sourceKey: sourceKey,
+            selectionLimited: window.total > window.end - window.offset,
+            completeDirectory: hasCompleteDirectory)
+        // `allChapters` is a snapshot of `ChapterDisplay` values, so a read-state
+        // change has to be rebuilt from the store before the rows can show it.
+        .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in
+            refreshChapters()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ChapterVisibility.didChange)) { _ in
+            refreshChapters()
+        }
+    }
+
+    private func entryContent(window: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int)) -> some View {
+        VStack(spacing: 0) {
+            entryHeader
+
+            if isLoading && localEntry == nil && details == nil {
+                // The directory request's progress is pinned in the refresh
+                // slot; keep the placeholder stable without a second spinner.
+                Text("Loading entry details…")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+            } else {
+                if localEntry != nil || details != nil {
+                    EntryInfoSection(
+                        summary: localEntry?.displaySummary ?? details?.description,
+                        genres: displayGenres,
+                        showFullDescription: $showFullDescription
+                    )
+                }
+
+                if let error = errorMessage {
+                    ContentUnavailableView {
+                        Label("Couldn't finish loading", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        if canRefetch {
+                            Button("Retry", action: retryEntry)
+                                .disabled(fetchRequest != nil)
+                        }
+                    }
+                }
+                if errorMessage == nil || !allChapters.isEmpty {
+                    entryChapterList(window: window)
                 }
             }
         }
-        .appSheet(isPresented: $showWebView) {
-            if let webURL { EntryWebView(url: webURL, title: displayTitle) }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            hideKeyboard()
         }
-        .appSheet(isPresented: $showTracker) {
-            if let localEntry { TrackerSheet(entry: localEntry) }
-        }
-        .appSheet(isPresented: $showAudioDownloads) {
-            BookAudioDownloadsView(
-                bookId: TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath),
-                bookTitle: displayTitle,
-                sourceKey: sourceKey,
-                entryURL: bookPath,
-                chapters: allChapters.map { TTSChapterChoice($0) },
-                coverURL: displayCover,
-                // The sheet's chapter, download and range actions start where
-                // the reader is, not at the oldest chapter of a long book.
-                initialChapter: resumeChapter?.path
+    }
+
+    private var entryHeader: some View {
+        let fullDownload: ((Bool) -> Void)? = isNativePagedSource ? requestFullDownload : nil
+        return EntryHeaderView(
+            transitionNamespace: chapterTransition,
+            name: displayTitle,
+            author: displayAuthor,
+            artist: localEntry?.displayArtist ?? details?.artist,
+            cover: displayCover,
+            tappedCover: coverFlight,
+            status: localEntry?.status ?? details?.status ?? .unknown,
+            source: sourceName,
+            hasStartedReading: hasStartedReading,
+            isFinished: isFinished,
+            continueChapterName: resumeChapter?.name,
+            canStartReading: !allChapters.isEmpty && !isFinished,
+            inLibrary: localEntry?.inLibrary ?? false,
+            isAddingToLibrary: isAddingToLibrary,
+            onContinueReading: continueReading,
+            onToggleLibrary: toggleLibrary,
+            onScrollToCurrent: scrollToCurrentChapter,
+            onCopyTitle: copyTitle
+        ) {
+            EntryActionBar(
+                entry: localEntry,
+                isManga: isManga,
+                track: localEntry.flatMap { tracking.aniListTrack(for: $0) },
+                onTracking: { showTracker = true },
+                onAudio: { showAudioDownloads = true },
+                hasCompleteDirectory: hasCompleteDirectory,
+                onRequestFullDownload: fullDownload
             )
-            // Applied to the sheet content directly: the sheet is chained after
-            // the `.environment(\.coverTint,…)` above, so it does not inherit it.
-            .environment(\.coverTint, coverTint)
         }
-        .appSheet(isPresented: $showCoverPicker) {
-            CoverPickerSheet(
-                title: displayTitle,
-                isNovel: !isManga,
-                currentCover: displayCover,
-                sourceCover: sourceCover,
-                onChoose: pickCover)
-                .appPresentationDetents([.medium, .large])
-        }
-        // The reader is a full-screen window of its own; this screen only
-        // decides which chapter to open.
-        .onChange(of: navigateToChapter) { _, chapter in
-            guard let chapter else { return }
-            openReader(chapter)
-            navigateToChapter = nil
-        }
-        .onAppear {
-            syncLocalEntry()
-            refreshChapters()
-        }
-        .onChange(of: entry) { refreshChapters() }
-        // The reader is a full-screen cover, so this screen never disappears and
-        // `onAppear` does not run again. Refresh once the reader has closed and
-        // again when its closing write lands.
-        .onChange(of: readerRouter.request == nil) { _, closed in
-            if closed { refreshChapters() }
-        }
-        .onChange(of: libraryManager.progressSaveCount) {
-            if readerRouter.request == nil { refreshChapters() }
-        }
-        .onChange(of: localEntry) { refreshChapters() }
-        // Scanlator priority changes the merge/hide result, so the ordered list
-        // has to be rebuilt — it is no longer a computed property.
-        .onChange(of: scanlatorSettings.value) { rebuildOrderedChapters() }
-        .task { await fetchDetails() }
-        .appAlert("Couldn't refresh", isPresented: Binding(
-            get: { refetchError != nil },
-            set: { if !$0 { refetchError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(refetchError ?? "")
-        }
-        .fileExporter(isPresented: $showEPUBExporter, document: exportDocument,
-                      contentType: .epubBook, defaultFilename: exportFilename) { result in
-            exportDocument = nil
-            if case .failure(let error) = result {
-                exportError = "Export failed: \(error.localizedDescription)"
-            }
-        }
-        .appAlert("Couldn't export EPUB", isPresented: Binding(
-            get: { exportError != nil },
-            set: { if !$0 { exportError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(exportError ?? "")
-        }
-        .modifier(BookCoverZoom(flight: coverFlight, artwork: displayCover))
+        .background { BookHeroAnchor() }
+        .padding(.bottom, 16)
+    }
+
+    private func entryChapterList(window: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int)) -> ChapterListView {
+        let displayed = window.rows
+        return ChapterListView(
+            entry: localEntry,
+            allChapters: allChapters,
+            chapters: displayed,
+            totalCount: remoteFeed?.total ?? orderedChapters.count,
+            filteredCount: remoteFeed != nil ? displayed.count : filteredChapters.count,
+            showsChapterNumbers: !isManga,
+            highlightedChapterID: highlightedChapterID,
+            scanlatorSettings: scanlatorSettings,
+            precomputedScanlators: availableScanlators,
+            sourceKey: sourceKey,
+            isLoading: isLoading,
+            selection: localEntry == nil ? nil : chapterSelection,
+            selectedFilter: $selectedFilter,
+            searchText: $chapterSearch,
+            fetchStatus: fetchStatus,
+            directory: readerDirectory,
+            loadedCount: window.end - window.offset,
+            feedTotal: window.total,
+            hasMoreBefore: chaptersAscending ? window.offset > 0 : window.end < window.total,
+            hasMoreAfter: chaptersAscending ? window.end < window.total : window.offset > 0,
+            isPaging: pageRequest != nil,
+            pageControlsDisabled: isRefetching || fetchRequest != nil || isRefreshingChapterRows || restoringFeedAnchor,
+            searchLimitedToLoaded: remoteFeed != nil,
+            pageError: pageError,
+            onLoadMore: extendChapterFeed,
+            onVisibleRow: visibleRows.setVisible,
+            onRetryPage: retryChapterPage
+        )
     }
 
     // MARK: - Fetch status
@@ -365,10 +498,26 @@ struct EntryDetailView: View {
     private var canRefetch: Bool { sourceManager.source(forKey: sourceKey) != nil }
 
     private var lastFetched: Date? { fetchedAt ?? localEntry?.lastUpdate }
+    private var hasCompleteDirectory: Bool { localEntry?.isLocal == true || lastFetched != nil }
+    private var isNativePagedSource: Bool { (sourceManager.source(forKey: sourceKey) as? any PagedChapterSource) != nil }
+    private var readerDirectory: ChapterDirectorySession? {
+        // A complete stored book already has authoritative navigation rows.
+        localEntry != nil && hasCompleteDirectory ? nil : directory
+    }
 
     /// When the list was last fetched, shown under the chapter count.
     private var fetchStatus: String? {
+        if let progress = chapterProgress {
+            return "Loading \(progress.loaded) of \(progress.total) chapters…"
+        }
         if isRefetching { return "Refreshing…" }
+        // Partial saved rows keep the screen readable, so isLoading can be
+        // false even though the initial directory fetch is still in flight.
+        if fetchRequest?.mode == .initial || isLoading {
+            return isLoading && allChapters.isEmpty ? nil : "Loading chapters…"
+        }
+        if let latestCheckedAt { return "Latest checked \(latestCheckedAt.formatted(.relative(presentation: .named)))" }
+        if remoteFeed != nil { return "More chapters load as you scroll" }
         guard canRefetch else { return nil }
         guard let lastFetched else { return "Not fetched yet" }
         return "Updated \(lastFetched.formatted(.relative(presentation: .named)))"
@@ -384,6 +533,12 @@ struct EntryDetailView: View {
             }
             if webURL != nil {
                 webViewButton
+            }
+            if canRefetch {
+                Button { requestRefresh(mode: .all) } label: {
+                    AppMenuLabel("Refetch All", systemImage: "arrow.clockwise")
+                }
+                .disabled(fetchRequest != nil)
             }
             if canExportEPUB {
                 Button {
@@ -404,23 +559,72 @@ struct EntryDetailView: View {
         .menuOrder(.fixed)
     }
 
-    /// Refetches details and chapters. There is no pull to refresh: pulling down
-    /// dismisses this screen. It sits on the bar rather than inside `…` because
-    /// it is the one action you come back to this screen to repeat; the status
-    /// under the chapter count says "Refreshing…" and the icon becomes a
-    /// spinner while it runs.
+    /// Refresh and cancel share one slot. The view task is cancelled on departure,
+    /// and a late result cannot replace the screen's current request.
     private var refreshButton: some View {
-        Button {
-            Task { await fetchDetails(force: true) }
-        } label: {
-            if isRefetching {
-                ProgressView().controlSize(.small)
-            } else {
-                AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body)
+        // The actual request (not isLoading) tracks the directory's lifetime.
+        // Metadata or saved rows may be visible before the first batch arrives.
+        let fetchingDirectory = fetchRequest != nil
+        return Button {
+            if fetchRequest != nil { cancelFetch() }
+            else if let request = pageRequest {
+                failedPageRequest = request
+                pageError = "Loading cancelled."
+                pageRequest = nil
             }
+            else { requestRefresh() }
+        } label: {
+            AppIcon(systemName: fetchingDirectory || pageRequest != nil ? "xmark.circle" : "arrow.clockwise", size: 17, relativeTo: .body)
+                // Keep the existing toolbar symbol's layout in both states.
+                // The small cross preserves the tap-to-cancel affordance.
+                .opacity(fetchingDirectory ? 0 : 1)
+                .overlay {
+                    if fetchingDirectory {
+                        ZStack {
+                            ProgressView().controlSize(.small)
+                            AppIcon(systemName: "xmark", size: 6, relativeTo: .caption2)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
         }
-        .disabled(isRefetching)
-        .accessibilityLabel(isRefetching ? "Refreshing…" : "Refresh")
+        .accessibilityLabel(fetchingDirectory || pageRequest != nil ? "Cancel loading" : "Refresh")
+        .accessibilityValue(fetchingDirectory ? "Loading chapters" : "")
+    }
+
+    private func requestRefresh(mode: FetchMode = .latest) {
+        guard fetchRequest == nil else { return }
+        pageRequest = nil
+        failedPageRequest = nil
+        pageError = nil
+        errorMessage = nil
+        isRefetching = true
+        if lastFetched == nil && allChapters.isEmpty { isLoading = true }
+        fetchRequest = FetchRequest(mode: mode)
+    }
+
+    private func retryEntry() {
+        guard fetchRequest == nil else { return }
+        if retryFetchMode != .initial { requestRefresh(mode: retryFetchMode) }
+        else {
+            errorMessage = nil
+            isLoading = true
+            fetchRequest = FetchRequest(mode: .initial)
+        }
+    }
+
+    private func cancelFetch() {
+        retryFetchMode = fetchRequest?.mode ?? .initial
+        fetchRequest = nil
+        chapterProgress = nil
+        fullDownloadUnread = nil
+        isLoading = false
+        isRefetching = false
+        if lastFetched == nil && allChapters.isEmpty {
+            errorMessage = "Loading cancelled. Tap Retry to try again."
+        }
     }
 
     private var coverButton: some View {
@@ -518,7 +722,10 @@ struct EntryDetailView: View {
     }
 
     private func refreshChapters() {
+        let generation = UUID()
+        chapterRefreshID = generation
         if let localEntry {
+            isRefreshingChapterRows = true
             let entryURL = localEntry.url
             let entrySourceKey = localEntry.sourceKey
             let entryKind = localEntry.kind
@@ -570,13 +777,16 @@ struct EntryDetailView: View {
                     }
                     let lastOpenedPath = (try? context.fetch(lastOpened))?.first?.chapterURL
                     await MainActor.run {
+                        guard self.chapterRefreshID == generation, self.bookPath == entryURL else { return }
                         self.allChapters = mapped
                         self.lastOpenedPath = lastOpenedPath
                         self.rebuildOrderedChapters()
+                        self.finishChapterRowRefresh()
                     }
                 } catch {
                     print("⚠️ Failed to fetch chapters on background context: \(error)")
                     await MainActor.run {
+                        guard self.chapterRefreshID == generation, self.bookPath == entryURL else { return }
                         let mapped = localEntry.chapters.map {
                             ChapterDisplay(chapter: $0, sourceKey: entrySourceKey,
                                            entryURL: entryURL, kind: entryKind,
@@ -584,22 +794,56 @@ struct EntryDetailView: View {
                         }
                         self.allChapters = ChapterOrder.oldestFirst(mapped)
                         self.rebuildOrderedChapters()
+                        self.finishChapterRowRefresh()
                     }
                 }
             }
         } else {
             let kind = localEntry?.kind ?? sourceEntry?.kind ?? .novel
-            let mapped = sourceChapters.enumerated().map {
-                ChapterDisplay(
-                    sourceChapter: $1,
-                    position: $0,
-                    sourceKey: sourceKey,
-                    entryURL: sourceEntry?.url,
-                    kind: kind
-                )
+            let mapped: [ChapterDisplay]
+            if remoteFeed != nil {
+                mapped = directoryPages.flatMap { page in
+                    page.chapters.enumerated().map {
+                        ChapterDisplay(sourceChapter: $1, position: page.offset + $0,
+                                       sourceKey: sourceKey, entryURL: sourceEntry?.url, kind: kind)
+                    }
+                }
+            } else {
+                mapped = sourceChapters.enumerated().map {
+                    ChapterDisplay(sourceChapter: $1, position: $0,
+                                   sourceKey: sourceKey, entryURL: sourceEntry?.url, kind: kind)
+                }
             }
             self.allChapters = mapped
             rebuildOrderedChapters()
+            finishChapterRowRefresh()
+        }
+    }
+
+    private func finishChapterRowRefresh() {
+        isRefreshingChapterRows = false
+        if let pendingChapterScroll {
+            self.pendingChapterScroll = nil
+            scrollRequest = pendingChapterScroll
+        }
+    }
+
+    private func requestChapterScroll(_ request: ChapterScrollRequest) {
+        restoringFeedAnchor = request.preserveAnchor
+        if isRefreshingChapterRows {
+            pendingChapterScroll = request
+        } else {
+            pendingChapterScroll = nil
+            scrollRequest = request
+        }
+    }
+
+    private func chapterScrollArrived(_ id: String) {
+        guard scrollRequest?.id == id else { return }
+        if restoringFeedAnchor {
+            restoringFeedAnchor = false
+        } else if scrollRequest?.preserveAnchor != true {
+            flashChapter(id)
         }
     }
 
@@ -622,11 +866,24 @@ struct EntryDetailView: View {
         // would not be the other.
         let oldestFirst = ChapterOrder.oldestFirst(base)
         orderedChapters = ChapterOrder.newestFirst(base)
-        resumeChapter = ChapterOrder.resume(
-            oldestFirst: oldestFirst,
-            lastOpenedPath: lastOpenedPath,
-            isUnread: \.unread
-        )
+        if let page = remoteFeed, !hasCompleteDirectory {
+            // Use the same sparse target for the hero, tap and hold. A gap is
+            // unread/unknown, never permission to jump to a cached later title.
+            let byPosition = Dictionary(oldestFirst.map { ($0.position, $0) }, uniquingKeysWith: { first, _ in first })
+            let last = lastOpenedPath.flatMap { path in oldestFirst.first(where: { $0.path == path }) }
+            var position = (last?.position ?? oldestFirst.last(where: { !$0.unread })?.position ?? -1) + 1
+            if let last, last.unread { position = last.position }
+            while position < page.total, byPosition[position]?.unread == false { position += 1 }
+            if position >= page.total {
+                position = 0
+                while position < page.total, byPosition[position]?.unread == false { position += 1 }
+            }
+            resumePosition = position < page.total ? position : nil
+            resumeChapter = resumePosition.flatMap { byPosition[$0] }
+        } else {
+            resumeChapter = ChapterOrder.resume(oldestFirst: oldestFirst, lastOpenedPath: lastOpenedPath, isUnread: \.unread)
+            resumePosition = resumeChapter?.position
+        }
         var unread = false
         var downloaded = false
         for chapter in orderedChapters {
@@ -668,11 +925,193 @@ struct EntryDetailView: View {
         contentKind == .manga
     }
 
-    /// `orderedChapters` is newest-first; the oldest-first option flips only
-    /// what it hands to the screen. Every chapter is listed, for both kinds.
-    private var pagedChapters: [ChapterDisplay] {
-        let list = filteredChapters
-        return chaptersAscending ? list.reversed() : list
+    /// Native feed positions are source ordinals. Complete/local feeds use
+    /// indices in the filtered order (including any scanlator rules).
+    private var feedFilterKey: String { selectedFilter.rawValue + "\u{0}" + chapterSearch }
+
+    private func resetFeedForFilter() {
+        if localFeedFilterKey != feedFilterKey { localFeed = nil }
+        chapterSelection.end()
+    }
+
+    private var feedSpan: ChapterFeedSpan {
+        if let remoteFeed { return remoteFeed }
+        let total = filteredChapters.count
+        guard total > 0 else { return ChapterFeedSpan(range: 0..<0, total: 0) }
+        if let localFeed, localFeedFilterKey == feedFilterKey, !localFeed.range.isEmpty {
+            return localFeed.resizedForLocalTotal(total)
+        }
+        let count = min(total, SourceChapterPage.maximumCount)
+        return ChapterFeedSpan(range: chaptersAscending ? 0..<count : total - count..<total, total: total)
+    }
+
+    private var chapterWindow: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int) {
+        let span = feedSpan
+        let rows: [ChapterDisplay]
+        if remoteFeed != nil {
+            // Disjoint cached pages remain available for resume/reader only;
+            // never make them appear adjacent in the active scrolling feed.
+            let paths = Set(directoryPages.filter {
+                $0.offset < span.range.upperBound && $0.end > span.range.lowerBound
+            }.flatMap { page in
+                page.chapters.enumerated().compactMap {
+                    span.contains(page.offset + $0.offset) ? $0.element.url : nil
+                }
+            })
+            rows = filteredChapters.filter { paths.contains($0.path) }
+        } else {
+            let oldest = ChapterOrder.oldestFirst(filteredChapters)
+            rows = Array(oldest[span.range])
+        }
+        return (ChapterOrder.display(rows, ascending: chaptersAscending),
+                span.range.lowerBound, span.range.upperBound, span.total)
+    }
+
+    private var pagedChapters: [ChapterDisplay] { chapterWindow.rows }
+
+    private func extendChapterFeed(_ before: Bool) {
+        guard fetchRequest == nil, pageRequest == nil, pageError == nil,
+              !isRefreshingChapterRows, !restoringFeedAnchor else { return }
+        var span = feedSpan
+        guard let position = before ? span.previousPosition(ascending: chaptersAscending)
+                                    : span.nextPosition(ascending: chaptersAscending) else { return }
+        let anchor = before ? pagedChapters.first?.id : nil
+        if remoteFeed != nil {
+            pageRequest = PageRequest(position: position, extensionMode: before ? .prepend : .append, anchorID: anchor)
+        } else {
+            let count = SourceChapterPage.maximumCount
+            let range = position < span.range.lowerBound
+                ? max(0, span.range.lowerBound - count)..<span.range.lowerBound
+                : span.range.upperBound..<min(span.total, span.range.upperBound + count)
+            guard span.include(range) else { return }
+            localFeed = span
+            localFeedFilterKey = feedFilterKey
+            if let anchor { requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true)) }
+        }
+    }
+
+    private func selectChapterPage(_ position: Int, readAfter: Bool = false, scrollAfter: Bool = false) {
+        guard fetchRequest?.force != true else { return }
+        if !readAfter { chapterSelection.end() }
+        pageError = nil
+        failedPageRequest = nil
+        if remoteFeed != nil {
+            pageRequest = PageRequest(position: position, extensionMode: readAfter ? .reader : .reset,
+                                      readAfter: readAfter, scrollAfter: scrollAfter)
+        } else if position >= 0 {
+            let total = filteredChapters.count
+            guard position < total else { return }
+            let count = min(total, SourceChapterPage.maximumCount)
+            let lower = min(max(0, position - count / 2), total - count)
+            localFeed = ChapterFeedSpan(range: lower..<lower + count, total: total)
+            localFeedFilterKey = feedFilterKey
+        }
+    }
+
+    private func retryChapterPage() {
+        guard let failed = failedPageRequest, pageRequest == nil, fetchRequest == nil else { return }
+        pageError = nil
+        failedPageRequest = nil
+        pageRequest = PageRequest(position: failed.position, extensionMode: failed.extensionMode,
+                                  readAfter: failed.readAfter, scrollAfter: failed.scrollAfter,
+                                  anchorID: failed.anchorID)
+    }
+
+    private func loadChapterPage(_ request: PageRequest) async {
+        guard let directory, pageRequest == request, !Task.isCancelled else { return }
+        defer {
+            if pageRequest == request && !Task.isCancelled { pageRequest = nil }
+        }
+        do {
+            let page = try await directory.page(containing: request.position)
+            let metadata = await directory.detailSnapshot() ?? details ?? directory.entry
+            try await installDirectoryPage(page, metadata: metadata, session: directory, requestID: request.id,
+                                           extensionMode: request.extensionMode)
+            guard !Task.isCancelled, pageRequest == request else { return }
+            if request.readAfter || request.scrollAfter, page.contains(request.position) {
+                let value = page.chapters[request.position - page.offset]
+                let row = ChapterDisplay(sourceChapter: value, position: request.position,
+                                         sourceKey: sourceKey, entryURL: bookPath, kind: contentKind)
+                if request.readAfter { openReader(row) }
+                if request.scrollAfter { requestChapterScroll(ChapterScrollRequest(id: row.id)) }
+            } else if let anchor = request.anchorID {
+                requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true))
+            }
+        } catch {
+            guard !Task.isCancelled, pageRequest == request else { return }
+            pageError = error.localizedDescription
+            failedPageRequest = request
+        }
+    }
+
+    private func requestIsCurrent(_ id: UUID, session: ChapterDirectorySession) -> Bool {
+        !Task.isCancelled && directory == session && (fetchRequest?.id == id || pageRequest?.id == id)
+    }
+
+    private func installDirectoryPage(_ page: SourceChapterPage, metadata: SourceEntry,
+                                      session: ChapterDirectorySession, requestID: UUID,
+                                      extensionMode: FeedExtension = .reset) async throws {
+        let complete = await session.completeSnapshot()
+        let pages = await session.loadedPages()
+        guard requestIsCurrent(requestID, session: session) else { throw CancellationError() }
+        var span = remoteFeed ?? ChapterFeedSpan(page: page)
+        switch extensionMode {
+        case .reset: span = ChapterFeedSpan(page: page)
+        case .append, .prepend:
+            guard span.include(page) else { throw SourceError.parseFailed("Chapter list changed. Refresh to retry.") }
+        case .reader: break // independent cached page; no gap in the visible feed
+        }
+
+        if let localEntry {
+            let merger = LibraryUpdateMerger(container: modelContext.container)
+            if let complete {
+                try await merger.updateOne(id: localEntry.persistentModelID, details: metadata,
+                                           chapters: complete, isPagedDirectory: isNativePagedSource)
+            } else {
+                try await merger.updatePage(id: localEntry.persistentModelID, details: metadata, page: page)
+            }
+        }
+        guard requestIsCurrent(requestID, session: session) else { throw CancellationError() }
+        details = metadata
+        directoryPages = pages
+        if let complete {
+            sourceChapters = complete
+            fetchedAt = .now
+            // Finish a native feed without collapsing its already visible rows.
+            // For a one-shot source, show a bounded initial local feed.
+            if remoteFeed != nil {
+                let visible = span.range.count
+                let total = complete.count
+                let lower = min(span.range.lowerBound, total - min(visible, total))
+                localFeed = ChapterFeedSpan(range: lower..<min(total, span.range.upperBound), total: total)
+                localFeedFilterKey = feedFilterKey
+            } else {
+                localFeed = nil
+            }
+            remoteFeed = nil
+        } else {
+            remoteFeed = span
+        }
+        refreshChapters()
+    }
+
+    private func requestFullDownload(_ unread: Bool) {
+        // An explicit all-download asks the paged source for an authoritative
+        // set, not a cache that may include chapters removed by the provider.
+        if fetchRequest != nil { cancelFetch() }
+        pageRequest = nil
+        fullDownloadUnread = unread
+        requestRefresh(mode: .all)
+    }
+
+    private func enqueueCompleteDownload(unread: Bool, chapters source: [SourceChapter]) throws {
+        let url = bookPath, key = sourceKey
+        let descriptor = FetchDescriptor<Chapter>(predicate: #Predicate {
+            $0.entry?.url == url && $0.entry?.sourceKey == key && !$0.hidden
+        })
+        let allowed = Set(source.map(\.url))
+        let chapters = try ModelContext(modelContext.container).fetch(descriptor).filter { allowed.contains($0.url) && (!unread || !$0.read) }
+        ChapterDownloadManager.shared.enqueue(ChapterOrder.oldestFirst(chapters))
     }
 
     // MARK: - Display Helpers
@@ -756,7 +1195,7 @@ struct EntryDetailView: View {
 
     /// Every visible chapter is read, so the hero button is disabled and says so.
     private var isFinished: Bool {
-        localEntry != nil && !orderedChapters.isEmpty && !hasUnreadChapters
+        hasCompleteDirectory && localEntry != nil && !orderedChapters.isEmpty && !hasUnreadChapters
     }
 
     private var hasStartedReading: Bool {
@@ -823,74 +1262,193 @@ struct EntryDetailView: View {
     /// the user decides, with Refresh. A fetch happens on its own only when
     /// there is nothing to show yet (a browse result, or a library entry that
     /// was never fetched). `force` is the Refresh button.
-    private func fetchDetails(force: Bool = false) async {
+    private func fetchDetails(_ request: FetchRequest) async {
+        guard fetchRequest == request, !Task.isCancelled else { return }
+        let force = request.force
+        defer {
+            if fetchRequest == request {
+                isLoading = false
+                isRefetching = false
+                chapterProgress = nil
+                fullDownloadUnread = nil
+                // A cancelled view task may be restarted on appearance. An
+                // explicit cancel or retry already replaced the request.
+                if !Task.isCancelled { fetchRequest = nil }
+            }
+        }
+
         syncLocalEntry()
         refreshChapters()
 
-        if !force, let stored = localEntry, stored.lastUpdate != nil {
-            isLoading = false
-            return
-        }
+        if !force, let stored = localEntry, stored.lastUpdate != nil { return }
+        // Metadata can now be visible before the complete index. Only a full
+        // fetch (or saved entry) is grounds for skipping this request.
+        guard force || fetchedAt == nil else { return }
 
-        // `CatalogSource` covers both kinds: details and the chapter list are
-        // shared, only the reader differs.
-        guard force || details == nil else {
-            isLoading = false
-            return
-        }
-        // No source is normal: a local import has none and still opens from the
-        // store. Only a bare link has nothing to show, so only it gets an error.
         guard let source = sourceManager.source(forKey: sourceKey) else {
-            isLoading = false
             if localEntry == nil, details == nil {
                 errorMessage = "This link is for a source this version doesn't have."
             }
             return
         }
-        if force {
-            guard !isRefetching else { return }
-            isRefetching = true
-        }
-        defer { isRefetching = false }
 
         let url = localEntry?.url ?? sourceEntry?.url ?? ""
-        guard !url.isEmpty else {
-            isLoading = false
-            return
-        }
+        guard !url.isEmpty else { return }
+        let hadCompleteFetch = lastFetched != nil
+        isLoading = !hadCompleteFetch && allChapters.isEmpty
+        isRefetching = force
+        errorMessage = nil
+        chapterProgress = nil
 
         do {
             let entry = localEntry.map(Self.sourceEntry(from:))
                 ?? sourceEntry
                 ?? SourceEntry(sourceKey: sourceKey, kind: .novel, url: url, title: "")
-            // Two independent requests: run them together so the screen is not
-            // waiting on two round trips in series.
-            async let pendingDetails = source.details(entry)
-            async let pendingChapters = source.chapters(entry)
-            let fetchedDetails = try await pendingDetails
-            let chapters = try await pendingChapters
+            if request.mode == .initial {
+                let session = ChapterDirectorySession(source: source, entry: entry)
+                let initial = try await session.open(newestFirst: !chaptersAscending, onDetails: { metadata in
+                    guard !Task.isCancelled, self.fetchRequest == request else { return }
+                    if self.localEntry == nil { self.details = metadata }
+                })
+                guard !Task.isCancelled, fetchRequest == request else { return }
+                let target = chaptersAscending ? 0 : max(0, initial.page.total - 1)
+                let visible = initial.page.total == 0 || initial.page.contains(target)
+                    ? initial.page : try await session.page(containing: target)
+                guard !Task.isCancelled, fetchRequest == request else { return }
+                directory = session
+                try await installDirectoryPage(visible, metadata: initial.details, session: session, requestID: request.id)
+                return
+            }
+            if request.mode == .latest, source is any PagedChapterSource {
+                try await refreshLatest(source: source, entry: entry, request: request)
+                return
+            }
+
+            let result = try await source.fetchEntry(entry, onDetails: { metadata in
+                guard !Task.isCancelled, self.fetchRequest == request else { return }
+                // Browse can immediately show title, author, cover and synopsis;
+                // a saved book still commits metadata + TOC atomically.
+                if self.localEntry == nil { self.details = metadata }
+            }, onChapterProgress: { loaded, total in
+                guard !Task.isCancelled, self.fetchRequest == request else { return }
+                self.chapterProgress = (loaded, total)
+            })
+            guard !Task.isCancelled, fetchRequest == request else { return }
 
             if let localEntry {
-                // This is a single-book commit, not a batched library update.
-                // Publish fresh UI data only after the off-main save succeeds;
-                // the existing catch below keeps failed refreshes retryable.
                 let merger = LibraryUpdateMerger(container: modelContext.container)
-                try await merger.updateOne(id: localEntry.persistentModelID, details: fetchedDetails, chapters: chapters)
+                try await merger.updateOne(id: localEntry.persistentModelID,
+                                           details: result.details, chapters: result.chapters,
+                                           isPagedDirectory: isNativePagedSource)
             }
-            details = fetchedDetails
-            // The boundary: a source may list newest-first, sourceOrder may not.
-            sourceChapters = ChapterOrder.normalized(chapters)
+            guard !Task.isCancelled, fetchRequest == request else { return }
+
+            details = result.details
+            // Only complete chapter lists reach this boundary or the store.
+            let session = ChapterDirectorySession(source: source, entry: entry, details: result.details,
+                                                  chapters: result.chapters, newestFirst: !chaptersAscending)
+            sourceChapters = await session.completeSnapshot() ?? []
+            directory = localEntry == nil ? session : nil
+            remoteFeed = nil
+            directoryPages = []
+            localFeed = nil
+            latestCheckedAt = nil
             fetchedAt = .now
-            isLoading = false
             refreshChapters()
+            if let unread = fullDownloadUnread {
+                fullDownloadUnread = nil
+                try enqueueCompleteDownload(unread: unread, chapters: result.chapters)
+            }
         } catch {
-            if force {
+            guard !Task.isCancelled, fetchRequest == request else { return }
+            if force && hadCompleteFetch {
                 refetchError = error.localizedDescription
             } else {
+                retryFetchMode = request.mode
                 errorMessage = error.localizedDescription
             }
-            isLoading = false
         }
+    }
+
+    /// Normal refresh checks a fresh latest window, with at most one adjacent
+    /// predecessor to validate overlap with a saved authoritative tail.
+    /// Refetch All is the only explicit exhaustive request.
+    private func refreshLatest(source: any CatalogSource, entry: SourceEntry,
+                               request: FetchRequest) async throws {
+        let baseline = localEntry?.lastUpdate
+        let tail = allChapters.map(\.position).max()
+        let session = ChapterDirectorySession(source: source, entry: entry)
+        let latest = try await session.open(newestFirst: true, onDetails: { _ in })
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+
+        var observationPages = [latest.page]
+        if localEntry != nil, let tail, latest.page.offset > tail, latest.page.offset > 0 {
+            let predecessor = try await session.page(containing: latest.page.offset - 1)
+            observationPages.insert(predecessor, at: 0)
+        }
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+
+        if let localEntry {
+            let previousSpan = remoteFeed == nil ? feedSpan : nil
+            let previousFilter = feedFilterKey
+            let previousAscending = chaptersAscending
+            let displayed = pagedChapters
+            // At the very top (or with the hero still visible), expose new
+            // arrivals naturally. Deeper in the feed, retain the visible row.
+            let firstVisible = displayed.first(where: { visibleRows.ids.contains($0.id) })?.id
+            let anchor = firstVisible == displayed.first?.id ? nil : firstVisible
+            let merger = LibraryUpdateMerger(container: modelContext.container)
+            let observed = try await merger.observeLatest(id: localEntry.persistentModelID,
+                details: latest.details, pages: observationPages, expectedLastUpdate: baseline)
+            guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+            switch observed {
+            case .needsReconciliation:
+                refetchError = "The source chapter list changed. Use Refetch All to reconcile the complete directory."
+                return
+            case .unchanged, .appended:
+                // The saved full directory remains authoritative and the reader
+                // can navigate it offline. No fresh sparse feed replaces it.
+                directory = nil
+                directoryPages = []
+                remoteFeed = nil
+                details = latest.details
+                let presentationUnchanged = previousFilter == feedFilterKey && previousAscending == chaptersAscending
+                if presentationUnchanged, let previousSpan, !previousSpan.range.isEmpty {
+                    localFeed = previousSpan
+                    localFeedFilterKey = previousFilter
+                }
+                latestCheckedAt = .now
+                refreshChapters()
+                if case .appended = observed, presentationUnchanged, !chaptersAscending,
+                   let anchor, previousSpan != nil {
+                    requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true))
+                }
+                return
+            case .partial:
+                break
+            }
+        }
+
+        // Browse or saved partial: restart a validated contiguous feed at the
+        // requested sort edge, never mix old ordinals with a fresh revision.
+        let visible = chaptersAscending && latest.page.offset > 0
+            ? try await session.page(containing: 0) : latest.page
+        let pages = await session.loadedPages()
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+        if let localEntry, !observationPages.contains(visible) {
+            try await LibraryUpdateMerger(container: modelContext.container)
+                .updatePage(id: localEntry.persistentModelID, details: latest.details, page: visible)
+        }
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+        directory = session
+        directoryPages = pages
+        remoteFeed = ChapterFeedSpan(page: visible)
+        localFeed = nil
+        sourceChapters = []
+        fetchedAt = nil
+        details = latest.details
+        latestCheckedAt = .now
+        refreshChapters()
     }
 
     /// A stored entry has to be re-expressed as a source value to be refetched.
@@ -933,9 +1491,30 @@ struct EntryDetailView: View {
         isAddingToLibrary = true
         let container = modelContext.container
         let chapters = sourceChapters
+        let previousFetch = fetchedAt
         Task { @MainActor in
             // Inserting every chapter is off the main actor; only the id comes back.
-            let id = await LibraryUpdateMerger(container: container).add(entry: seed, chapters: chapters)
+            let merger = LibraryUpdateMerger(container: container)
+            let id: PersistentIdentifier
+            do {
+                if let directory, let available = await directory.completeSnapshot() {
+                    if isNativePagedSource {
+                        id = try await merger.add(entry: seed, chapters: available, isPagedDirectory: true)
+                    } else {
+                        id = await merger.add(entry: seed, chapters: available)
+                    }
+                } else if let directory {
+                    id = try await merger.add(entry: seed, pages: await directory.loadedPages())
+                } else if isNativePagedSource && fetchedAt != nil {
+                    id = try await merger.add(entry: seed, chapters: chapters, isPagedDirectory: true)
+                } else {
+                    id = await merger.add(entry: seed, chapters: chapters)
+                }
+            } catch {
+                isAddingToLibrary = false
+                refetchError = error.localizedDescription
+                return
+            }
             guard let added = modelContext.model(for: id) as? Entry else {
                 isAddingToLibrary = false
                 return
@@ -952,6 +1531,29 @@ struct EntryDetailView: View {
                 localEntry = added
                 isAddingToLibrary = false
             }
+            if let directory, remoteFeed != nil {
+                do {
+                    let pages = await directory.loadedPages()
+                    for page in pages {
+                        try await merger.updatePage(id: added.persistentModelID, details: details, page: page)
+                    }
+                    refreshChapters()
+                } catch {
+                    refetchError = error.localizedDescription
+                }
+            } else if let fresh = details, let fetchedAt, fetchedAt != previousFetch,
+               fresh != seed || sourceChapters != chapters {
+                // The fetch may have finished while the browse entry was being
+                // added. Reconcile only the complete snapshot; never seed an
+                // interrupted index as a library's authoritative chapter list.
+                do {
+                    try await LibraryUpdateMerger(container: container).updateOne(
+                        id: added.persistentModelID, details: fresh, chapters: sourceChapters, isPagedDirectory: isNativePagedSource)
+                    refreshChapters()
+                } catch {
+                    refetchError = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -960,25 +1562,45 @@ struct EntryDetailView: View {
             chapter,
             sourceKey: sourceKey,
             entryURL: localEntry?.url ?? sourceEntry?.url,
-            kind: localEntry?.kind ?? sourceEntry?.kind ?? .novel
+            kind: localEntry?.kind ?? sourceEntry?.kind ?? .novel,
+            directory: readerDirectory, chapterPosition: readerDirectory == nil ? nil : chapter.position
         )
     }
 
     private func continueReading() {
-        if let resumeChapter { navigateToChapter = resumeChapter }
+        if remoteFeed != nil, !hasCompleteDirectory {
+            if let resumeChapter { openReader(resumeChapter) }
+            else if let resumePosition { selectChapterPage(resumePosition, readAfter: true) }
+        } else if let resumeChapter {
+            navigateToChapter = resumeChapter
+        }
     }
 
     /// Hold on "Continue reading": scroll the list to the chapter it would open.
     /// A filter or search that hides that chapter is cleared first, or there
     /// would be no row to scroll to.
     private func scrollToCurrentChapter() {
-        guard let resumeChapter else { return }
         hideKeyboard()
+        guard let resumeChapter else {
+            if let resumePosition, remoteFeed != nil {
+                selectedFilter = .all
+                chapterSearch = ""
+                selectChapterPage(resumePosition, scrollAfter: true)
+            }
+            return
+        }
         if !pagedChapters.contains(where: { $0.id == resumeChapter.id }) {
             selectedFilter = .all
             chapterSearch = ""
         }
-        scrollRequest = ChapterScrollRequest(id: resumeChapter.id)
+        if remoteFeed == nil {
+            let oldest = ChapterOrder.oldestFirst(filteredChapters)
+            if let index = oldest.firstIndex(where: { $0.id == resumeChapter.id }), !feedSpan.contains(index) { selectChapterPage(index) }
+        } else if let page = remoteFeed, !page.contains(resumeChapter.position) {
+            selectChapterPage(resumeChapter.position, scrollAfter: true)
+            return
+        }
+        requestChapterScroll(ChapterScrollRequest(id: resumeChapter.id))
     }
 
     /// Light the row the scroll landed on, then let it fade, so the eye finds it.
@@ -1006,6 +1628,7 @@ enum ChapterFilter: String, CaseIterable, Identifiable {
 struct ChapterScrollRequest: Equatable {
     let id: String
     let token = UUID()
+    var preserveAnchor = false
 }
 
 /// A performance-optimized ScrollView wrapper that isolates scroll offset tracking
@@ -1026,17 +1649,23 @@ struct EntryDetailScrollView<Content: View>: View {
                 transaction.scrollContentOffsetAdjustmentBehavior = .disabled
             }
             .scrollDismissesKeyboard(.immediately)
-            .onChange(of: scrollRequest) { _, request in
-                guard let request else { return }
-                // A cleared filter rebuilds the rows first; scroll once they exist.
-                Task { @MainActor in
+            .task(id: scrollRequest?.token) {
+                guard let request = scrollRequest else { return }
+                // The rows have been installed before scrolling; let SwiftUI
+                // settle their identities. A newer request cancels this task.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                if request.preserveAnchor {
+                    proxy.scrollTo(request.id, anchor: .top)
                     await Task.yield()
+                } else {
                     withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
                         proxy.scrollTo(request.id, anchor: .center)
                     }
                     try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 350))
-                    onArrive(request.id)
                 }
+                guard !Task.isCancelled else { return }
+                onArrive(request.id)
             }
         }
         .ignoresSafeArea(edges: .top)

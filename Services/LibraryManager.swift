@@ -25,6 +25,7 @@ struct UpdateResult: Sendable {
     let details: SourceEntry?
     let chapters: [SourceChapter]
     let error: String?
+    var isPagedDirectory = false
 }
 
 /// Merges fetched source details and chapter lists into the persistent store
@@ -51,6 +52,22 @@ actor LibraryUpdateMerger {
 
     func merge(_ result: UpdateResult) -> Outcome {
         if let details = result.details, result.error == nil {
+            // A completed paged directory must commit atomically against reader
+            // and detail-page saves, not sit uncommitted in a later bulk batch.
+            if result.isPagedDirectory {
+                do {
+                    let sync = try ChapterSourceSync.saveOne(id: result.job.id, details: details,
+                                                            chapters: result.chapters, context: context,
+                                                            isPagedDirectory: true)
+                    saved.commit([.init(id: result.job.id, title: result.job.title, source: result.job.sourceName,
+                                        newChapterCount: sync.newChapterCount)], save: {}, rollback: {})
+                    return Outcome(id: result.job.id, title: result.job.title, sourceName: result.job.sourceName,
+                                   error: nil, merged: true)
+                } catch {
+                    return Outcome(id: result.job.id, title: result.job.title, sourceName: result.job.sourceName,
+                                   error: error.localizedDescription, merged: false)
+                }
+            }
             guard let entry = context.model(for: result.job.id) as? Entry else {
                 return Outcome(id: result.job.id, title: result.job.title,
                                sourceName: result.job.sourceName,
@@ -76,17 +93,54 @@ actor LibraryUpdateMerger {
     }
 
     /// A detail refresh commits just this book and reports a missing entry or failed save to the existing alert.
-    func updateOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter]) throws {
-        let result = try ChapterSourceSync.saveOne(id: id, details: details, chapters: chapters, context: context)
+    func updateOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
+                   isPagedDirectory: Bool = false) throws {
+        let result = try ChapterSourceSync.saveOne(id: id, details: details, chapters: chapters, context: context,
+                                                   isPagedDirectory: isPagedDirectory)
         if !result.isNoOp { LibraryChapterCounts.notify([id]) }
+    }
+
+    func updatePage(id: PersistentIdentifier, details: SourceEntry? = nil, page: SourceChapterPage) throws {
+        let result = try ChapterSourceSync.savePage(id: id, details: details, page: page, context: context)
+        if !result.isNoOp { LibraryChapterCounts.notify([id]) }
+    }
+
+    func observeLatest(id: PersistentIdentifier, details: SourceEntry, pages: [SourceChapterPage],
+                       expectedLastUpdate: Date?) throws -> LatestChapterObservation {
+        let result = try ChapterSourceSync.observeLatest(id: id, details: details, pages: pages,
+                                                         expectedLastUpdate: expectedLastUpdate, context: context)
+        if result != .needsReconciliation { LibraryChapterCounts.notify([id]) }
+        return result
     }
 
     /// Add an entry with its chapters on this actor's context. Inserting a few
     /// thousand chapters and saving them is too much for the main thread; the
     /// caller gets the id back and resolves it on its own context.
     func add(entry: SourceEntry, chapters: [SourceChapter]) -> PersistentIdentifier {
-        let added = LibraryManager.addToLibrary(entry: entry, chapters: chapters, context: context)
-        return added.persistentModelID
+        LibraryManager.addToLibrary(entry: entry, chapters: chapters, context: context).persistentModelID
+    }
+
+    func add(entry: SourceEntry, chapters: [SourceChapter], isPagedDirectory: Bool) throws -> PersistentIdentifier {
+        guard isPagedDirectory else { return add(entry: entry, chapters: chapters) }
+        let id = try ChapterSourceSync.withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            return try LibraryManager.addCompleteDirectory(entry: entry, chapters: chapters, context: fresh).persistentModelID
+        }
+        LibraryChapterCounts.notify([id])
+        return id
+    }
+
+    /// A browse or reader session may have loaded just a few pages. Save those
+    /// pages together without implying that the rest of the directory vanished.
+    func add(entry: SourceEntry, pages: [SourceChapterPage]) throws -> PersistentIdentifier {
+        let id = try ChapterSourceSync.withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            return try LibraryManager.addToLibrary(entry: entry, pages: pages, context: fresh).persistentModelID
+        }
+        LibraryChapterCounts.notify([id])
+        return id
     }
 
     /// Roll back failed batches so a later save cannot silently retry them.
@@ -202,13 +256,7 @@ final class LibraryManager {
         chapters: [SourceChapter],
         context: ModelContext
     ) -> Entry {
-        let sourceKey = sourceEntry.sourceKey
-        let url = sourceEntry.url
-        let predicate = #Predicate<Entry> { $0.sourceKey == sourceKey && $0.url == url }
-        var descriptor = FetchDescriptor(predicate: predicate)
-        descriptor.fetchLimit = 1
-
-        if let existing = try? context.fetch(descriptor).first {
+        if let existing = try? storedEntry(for: sourceEntry, context: context) {
             existing.inLibrary = true
             if existing.chapters.isEmpty {
                 Self.insertChapters(chapters, into: existing, context: context)
@@ -218,12 +266,67 @@ final class LibraryManager {
             return existing
         }
 
-        let entry = Entry(
-            kind: sourceEntry.kind,
-            sourceKey: sourceEntry.sourceKey,
-            url: sourceEntry.url,
-            title: sourceEntry.title
-        )
+        let entry = makeLibraryEntry(sourceEntry, context: context)
+        Self.insertChapters(chapters, into: entry, context: context)
+        if !chapters.isEmpty { entry.lastUpdate = .now }
+        try? context.save()
+        return entry
+    }
+
+    /// Complete paged directory add: the first full directory is a baseline even
+    /// when empty. Never report an add that failed its durable save.
+    nonisolated static func addCompleteDirectory(
+        entry sourceEntry: SourceEntry, chapters: [SourceChapter], context: ModelContext
+    ) throws -> Entry {
+        try ChapterSourceSync.validateComplete(chapters)
+        let entry = try storedEntry(for: sourceEntry, context: context)
+            ?? makeLibraryEntry(sourceEntry, context: context)
+        entry.inLibrary = true
+        _ = ChapterSourceSync.apply(details: sourceEntry, chapters: chapters, into: entry,
+                                    context: context, isPagedDirectory: true)
+        do {
+            try context.save()
+            return entry
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    /// Partial directory add: failure is reported and rolled back as one save.
+    @discardableResult
+    nonisolated static func addToLibrary(
+        entry sourceEntry: SourceEntry,
+        pages: [SourceChapterPage],
+        context: ModelContext
+    ) throws -> Entry {
+        try ChapterSourceSync.validate(pages)
+        let entry = try storedEntry(for: sourceEntry, context: context)
+            ?? makeLibraryEntry(sourceEntry, context: context)
+        entry.inLibrary = true
+        do {
+            for page in pages {
+                try ChapterSourceSync.applyPage(details: sourceEntry, page: page, into: entry, context: context)
+            }
+            try context.save()
+            return entry
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    nonisolated private static func storedEntry(for sourceEntry: SourceEntry, context: ModelContext) throws -> Entry? {
+        let sourceKey = sourceEntry.sourceKey, url = sourceEntry.url
+        let predicate = #Predicate<Entry> { $0.sourceKey == sourceKey && $0.url == url }
+        var descriptor = FetchDescriptor(predicate: predicate)
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    nonisolated private static func makeLibraryEntry(_ sourceEntry: SourceEntry, context: ModelContext) -> Entry {
+        let entry = Entry(kind: sourceEntry.kind, sourceKey: sourceEntry.sourceKey,
+                          url: sourceEntry.url, title: sourceEntry.title)
         entry.thumbnailURL = sourceEntry.thumbnailURL
         entry.author = sourceEntry.author
         entry.artist = sourceEntry.artist
@@ -233,13 +336,35 @@ final class LibraryManager {
         entry.inLibrary = true
         entry.dateAdded = .now
         context.insert(entry)
-
-        Self.insertChapters(chapters, into: entry, context: context)
-        // Chapters that came with the add count as a fetch, so opening the
-        // entry later does not refetch what the user just saw.
-        if !chapters.isEmpty { entry.lastUpdate = .now }
-        try? context.save()
         return entry
+    }
+
+    /// A library-row "download unread" action for a paged source means all
+    /// unread, not just the rows that happened to have been loaded before.
+    private(set) var fetchingDownloadDirectories: Set<PersistentIdentifier> = []
+
+    func downloadUnreadDirectory(entry: Entry, source: any PagedChapterSource, context: ModelContext) async throws {
+        let id = entry.persistentModelID
+        guard fetchingDownloadDirectories.insert(id).inserted else { return }
+        defer { fetchingDownloadDirectories.remove(id) }
+        let container = context.container
+        let snapshot = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url,
+                                   title: entry.title)
+        let (details, chapters) = try await source.fetchEntry(snapshot,
+            onDetails: { _ in }, onChapterProgress: { _, _ in })
+        try Task.checkCancellation()
+        let merger = LibraryUpdateMerger(container: container)
+        try await merger.updateOne(id: id, details: details, chapters: chapters, isPagedDirectory: true)
+        try Task.checkCancellation()
+        // Fetch the committed rows in a fresh context; the library view may still
+        // hold the old relationship. Kept, removed-from-source chapters do not queue.
+        let fresh = ModelContext(container)
+        var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+        request.fetchLimit = 1
+        guard let stored = try fresh.fetch(request).first, stored.inLibrary else { return }
+        let listed = Set(chapters.map(\.url))
+        let unread = stored.visibleChapters.filter { listed.contains($0.url) && !$0.read && !$0.isDownloaded }
+        ChapterDownloadManager.shared.enqueue(unread)
     }
 
     /// Remove an entry from the library but keep its chapters and history.
@@ -576,11 +701,11 @@ final class LibraryManager {
                     )
                     do {
                         try Task.checkCancellation()
-                        async let pendingDetails = work.source.details(entry)
-                        async let pendingChapters = work.source.chapters(entry)
-                        let details = try await pendingDetails
-                        let chapters = try await pendingChapters
-                        return UpdateResult(job: work.job, details: details, chapters: chapters, error: nil)
+                        let (details, chapters) = try await work.source.fetchEntry(entry,
+                            onDetails: { _ in }, onChapterProgress: { _, _ in })
+                        try Task.checkCancellation()
+                        return UpdateResult(job: work.job, details: details, chapters: chapters, error: nil,
+                                            isPagedDirectory: work.source is any PagedChapterSource)
                     } catch {
                         return UpdateResult(job: work.job, details: nil, chapters: [],
                                             error: error.localizedDescription)
@@ -634,10 +759,11 @@ final class LibraryManager {
         chapters: [SourceChapter],
         context: ModelContext,
         saveImmediately: Bool = true,
-        invalidatesCounts: Bool = true
+        invalidatesCounts: Bool = true,
+        isPagedDirectory: Bool = false
     ) -> ChapterSyncResult {
         let result = ChapterSourceSync.apply(details: details, chapters: chapters, into: entry,
-                                            context: context)
+                                            context: context, isPagedDirectory: isPagedDirectory)
         if invalidatesCounts, !result.isNoOp {
             LibraryChapterCounts.notify([entry.persistentModelID])
         }
@@ -655,10 +781,12 @@ final class LibraryManager {
         chapters: [SourceChapter],
         context: ModelContext,
         saveImmediately: Bool = true,
-        invalidatesCounts: Bool = true
+        invalidatesCounts: Bool = true,
+        isPagedDirectory: Bool = false
     ) -> ChapterSyncResult {
         Self.applyUpdate(entry, details: details, chapters: chapters, context: context,
-                         saveImmediately: saveImmediately, invalidatesCounts: invalidatesCounts)
+                         saveImmediately: saveImmediately, invalidatesCounts: invalidatesCounts,
+                         isPagedDirectory: isPagedDirectory)
     }
 
     /// Mark every "new chapter" badge as seen.

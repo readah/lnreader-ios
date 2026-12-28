@@ -24,6 +24,8 @@ struct EntryCoverView: View {
                         case .success(let image):
                             if !reduceMotion, let tile, let bitmap = ImageCache.cached(imageURL) {
                                 LiveBookArtwork(tile: tile, artwork: urlString, image: bitmap, radius: cornerRadius)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                             } else {
                                 image.resizable().scaledToFill()
                             }
@@ -243,8 +245,13 @@ struct BrowseBookLink<Label: View>: View {
                 BookCoverFlight(tile: tile, artwork: $0, namespace: namespace)
             })
         } label: {
-            label().environment(\.bookCoverTile, tile)
+            label()
+                .environment(\.bookCoverTile, tile)
+                // Plain navigation links otherwise hit only painted SwiftUI content.
+                // The cover is decorative; the entire card is one activation target.
+                .contentShape(.interaction, Rectangle())
         }
+        .accessibilityLabel(Text(entry.title))
     }
 }
 

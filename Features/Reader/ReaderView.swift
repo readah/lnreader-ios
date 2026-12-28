@@ -62,8 +62,20 @@ struct ReaderView: View {
     @State private var errorMessage: String?
     @State private var isPreparingTTS = false
     @State private var cachedChapters: [Chapter] = []
+    // Include hidden stored rows here: an occupied ordinal is ambiguous even
+    // when one of its old URL variants is omitted from the visible list.
+    @State private var storedPositions: [Int: [String]] = [:]
     // Resolved once per chapter load, not on each scroll/TTS tick or toolbar redraw.
     @State private var chapterIndex: Int?
+    @State private var directory: ChapterDirectorySession?
+    @State private var chapterPosition: Int?
+    @State private var directoryTotal: Int?
+    @State private var partialWithoutSource = false
+    @State private var navigationTask: Task<Void, Never>?
+    @State private var navigationID = UUID()
+    @State private var directoryError: String?
+    @State private var chapterTask: Task<Void, Never>?
+    @AppStorage(ChapterOrder.ascendingKey) private var chaptersAscending = false
     
     // NovelFire / NovelPhoenix Comments State (same backend, different host)
     @State private var showCommentsSheet = false
@@ -102,11 +114,15 @@ struct ReaderView: View {
         chapterName: String,
         sourceKey: String,
         entryURL: String?,
-        highlightParagraph: Int? = nil
+        highlightParagraph: Int? = nil,
+        directory: ChapterDirectorySession? = nil,
+        chapterPosition: Int? = nil
     ) {
         self._currentChapterPath = State(initialValue: chapterPath)
         self._currentChapterName = State(initialValue: chapterName)
         self._pendingHighlightParagraph = State(initialValue: highlightParagraph)
+        self._directory = State(initialValue: directory)
+        self._chapterPosition = State(initialValue: chapterPosition)
         self.sourceKey = sourceKey
         self.entryURL = entryURL
     }
@@ -144,6 +160,10 @@ struct ReaderView: View {
         )
     }
 
+    private var chapterDirectoryAlert: Binding<Bool> {
+        Binding(get: { directoryError != nil }, set: { if !$0 { directoryError = nil } })
+    }
+
     var body: some View {
         presentation
             .task {
@@ -151,12 +171,17 @@ struct ReaderView: View {
                 await loadChapter()
                 updateSpeechState()
             }
+            // Resolve directory state separately; first paint never waits for a chapter list.
+            .task(id: currentChapterPath) { await prepareDirectory() }
             // The sheets draw the book's atmosphere; extract its colour once
             // per cover instead of per redraw, exactly as the manga reader does.
             .task(id: tintDetails ? (displayCover ?? "") : "") {
                 let result = tintDetails ? await CoverTint.color(for: displayCover) : nil
                 guard !Task.isCancelled else { return }
                 coverTint = result
+            }
+            .onChange(of: showChapterList) { _, showing in
+                if !showing { Task { await prepareDirectory() } }
             }
             .onChange(of: currentChapterPath) { _, _ in
                 chromeOrigin = nil
@@ -180,6 +205,9 @@ struct ReaderView: View {
             }
             .onAppear { FocusModeManager.shared.updateFocusStatus() }
             .onDisappear {
+                cancelNavigation()
+                chapterTask?.cancel()
+                chapterLoadID = UUID()
                 // Reading position is written on a coalescing timer while
                 // scrolling; closing the reader is the moment to make sure the
                 // last few seconds are not lost.
@@ -216,6 +244,9 @@ struct ReaderView: View {
             .appSheet(isPresented: $showAudioDownloads) {
                 audioDownloadsSheet.readerControlDestination(sheetOrigin, in: controlSpace, reduceMotion: reduceMotion)
             }
+            .alert("Chapters", isPresented: chapterDirectoryAlert) {
+                Button("OK", role: .cancel) { directoryError = nil }
+            } message: { Text(directoryError ?? "") }
             .alert("Narration", isPresented: narrationAlert) {
                 Button("OK", role: .cancel) {
                     ttsErrorMessage = nil
@@ -364,7 +395,7 @@ struct ReaderView: View {
                 onTTSStart: { isCurrentSpeech ? stopTTSPlayback() : startTTSPlayback(fromControl: true) },
                 onPreviousChapter: navigateToPreviousChapter,
                 onNextChapter: navigateToNextChapter,
-                onChapterClick: { showChapterList = true },
+                onChapterClick: { cancelNavigation(); showChapterList = true },
                 onComments: commentSite != nil ? { showCommentsSheet = true } : nil,
                 isListening: isCurrentSpeech
             )
@@ -426,9 +457,15 @@ struct ReaderView: View {
         ReaderChapterListSheet(
             entry: fetchEntry(),
             currentChapterPath: currentChapterPath,
-            onSelectChapter: { chapter in
+            directory: directory,
+            chapterPosition: chapterPosition,
+            onSelectChapter: { chapter, page in
                 showChapterList = false
-                navigateToChapter(chapter)
+                if let page {
+                    selectDirectoryChapter(chapter, page: page)
+                } else {
+                    navigateToChapter(path: chapter.path, name: chapter.name, position: nil)
+                }
             },
             onDismiss: { showChapterList = false }
         )
@@ -509,10 +546,12 @@ struct ReaderView: View {
     private func handleManifestChange() {
         guard let manifest = ttsManager.manifest, manifest.bookId == audioBookId else { return }
         if currentChapterPath != manifest.chapterId || displayedAudioRevision != manifest.contentRevision {
+            cancelNavigation()
+            if currentChapterPath != manifest.chapterId { chapterPosition = nil }
             currentChapterPath = manifest.chapterId
             currentChapterName = manifest.title
             isLoading = true
-            Task { await loadChapter() }
+            startChapterLoad()
         }
     }
 
@@ -539,7 +578,7 @@ struct ReaderView: View {
                 chapterURL: currentChapterPath,
                 chapterName: currentChapterName,
                 chapterNumber: currentChapter?.chapterNumber ?? -1,
-                sourceOrder: currentChapter?.sourceOrder ?? 0,
+                sourceOrder: currentChapter?.sourceOrder ?? chapterPosition ?? 0,
                 paragraphIndex: request.paragraphIndex,
                 startOffset: request.startOffset,
                 endOffset: request.endOffset,
@@ -590,32 +629,262 @@ struct ReaderView: View {
 
     // MARK: - Navigation Helpers
 
-    private func neighbouringChapter(_ offset: Int) -> Chapter? {
+    private func neighbouringChapter(_ offset: Int, refresh: Bool = false) -> Chapter? {
         guard currentChapter != nil, let chapterIndex else { return nil }
+        if partialWithoutSource {
+            return uniqueSavedNeighbor(position: cachedChapters[chapterIndex].sourceOrder,
+                                       direction: offset, refresh: refresh)
+        }
         let neighbour = chapterIndex + offset
         guard cachedChapters.indices.contains(neighbour) else { return nil }
         return cachedChapters[neighbour]
     }
 
-    private var hasPreviousChapter: Bool { neighbouringChapter(-1) != nil }
-    private var hasNextChapter: Bool { neighbouringChapter(1) != nil }
-
-    private func navigateToPreviousChapter() {
-        if let chapter = neighbouringChapter(-1) { navigateToChapter(chapter) }
-    }
-
-    private func navigateToNextChapter() {
-        if let chapter = neighbouringChapter(1) { navigateToChapter(chapter) }
-    }
-
-    private func navigateToChapter(_ chapter: Chapter) {
-        ttsManager.stop()
-        currentChapterPath = chapter.url
-        currentChapterName = chapter.name
-        isLoading = true
-        Task {
-            await loadChapter()
+    private func uniqueSavedNeighbor(position: Int, direction: Int, refresh: Bool) -> Chapter? {
+        let positions: [Int: [String]]
+        if refresh {
+            guard let entryURL else { return nil }
+            let key = sourceKey
+            let (target, overflow) = position.addingReportingOverflow(direction)
+            guard !overflow, target >= 0 else { return nil }
+            // Check only the two actual ordinals in a fresh read context. A
+            // background library refresh can have changed the saved rows since
+            // the reader's initial snapshot, even while its current HTML stays.
+            let predicate = #Predicate<Chapter> {
+                $0.entry?.url == entryURL && $0.entry?.sourceKey == key
+                    && ($0.sourceOrder == position || $0.sourceOrder == target)
+            }
+            let context = ModelContext(modelContext.container)
+            guard let rows = try? context.fetch(FetchDescriptor(predicate: predicate)) else { return nil }
+            positions = Dictionary(grouping: rows, by: \.sourceOrder).mapValues { $0.map(\.url) }
+        } else {
+            positions = storedPositions
         }
+        guard let path = ChapterDirectoryStep.uniqueSavedNeighbor(path: currentChapterPath,
+            position: position, direction: direction, storedPositions: positions) else { return nil }
+        guard let chapter = cachedChapters.first(where: { $0.url == path }), !chapter.hidden else { return nil }
+        return chapter
+    }
+
+    private var hasPreviousChapter: Bool { canNavigate(-1) }
+    private var hasNextChapter: Bool { canNavigate(1) }
+
+    private func canNavigate(_ offset: Int) -> Bool {
+        guard navigationTask == nil, !isLoading else { return false }
+        if directory != nil {
+            guard let chapterPosition else { return false }
+            let (target, overflow) = chapterPosition.addingReportingOverflow(offset)
+            guard !overflow else { return false }
+            // Unknown total for a partially saved book: allow a deliberate attempt.
+            // Only an authoritative page response can say this is the last chapter.
+            return target >= 0 && (directoryTotal.map { target < $0 } ?? true)
+        }
+        return neighbouringChapter(offset) != nil
+    }
+
+    private func navigateToPreviousChapter() { navigate(-1) }
+    private func navigateToNextChapter() { navigate(1) }
+
+    private func navigate(_ offset: Int) {
+        guard canNavigate(offset) else { return }
+        guard let directory, let position = chapterPosition else {
+            if let chapter = neighbouringChapter(offset, refresh: true) {
+                navigateToChapter(path: chapter.url, name: chapter.name, position: nil)
+            }
+            return
+        }
+        let target = position + offset
+        let start = currentChapterPath
+        performDirectoryNavigation { token in
+            // Online navigation must follow the validated live directory. A
+            // known offline connection can use a unique adjacent download
+            // immediately without trying to initialise a remote session.
+            if directoryTotal == nil, !NetworkMonitor.shared.isConnected() {
+                await NetworkMonitor.shared.waitForPath()
+                guard isCurrentNavigation(token, path: start) else { return }
+                if !NetworkMonitor.shared.isConnected(),
+                   let saved = uniqueSavedNeighbor(position: position, direction: offset, refresh: true), saved.isDownloaded {
+                    navigateToChapter(path: saved.url, name: saved.name, position: target)
+                    return
+                }
+            }
+            do {
+                let current = try await openPage(containing: position, directory: directory)
+                let step = ChapterDirectoryStep.resolve(path: start, pageOffset: current.offset,
+                                                        paths: current.chapters.map(\.url),
+                                                        total: current.total, direction: offset)
+                let next: Int
+                switch step {
+                case .stale:
+                    throw SourceError.parseFailed("Chapter order changed. Choose a chapter from the directory.")
+                case .end(let position):
+                    guard isCurrentNavigation(token, path: start) else { return }
+                    chapterPosition = position
+                    directoryTotal = current.total
+                    return
+                case .chapter(let target):
+                    next = target
+                }
+                let page = current.contains(next) ? current : try await directory.page(containing: next)
+                guard isCurrentNavigation(token, path: start) else { return }
+                try await persistDirectoryPage(page)
+                guard isCurrentNavigation(token, path: start) else { return }
+                let chapter = page.chapters[next - page.offset]
+                directoryTotal = page.total
+                navigateToChapter(path: chapter.url, name: chapter.name, position: next)
+            } catch {
+                guard isCurrentNavigation(token, path: start) else { return }
+                // A network outage must not strand an already downloaded,
+                // consecutive saved chapter. Do not use this recovery for a
+                // changed/reordered directory or for a sparse gap.
+                let unavailable = (error as? HTTPError)?.isRetryable == true || error is URLError
+                if unavailable,
+                   let saved = uniqueSavedNeighbor(position: position, direction: offset, refresh: true), saved.isDownloaded {
+                    navigateToChapter(path: saved.url, name: saved.name, position: target)
+                } else {
+                    throw error
+                }
+            }
+        }
+    }
+
+    private func selectDirectoryChapter(_ chapter: ChapterDisplay, page: SourceChapterPage) {
+        let start = currentChapterPath
+        performDirectoryNavigation { token in
+            guard page.contains(chapter.position), page.chapters[chapter.position - page.offset].url == chapter.path else {
+                throw SourceError.parseFailed("Chapter selection no longer matches the directory")
+            }
+            try await persistDirectoryPage(page)
+            guard isCurrentNavigation(token, path: start) else { return }
+            directoryTotal = page.total
+            navigateToChapter(path: chapter.path, name: chapter.name, position: chapter.position)
+        }
+    }
+
+    private func performDirectoryNavigation(_ work: @escaping @MainActor (UUID) async throws -> Void) {
+        guard navigationTask == nil else { return }
+        let token = UUID()
+        navigationID = token
+        let path = currentChapterPath
+        navigationTask = Task { @MainActor in
+            defer { if navigationID == token { navigationTask = nil } }
+            do {
+                try await work(token)
+            } catch {
+                if isCurrentNavigation(token, path: path) { directoryError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func isCurrentNavigation(_ token: UUID, path: String) -> Bool {
+        !Task.isCancelled && navigationID == token && currentChapterPath == path
+    }
+
+    private func cancelNavigation() {
+        navigationTask?.cancel()
+        navigationTask = nil
+        navigationID = UUID()
+    }
+
+    private func openPage(containing position: Int, directory: ChapterDirectorySession) async throws -> SourceChapterPage {
+        if await directory.totalCount() == nil {
+            let opened = try await directory.open(newestFirst: !chaptersAscending, onDetails: { _ in })
+            if opened.page.contains(position) { return opened.page }
+        }
+        return try await directory.page(containing: position)
+    }
+
+    private func prepareDirectory() async {
+        let path = currentChapterPath
+        primeDirectory(path: path)
+        guard let directory else { return }
+        let pages = await directory.loadedPages()
+        let total = await directory.totalCount()
+        guard !Task.isCancelled, currentChapterPath == path else { return }
+        directoryTotal = total
+        if let loaded = pages.first(where: { $0.chapters.contains(where: { $0.url == path }) }),
+           let index = loaded.chapters.firstIndex(where: { $0.url == path }) {
+            chapterPosition = loaded.offset + index
+        } else if chapterPosition == nil {
+            chapterPosition = storedChapter(path)?.sourceOrder
+        }
+    }
+
+    private func primeDirectory(path: String) {
+        // No network here: History/Library can open a partially stored book offline.
+        guard directory == nil, let entryURL else { return }
+        let entry = fetchEntry()
+        // Complete saved books and imported books keep their existing local navigator.
+        if let entry, entry.lastUpdate != nil || entry.isLocal { return }
+        // A detached highlight can carry the absolute ordinal from an earlier reader.
+        guard entry != nil || chapterPosition != nil else { return }
+        guard let source = sourceManager.novelSource(forKey: sourceKey) else {
+            partialWithoutSource = true
+            return
+        }
+        if entry != nil, !(source is any PagedChapterSource) { return }
+        let seed = SourceEntry(sourceKey: sourceKey, kind: .novel, url: entryURL,
+                               title: entry?.title ?? currentChapterName, thumbnailURL: entry?.thumbnailURL)
+        directory = ChapterDirectorySession(source: source, entry: seed)
+        chapterPosition = storedChapter(path)?.sourceOrder ?? chapterPosition
+    }
+
+    /// Insert only a validated page into an already stored book. Never create
+    /// phantom models for a browse-only reader or replace the complete list.
+    private func persistDirectoryPage(_ page: SourceChapterPage) async throws {
+        try Task.checkCancellation()
+        guard let entry = fetchEntry(), !entry.isLocal else { return }
+        let id = entry.persistentModelID
+        libraryManager.flushProgress(context: modelContext)
+        let merger = LibraryUpdateMerger(container: modelContext.container)
+        try await merger.updatePage(id: id, page: page)
+        try Task.checkCancellation()
+        // Newly inserted chapters must be resolved in this context before
+        // history, progress and bookmarking can refer to them.
+        cachedChapters = []
+        storedPositions = [:]
+        chapterIndex = nil
+        loadStoredChapters(path: currentChapterPath)
+    }
+
+    private func navigateToChapter(path: String, name: String, position: Int?) {
+        libraryManager.flushProgress(context: modelContext)
+        ttsManager.stop()
+        chapterPosition = position
+        currentChapterPath = path
+        currentChapterName = name
+        isLoading = true
+        startChapterLoad()
+    }
+
+    private func startChapterLoad() {
+        chapterTask?.cancel()
+        chapterLoadID = UUID()
+        chapterTask = Task { await loadChapter() }
+    }
+
+    private func storedChapter(_ path: String) -> Chapter? {
+        guard let entryURL else { return nil }
+        let key = sourceKey
+        let predicate = #Predicate<Chapter> { $0.entry?.url == entryURL && $0.entry?.sourceKey == key && $0.url == path }
+        var descriptor = FetchDescriptor<Chapter>(predicate: predicate)
+        descriptor.fetchLimit = 1
+        return try? modelContext.fetch(descriptor).first
+    }
+
+    private func loadStoredChapters(path: String) {
+        if cachedChapters.isEmpty, let entryURL {
+            let key = sourceKey
+            let predicate = #Predicate<Chapter> { $0.entry?.url == entryURL && $0.entry?.sourceKey == key }
+            var descriptor = FetchDescriptor<Chapter>(predicate: predicate, sortBy: [SortDescriptor(\.sourceOrder)])
+            descriptor.relationshipKeyPathsForPrefetching = []
+            if let fetched = try? modelContext.fetch(descriptor) {
+                storedPositions = Dictionary(grouping: fetched, by: \.sourceOrder).mapValues { $0.map(\.url) }
+                // Hidden chapters are excluded from complete/offline navigation.
+                cachedChapters = ChapterOrder.oldestFirst(fetched.filter { !$0.hidden || $0.url == path })
+            }
+        }
+        chapterIndex = cachedChapters.firstIndex { $0.url == path }
     }
 
     // MARK: - Data Loading
@@ -626,21 +895,8 @@ struct ReaderView: View {
         errorMessage = nil
         ttsBridge.contentDidChange()
         displayedAudioRevision = nil
-        if cachedChapters.isEmpty, let entryURL {
-            let key = sourceKey
-            let predicate = #Predicate<Chapter> { $0.entry?.url == entryURL && $0.entry?.sourceKey == key }
-            var descriptor = FetchDescriptor<Chapter>(predicate: predicate, sortBy: [SortDescriptor(\.sourceOrder)])
-            descriptor.relationshipKeyPathsForPrefetching = []
-            if let fetched = try? modelContext.fetch(descriptor) {
-                // Reading order, oldest first: previous/next follow the chapter
-                // list, not the source's array. Hidden chapters do not exist for
-                // previous/next, except the one that is open.
-                self.cachedChapters = ChapterOrder.oldestFirst(
-                    fetched.filter { !$0.hidden || $0.url == requestedPath }
-                )
-            }
-        }
-        chapterIndex = cachedChapters.firstIndex { $0.url == requestedPath }
+        primeDirectory(path: requestedPath)
+        loadStoredChapters(path: requestedPath)
         if let manifest = ttsManager.manifest, manifest.bookId == audioBookId, manifest.chapterId == currentChapterPath {
             htmlContent = TTSBookIdentity.html(blocks: manifest.blocks)
             displayedAudioRevision = manifest.contentRevision
@@ -664,7 +920,7 @@ struct ReaderView: View {
             audioBookId: audioBookId,
             audioRecordID: recordID
         )
-        guard chapterLoadID == loadID, currentChapterPath == requestedPath else { return }
+        guard !Task.isCancelled, chapterLoadID == loadID, currentChapterPath == requestedPath else { return }
 
         switch offline {
         case .html(let html, let base, let revision, let recordsHistory):
@@ -695,7 +951,7 @@ struct ReaderView: View {
             let parsed = try await source.chapterHTML(
                 SourceChapter(url: requestedPath, name: currentChapterName)
             )
-            guard chapterLoadID == loadID, currentChapterPath == requestedPath else { return }
+            guard !Task.isCancelled, chapterLoadID == loadID, currentChapterPath == requestedPath else { return }
             htmlContent = parsed
             baseURL = nil
             isLoading = false
@@ -707,7 +963,7 @@ struct ReaderView: View {
             }
 
         } catch {
-            guard chapterLoadID == loadID else { return }
+            guard !Task.isCancelled, chapterLoadID == loadID, currentChapterPath == requestedPath else { return }
             errorMessage = error.localizedDescription
             isLoading = false
         }

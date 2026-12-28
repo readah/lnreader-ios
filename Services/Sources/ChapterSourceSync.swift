@@ -19,11 +19,42 @@ struct ChapterSyncResult: Equatable {
     var isNoOp: Bool { added == 0 && updated == 0 && removed == 0 }
 }
 
+/// A newest-window observation does not certify unseen parts of the directory.
+enum LatestChapterObservation: Equatable, Sendable {
+    case unchanged
+    case appended(Int)
+    case partial
+    case needsReconciliation
+}
+
 enum ChapterSourceSync {
+    // Paged writes may come from a reader, a detail screen, or a background
+    // refresh running in separate contexts. Serialize their *transactions* and
+    // read from a fresh context inside the lock, never a stale actor-held model.
+    private static let directoryWriteLock = NSLock()
+
+    static func withDirectoryWrite<T>(_ operation: () throws -> T) rethrows -> T {
+        try directoryWriteLock.withLock(operation)
+    }
 
     /// Common metadata + chapter edits for a bulk pass and a manual single-book refresh.
     static func apply(details: SourceEntry, chapters: [SourceChapter], into entry: Entry,
-                      context: ModelContext) -> ChapterSyncResult {
+                      context: ModelContext, isPagedDirectory: Bool = false) -> ChapterSyncResult {
+        // A partial add has never established its baseline. Completing that first
+        // directory must not announce thousands of historical chapters as new.
+        let announceNew = !isPagedDirectory || entry.lastUpdate != nil
+        applyMetadata(details, into: entry)
+        entry.lastUpdate = .now
+        if isPagedDirectory {
+            // A validated directory is already in absolute oldest-first order.
+            // Normalizing by chapter numbers here can reverse volumes or specials.
+            return mergeOrdered(chapters, startingAt: 0, into: entry, context: context,
+                                removeMissing: true, announceNew: announceNew)
+        }
+        return merge(chapters, into: entry, context: context)
+    }
+
+    private static func applyMetadata(_ details: SourceEntry, into entry: Entry) {
         if !details.title.isEmpty { entry.title = details.title }
         if let thumbnail = details.thumbnailURL { entry.thumbnailURL = thumbnail }
         if let summary = details.description, !summary.isEmpty { entry.summary = summary }
@@ -31,24 +62,243 @@ enum ChapterSourceSync {
         if let artist = details.artist { entry.artist = artist }
         if !details.genres.isEmpty { entry.genres = details.genres }
         entry.status = details.status
-        entry.lastUpdate = .now
-        return merge(chapters, into: entry, context: context)
     }
 
     /// Save one detail-screen refresh immediately.
     /// Fetch by identity so a deleted book never becomes a fault.
     static func saveOne(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
-                        context: ModelContext) throws -> ChapterSyncResult {
+                        context: ModelContext, isPagedDirectory: Bool = false) throws -> ChapterSyncResult {
+        if isPagedDirectory {
+            return try withDirectoryWrite {
+                let fresh = ModelContext(context.container)
+                fresh.autosaveEnabled = false
+                return try saveOneInContext(id: id, details: details, chapters: chapters,
+                                            context: fresh, isPagedDirectory: true)
+            }
+        }
+        return try saveOneInContext(id: id, details: details, chapters: chapters,
+                                    context: context, isPagedDirectory: false)
+    }
+
+    private static func saveOneInContext(id: PersistentIdentifier, details: SourceEntry, chapters: [SourceChapter],
+                                         context: ModelContext, isPagedDirectory: Bool) throws -> ChapterSyncResult {
         var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
         request.fetchLimit = 1
         guard let entry = try context.fetch(request).first else {
             throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
         }
-        let result = apply(details: details, chapters: chapters, into: entry, context: context)
+        if isPagedDirectory {
+            guard details.kind == entry.kind, details.sourceKey == entry.sourceKey, details.url == entry.url else {
+                throw SourceError.parseFailed("Chapter directory belongs to a different title")
+            }
+            try validateComplete(chapters)
+        }
+        let result = apply(details: details, chapters: chapters, into: entry, context: context,
+                           isPagedDirectory: isPagedDirectory)
         do { try context.save() }
         catch { context.rollback(); throw error }
         return result
+    }
+
+    /// Persist only the known rows of a directory. Never change lastUpdate,
+    /// never delete unseen rows, never stamp old chapters as new.
+    static func savePage(id: PersistentIdentifier, details: SourceEntry? = nil,
+                         page: SourceChapterPage, context: ModelContext) throws -> ChapterSyncResult {
+        try withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            return try savePageInContext(id: id, details: details, page: page, context: fresh)
+        }
+    }
+
+    private static func savePageInContext(id: PersistentIdentifier, details: SourceEntry?,
+                                          page: SourceChapterPage, context: ModelContext) throws -> ChapterSyncResult {
+        var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+        request.fetchLimit = 1
+        guard let entry = try context.fetch(request).first else {
+            throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
+        }
+        do {
+            let result = try applyPage(details: details, page: page, into: entry, context: context)
+            try context.save()
+            return result
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    /// A normal refresh can check the latest chapters without reading the
+    /// entire directory. Use the same fresh-context transaction as full sync.
+    static func observeLatest(id: PersistentIdentifier, details: SourceEntry, pages: [SourceChapterPage],
+                              expectedLastUpdate: Date?, context: ModelContext) throws -> LatestChapterObservation {
+        try withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.persistentModelID == id })
+            request.fetchLimit = 1
+            guard let entry = try fresh.fetch(request).first else {
+                throw NSError(domain: "LNReader.LibraryUpdate", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "This book is no longer in the library."])
+            }
+            // A full refresh or restore may have committed while the newest
+            // request was in flight. Never let that older response undo it.
+            guard entry.lastUpdate == expectedLastUpdate else { return .needsReconciliation }
+            do {
+                let result = try applyLatest(details: details, pages: pages, into: entry, context: fresh)
+                if result != .needsReconciliation { try fresh.save() }
+                return result
+            } catch {
+                fresh.rollback()
+                throw error
+            }
+        }
+    }
+
+    /// Validate the entire observation before changing even one row. For a
+    /// completed directory the window must overlap the old tail and cover all
+    /// new positions; no deletion or assumption about the unseen middle.
+    private static func applyLatest(details: SourceEntry, pages: [SourceChapterPage],
+                                    into entry: Entry, context: ModelContext) throws -> LatestChapterObservation {
+        guard details.kind == entry.kind, details.sourceKey == entry.sourceKey, details.url == entry.url else {
+            throw SourceError.parseFailed("Chapter directory belongs to a different title")
+        }
+        let windows = pages.sorted { $0.offset < $1.offset }
+        guard (1...2).contains(windows.count), let first = windows.first, let last = windows.last,
+              last.end == last.total, (try? validate(windows)) != nil,
+              windows.count == 1 || first.end == last.offset else { return .needsReconciliation }
+        let observed = windows.flatMap(\.chapters)
+        guard observed.count == last.total - first.offset else { return .needsReconciliation }
+
+        var storedByURL: [String: Int] = [:]
+        var storedByPosition: [Int: String] = [:]
+        for chapter in entry.chapters {
+            guard !chapter.url.isEmpty, (0..<last.total).contains(chapter.sourceOrder),
+                  storedByURL.updateValue(chapter.sourceOrder, forKey: chapter.url) == nil,
+                  storedByPosition.updateValue(chapter.url, forKey: chapter.sourceOrder) == nil else {
+                return .needsReconciliation
+            }
+        }
+        // Matches are by stable URL, never by chapter number (scanlations
+        // often share a number), and every observed occupied slot agrees.
+        for (index, chapter) in observed.enumerated() {
+            let position = first.offset + index
+            guard storedByURL[chapter.url, default: position] == position,
+                  storedByPosition[position, default: chapter.url] == chapter.url else {
+                return .needsReconciliation
+            }
+        }
+
+        let hadCompleteDirectory = entry.lastUpdate != nil
+        if hadCompleteDirectory {
+            let storedCount = storedByURL.count
+            // Reject gaps, retained orphan positions, shrinkage, or an
+            // entirely unanchored newest window. Empty→empty is a valid check.
+            guard storedCount <= last.total,
+                  (0..<storedCount).allSatisfy({ storedByPosition[$0] != nil }),
+                  first.offset < storedCount || (storedCount == 0 && last.total == 0) else {
+                return .needsReconciliation
+            }
+        }
+
+        applyMetadata(details, into: entry)
+        // Update only observed rows, append new ones and preserve existing read
+        // flags even in the presence of newly discovered scanlator twins.
+        let result = mergeOrdered(observed, startingAt: first.offset, into: entry, context: context,
+                                  removeMissing: false, announceNew: hadCompleteDirectory,
+                                  preserveExistingReadState: true)
+        // lastUpdate deliberately remains the last authoritative full check.
+        if !hadCompleteDirectory { return .partial }
+        return result.added == 0 ? .unchanged : .appended(result.added)
+    }
+
+    /// The directory supplies absolute positions. Changing the user's sort,
+    /// reading from another page or re-opening a page cannot renumber a row.
+    static func applyPage(details: SourceEntry? = nil, page: SourceChapterPage,
+                          into entry: Entry, context: ModelContext) throws -> ChapterSyncResult {
+        if let details {
+            guard details.kind == entry.kind, details.sourceKey == entry.sourceKey, details.url == entry.url else {
+                throw SourceError.parseFailed("Chapter page belongs to a different title")
+            }
+        }
+
+        let incomingPositions = Dictionary(uniqueKeysWithValues: page.chapters.enumerated().map {
+            ($0.element.url, page.offset + $0.offset)
+        })
+        let changed = SourceError.parseFailed("The chapter directory changed. Refresh the complete list to continue.")
+        // Never rewrite an authoritative baseline with an older or newer window.
+        // If a window is an exact match, its fetch has nothing new to persist.
+        if entry.lastUpdate != nil {
+            if let details, metadataDiffers(details, from: entry) { throw changed }
+            let storedByURL = Dictionary(entry.chapters.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+            for (index, incoming) in page.chapters.enumerated() {
+                guard let stored = storedByURL[incoming.url],
+                      stored.sourceOrder == page.offset + index,
+                      stored.name == incoming.name, stored.scanlator == incoming.scanlator,
+                      stored.dateUpload == incoming.dateUpload,
+                      incoming.chapterNumber <= -1 || stored.chapterNumber == incoming.chapterNumber else { throw changed }
+            }
+            // A retained cached row can occupy an old position; don't pretend two
+            // URLs are one verified position in this completed directory.
+            for stored in entry.chapters where page.contains(stored.sourceOrder) {
+                guard incomingPositions[stored.url] == stored.sourceOrder else { throw changed }
+            }
+            return ChapterSyncResult()
+        }
+
+        // A provider can move chapters between revisions. A page can relocate
+        // the same URLs together, but must not introduce a duplicate position
+        // with a different cached row outside the page. Keep user data and ask
+        // for an authoritative refresh instead of guessing which row vanished.
+        for stored in entry.chapters where page.contains(stored.sourceOrder) {
+            guard incomingPositions[stored.url] != nil else { throw changed }
+        }
+        if let details { applyMetadata(details, into: entry) }
+        return mergeOrdered(page.chapters, startingAt: page.offset, into: entry, context: context,
+                            removeMissing: false, announceNew: false)
+    }
+
+    private static func metadataDiffers(_ details: SourceEntry, from entry: Entry) -> Bool {
+        (!details.title.isEmpty && details.title != entry.title)
+            || (details.thumbnailURL != nil && details.thumbnailURL != entry.thumbnailURL)
+            || (details.description.map { !$0.isEmpty && $0 != entry.summary } ?? false)
+            || (details.author != nil && details.author != entry.author)
+            || (details.artist != nil && details.artist != entry.artist)
+            || (!details.genres.isEmpty && details.genres != entry.genres)
+            || details.status != entry.status
+    }
+
+    /// A full paged snapshot must not silently collapse repeated or missing
+    /// identities. Its source is responsible for traversing the entire index.
+    static func validateComplete(_ chapters: [SourceChapter]) throws {
+        guard chapters.allSatisfy({ !$0.url.isEmpty }),
+              Set(chapters.map(\.url)).count == chapters.count else {
+            throw SourceError.parseFailed("Invalid complete chapter directory")
+        }
+    }
+
+    /// Validate before any write; pages can have gaps between them, but cannot
+    /// put two different URLs at one position or one URL at two positions.
+    static func validate(_ pages: [SourceChapterPage]) throws {
+        guard let first = pages.first else { return }
+        var urls: [String: Int] = [:]
+        var positions: [Int: String] = [:]
+        for page in pages {
+            guard page.total == first.total, page.revision == first.revision else {
+                throw SourceError.parseFailed("Chapter directory changed between pages")
+            }
+            for (index, chapter) in page.chapters.enumerated() {
+                let position = page.offset + index
+                guard urls[chapter.url, default: position] == position,
+                      positions[position, default: chapter.url] == chapter.url else {
+                    throw SourceError.parseFailed("Chapter directory changed between pages")
+                }
+                urls[chapter.url] = position
+                positions[position] = chapter.url
+            }
+        }
     }
 
     /// Merge `incoming` into `entry.chapters`.
@@ -70,12 +320,17 @@ enum ChapterSourceSync {
         context: ModelContext,
         removeMissing: Bool = true
     ) -> ChapterSyncResult {
-        var result = ChapterSyncResult()
+        // One boundary for a one-shot source's list.
+        mergeOrdered(ChapterOrder.normalized(incoming), startingAt: 0, into: entry, context: context,
+                     removeMissing: removeMissing, announceNew: true)
+    }
 
-        // One boundary for a source's list: `ChapterOrder` puts it oldest-first,
-        // whatever direction the source counted in, so the index written below
-        // means the same thing for every source.
-        let ordered = ChapterOrder.normalized(incoming)
+    private static func mergeOrdered(
+        _ ordered: [SourceChapter], startingAt offset: Int, into entry: Entry,
+        context: ModelContext, removeMissing: Bool, announceNew: Bool,
+        preserveExistingReadState: Bool = false
+    ) -> ChapterSyncResult {
+        var result = ChapterSyncResult()
 
         // Dedupe the incoming list: sources occasionally repeat a chapter URL,
         // and the first occurrence is the one the source itself lists first.
@@ -97,7 +352,7 @@ enum ChapterSourceSync {
 
         for (index, sourceChapter) in unique.enumerated() {
             if let existing = existingByURL[sourceChapter.url] {
-                if update(existing, from: sourceChapter, order: index, entryTitle: entry.title) {
+                if update(existing, from: sourceChapter, order: offset + index, entryTitle: entry.title) {
                     result.updated += 1
                 }
             } else {
@@ -105,12 +360,12 @@ enum ChapterSourceSync {
                     url: sourceChapter.url,
                     name: sourceChapter.name,
                     chapterNumber: resolvedNumber(for: sourceChapter, entryTitle: entry.title),
-                    sourceOrder: index
+                    sourceOrder: offset + index
                 )
                 chapter.scanlator = sourceChapter.scanlator
                 chapter.dateUpload = sourceChapter.dateUpload
-                // Marks the chapter as new; Updates reads this.
-                chapter.dateFetch = .now
+                // Only a completed refresh with a baseline announces newly seen rows.
+                chapter.dateFetch = announceNew ? .now : nil
                 chapter.entry = entry
                 context.insert(chapter)
                 addedChapters.append(chapter)
@@ -132,8 +387,8 @@ enum ChapterSourceSync {
         // scanlator, is not.
         if !result.isNoOp { ChapterVisibility.reconcile(entry) }
         if result.added > 0 {
-            ChapterTwins.reconcile(entry)
-            result.newChapterCount = addedChapters.count { !$0.hidden && !$0.read }
+            ChapterTwins.reconcile(entry, only: preserveExistingReadState ? addedChapters : nil)
+            if announceNew { result.newChapterCount = addedChapters.count { !$0.hidden && !$0.read } }
         }
 
         return result
@@ -141,7 +396,9 @@ enum ChapterSourceSync {
 
     /// A missing chapter is only safe to drop when nothing depends on it.
     static func canDiscard(_ chapter: Chapter) -> Bool {
-        !chapter.read && !chapter.bookmark && chapter.history == nil
+        !chapter.read && !chapter.bookmark && chapter.history == nil && chapter.downloadItem == nil
+            && chapter.progress == 0 && chapter.lastPageRead == 0 && chapter.pagesLeft == 0
+            && chapter.paragraphIndex == nil && chapter.memo == "{}"
     }
 
     // MARK: - Per-chapter update
@@ -236,13 +493,13 @@ enum ChapterTwins {
     /// Make every twin of a read chapter read. For fetched chapters and for
     /// entries read before this existed. Returns how many it changed.
     @discardableResult
-    static func reconcile(_ entry: Entry) -> Int {
+    static func reconcile(_ entry: Entry, only candidates: [Chapter]? = nil) -> Int {
         let chapters = entry.chapters
         guard hasSeveralScanlators(chapters) else { return 0 }
         let readNumbers = Set(chapters.lazy.filter { $0.read && $0.chapterNumber > 0 }.map(\.chapterNumber))
         guard !readNumbers.isEmpty else { return 0 }
         var count = 0
-        for chapter in chapters where !chapter.read && readNumbers.contains(chapter.chapterNumber) {
+        for chapter in candidates ?? chapters where !chapter.read && readNumbers.contains(chapter.chapterNumber) {
             chapter.read = true
             chapter.dateFetch = nil
             chapter.progress = 100

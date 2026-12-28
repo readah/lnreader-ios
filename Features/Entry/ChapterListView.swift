@@ -30,10 +30,24 @@ struct ChapterListView: View {
     @Binding var searchText: String
     /// When the list was last fetched, or that it is being fetched now.
     var fetchStatus: String? = nil
+    var directory: ChapterDirectorySession? = nil
+    var loadedCount = 0
+    var feedTotal = 0
+    var hasMoreBefore = false
+    var hasMoreAfter = false
+    var isPaging = false
+    var pageControlsDisabled = false
+    var searchLimitedToLoaded = false
+    var pageError: String?
+    var onLoadMore: ((Bool) -> Void)?
+    var onVisibleRow: ((String, Bool) -> Void)?
+    var onRetryPage: (() -> Void)?
     @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
     /// Colour from the open book's cover, when Settings › Appearance turns it on.
     @Environment(\.coverTint) private var coverTint
     @Environment(\.coverTintStrength) private var tintStrength
+    @State private var visibleLeadingID: String?
+    @State private var visibleTrailingID: String?
     @State private var showSearchField = false
     @State private var showScanlators = false
     @FocusState private var searchFocused: Bool
@@ -119,7 +133,7 @@ struct ChapterListView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Chapters").font(Typography.title)
-                    Text(isFiltered ? "\(filteredCount) matching chapters" : "\(totalCount) chapters")
+                    Text(chapterCountLabel)
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     if let fetchStatus {
                         Text(fetchStatus)
@@ -131,17 +145,23 @@ struct ChapterListView: View {
             }
             .padding(.top, 8)
 
+            if hasMoreBefore {
+                feedControl(before: true)
+            }
             if showSearchField {
-                GlassSearchField(prompt: "Chapter name or number", text: $searchText, focus: $searchFocused)
+                GlassSearchField(prompt: searchLimitedToLoaded ? "Search loaded chapters" : "Chapter name or number", text: $searchText, focus: $searchFocused)
                     .transition(.blurReplace.combined(with: .offset(y: -6)))
             }
 
             if chapters.isEmpty && isLoading {
-                ProgressView("Loading chapters…")
+                // Initial fetch progress is shown in the pinned refresh
+                // button. Preserve the loading card's size below the fold.
+                Text("Waiting for chapters…")
+                    .font(Typography.small).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .background(chapterCard)
             } else if chapters.isEmpty {
-                ContentUnavailableView(isFiltered ? "No matching chapters" : "No chapters yet", systemImage: "text.magnifyingglass")
+                ContentUnavailableView(isFiltered ? (searchLimitedToLoaded ? "No matches in loaded chapters" : "No matching chapters") : "No chapters yet", systemImage: "text.magnifyingglass")
             } else if (entry?.kind ?? chapters.first?.kind ?? .novel) == .manga {
                 chapterRows(audioCounts: [:])
             } else {
@@ -151,10 +171,16 @@ struct ChapterListView: View {
                     chapterRows(audioCounts: audioCounts)
                 }
             }
+            feedControl(before: false)
         }
         .padding(.horizontal)
         .animation(searchAnimation, value: showSearchField)
         .onAppear { showSearchField = !searchText.isEmpty }
+        // The first short native window may become visible while its fetch
+        // task is still retiring. Recheck the actual visible edge when idle.
+        .onChange(of: isPaging || pageControlsDisabled) {
+            triggerVisibleEdge(allowLeading: false)
+        }
         .appSheet(isPresented: $showScanlators) {
             if let scanlatorSettings {
                 ScanlatorSettingsView(
@@ -163,6 +189,56 @@ struct ChapterListView: View {
                 )
             }
         }
+    }
+
+    private var chapterCountLabel: String {
+        if isLoading && totalCount == 0 { return "Loading chapter list…" }
+        if isFiltered {
+            return "\(filteredCount) matching chapters" + (searchLimitedToLoaded ? " loaded" : "")
+        }
+        if loadedCount < feedTotal {
+            return searchLimitedToLoaded ? "\(loadedCount) of \(feedTotal) chapters loaded" : "Showing \(loadedCount) of \(feedTotal) chapters"
+        }
+        return "\(totalCount) chapters"
+    }
+
+    /// A footer retries an interrupted append; a leading control is only
+    /// relevant after a jump into the middle of a directory.
+    @ViewBuilder private func feedControl(before: Bool) -> some View {
+        if !before && isPaging {
+            ProgressView("Loading more chapters…").frame(maxWidth: .infinity)
+        } else if !before, let pageError {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(pageError).font(Typography.small).foregroundStyle(.secondary)
+                if let onRetryPage { Button("Retry", action: onRetryPage) }
+            }
+        } else if (before ? hasMoreBefore : hasMoreAfter), !isPaging {
+            Button(before ? "Load previous chapters" : "Load more chapters") { onLoadMore?(before) }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.primaryFill)
+                .disabled(pageControlsDisabled || pageError != nil)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func rowVisible(_ index: Int, id: String, visible: Bool) {
+        guard index == 0 || index == max(0, chapters.count - 4) else { return }
+        if index == 0 {
+            if visible { visibleLeadingID = id }
+            else if visibleLeadingID == id { visibleLeadingID = nil }
+        }
+        if index == max(0, chapters.count - 4) {
+            if visible { visibleTrailingID = id }
+            else if visibleTrailingID == id { visibleTrailingID = nil }
+        }
+        if visible { triggerVisibleEdge(allowLeading: true) }
+    }
+
+    private func triggerVisibleEdge(allowLeading: Bool) {
+        guard !isPaging, !pageControlsDisabled, pageError == nil,
+              !(searchLimitedToLoaded && isFiltered), !chapters.isEmpty else { return }
+        if allowLeading, hasMoreBefore, visibleLeadingID == chapters.first?.id { onLoadMore?(true) }
+        else if hasMoreAfter, visibleTrailingID == chapters[max(0, chapters.count - 4)].id { onLoadMore?(false) }
     }
 
     private func chapterRows(audioCounts: [String: Int]) -> some View {
@@ -174,7 +250,13 @@ struct ChapterListView: View {
                            selection: selection,
                            joinsAbove: joins.above, joinsBelow: joins.below,
                            showsNumber: showsChapterNumbers,
-                           audioCount: audioCounts[chapter.path] ?? 0)
+                           audioCount: audioCounts[chapter.path] ?? 0,
+                           directory: directory)
+                    .onScrollVisibilityChange(threshold: 0.5) { visible in
+                        onVisibleRow?(chapter.id, visible)
+                        rowVisible(index, id: chapter.id, visible: visible)
+                    }
+                    .onDisappear { onVisibleRow?(chapter.id, false) }
                     .overlay {
                         if chapter.id == highlightedChapterID {
                             Rectangle()
@@ -401,6 +483,8 @@ struct ChapterDirectoryView: View {
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     let entry: Entry?
     let sourceEntry: SourceEntry?
+    /// Complete oldest-first reading order from the reader, including its
+    /// existing scanlator decisions. Display order is applied exactly once.
     let chapters: [ChapterDisplay]
     let sourceKey: String
     let currentChapterPath: String?
@@ -415,20 +499,34 @@ struct ChapterDirectoryView: View {
         self._search = State(initialValue: initialSearch); self._selectedFilter = State(initialValue: initialFilter)
     }
 
+    @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
     @State private var search = ""
     @State private var selectedFilter: ChapterFilter = .all
-    @State private var page = 0
+    @State private var span: ChapterFeedSpan?
+    @State private var feedKey: FeedKey?
     @State private var jumpNumber = ""
     @State private var jumpError: String?
     @State private var initialized = false
     @State private var scrollTarget: String?
+    @State private var scrollToTop = false
     @State private var scrollRequest = UUID()
+    @State private var hasUserScrolled = false
+    @State private var visibleEdges: Set<Bool> = []
     @State private var selection = ChapterSelection()
     @FocusState private var jumpFocused: Bool
-    private let pageSize = 50
+    private let batchSize = SourceChapterPage.maximumCount
+
+    private struct FeedKey: Equatable {
+        let search: String
+        let filter: ChapterFilter
+        let ascending: Bool
+    }
+
+    private var key: FeedKey { FeedKey(search: search, filter: selectedFilter, ascending: ascending) }
 
     private var filtered: [ChapterDisplay] {
-        chapters.filter { chapter in
+        let displayed = ascending ? chapters : Array(chapters.reversed())
+        return displayed.filter { chapter in
             let included: Bool
             switch selectedFilter {
             case .all: included = true
@@ -440,53 +538,29 @@ struct ChapterDirectoryView: View {
         }
     }
 
-    /// The rows this page shows, from a filter pass the caller already made.
-    ///
-    /// `filtered` is O(chapters) with a case-insensitive compare each, and the
-    /// screen used to ask for it five times per body pass (the count, the page,
-    /// the label, the pager, the visible slice). One pass, passed down.
-    private func visible(in items: [ChapterDisplay], page: Int) -> [ChapterDisplay] {
-        if !search.isEmpty { return items }
-        return Array(items[ChapterPages.bounds(total: items.count, page: page, size: pageSize)])
+    /// The complete directory is already local. Keep the accumulated span in
+    /// display-index order, rather than using sparse provider ordinals as indexes.
+    private func initialSpan(_ items: [ChapterDisplay], anchor: String?) -> ChapterFeedSpan {
+        let index = anchor.flatMap { path in items.firstIndex { $0.path == path } } ?? 0
+        let start = index / batchSize * batchSize
+        return ChapterFeedSpan(range: start..<min(items.count, start + batchSize), total: items.count)
     }
 
-    private func label(for page: Int, in items: [ChapterDisplay]) -> String {
-        guard !items.isEmpty else { return "No chapters" }
-        let range = ChapterPages.bounds(total: items.count, page: page, size: pageSize)
-        let ends = [items[range.lowerBound].position, items[range.upperBound - 1].position]
-        return "\(ends.min()! + 1)–\(ends.max()! + 1)"
-    }
-
-    private func pagerItems(_ items: [ChapterDisplay], pageCount: Int, page: Int) -> some AppToolbarContent {
-        AppToolbarItemGroup(placement: .bottomBar) {
-            Button { self.page = max(0, page - 1) } label: { AppLabel("Previous 50 chapters", systemName: "chevron.left", size: 17, relativeTo: .body).labelStyle(.iconOnly) }
-                .disabled(page == 0)
-            Spacer()
-            AppMenu {
-                ForEach(0..<pageCount, id: \.self) { index in
-                    Button(label(for: index, in: items)) { self.page = index }
-                }
-            } label: { AppLabel("\(label(for: page, in: items)) · \(page + 1)/\(pageCount)", systemName: "rectangle.split.3x1", size: 15, relativeTo: .subheadline).font(.subheadline.monospacedDigit()) }
-            Spacer()
-            Button { self.page = min(pageCount - 1, page + 1) } label: { AppLabel("Next 50 chapters", systemName: "chevron.right", size: 17, relativeTo: .body).labelStyle(.iconOnly) }
-                .disabled(page + 1 >= pageCount)
-        }
+    private func window(_ items: [ChapterDisplay]) -> ChapterFeedSpan {
+        if let span, feedKey == key, span.total == items.count { return span }
+        let anchor = !initialized && search.isEmpty && selectedFilter == .all ? currentChapterPath : nil
+        return initialSpan(items, anchor: anchor)
     }
 
     var body: some View { screen() }
 
-    /// The screen, with the filter pass made once.
-    ///
-    /// Not a `@ViewBuilder`: the locals below are what stop the list from
-    /// filtering every chapter five times over (for the count, the page, the
-    /// label, the pager and the rows) on each pass.
+    /// Keep the list instance and row IDs stable as the visible span grows.
     private func screen() -> some View {
         let items = filtered
-        let pageCount = ChapterPages.count(total: items.count, size: pageSize)
-        let page = min(max(0, self.page), pageCount - 1)
-        let rows = visible(in: items, page: page)
+        let window = window(items)
+        let rows = Array(items[window.range])
         let paths = items.map(\.path)
-        let showsPager = !selection.isActive && search.isEmpty && pageCount > 1
+        let configuration = key
 
         return AppNavigationStack {
             ScrollViewReader { proxy in
@@ -509,15 +583,35 @@ struct ChapterDirectoryView: View {
                             .tint(coverTint)
                     }
                     if let jumpError { Text(jumpError).font(.caption).foregroundStyle(AppTheme.destructive) }
-                }
+                }.id("chapter-directory-header")
                 Section {
+                    if window.previousPosition(ascending: true) != nil {
+                        feedEdge(leading: true, window: window, items: items, configuration: configuration)
+                    }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, chapter in
                         directoryRow(chapter, index: index, rows: rows)
                     }
                     if rows.isEmpty { ContentUnavailableView("No chapters", systemImage: "text.magnifyingglass", description: Text("Try another number, title, or filter.")) }
-                } header: { Text(search.isEmpty ? "Chapters \(label(for: page, in: items))" : "\(items.count) results") }
+                    if window.nextPosition(ascending: true) != nil {
+                        feedEdge(leading: false, window: window, items: items, configuration: configuration)
+                    }
+                } header: {
+                    Text(search.isEmpty && selectedFilter == .all
+                        ? "\(window.range.count) loaded of \(items.count) chapters"
+                        : "\(window.range.count) of \(items.count) matching chapters")
+                }
             }
             .listStyle(.insetGrouped)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting {
+                    hasUserScrolled = true
+                    if visibleEdges.contains(false) {
+                        extend(leading: false, window: window, items: items, configuration: configuration)
+                    } else if visibleEdges.contains(true) {
+                        extend(leading: true, window: window, items: items, configuration: configuration)
+                    }
+                }
+            }
             .coordinateSpace(name: ChapterSelection.coordinateSpace)
             .chapterDragSelection(entry == nil ? nil : selection, orderedPaths: { paths })
             .scrollDisabled(selection.isDragSelecting)
@@ -529,51 +623,136 @@ struct ChapterDirectoryView: View {
                     strength: tintStrength
                 )
             }
-            .id("\(search.isEmpty ? page : -1)-\(selectedFilter.rawValue)")
             .appSearchable(text: $search, prompt: "Search every chapter")
             .appNavigationTitle("Chapters").navigationBarTitleDisplayMode(.large)
             .appToolbar {
                 AppToolbarItem(placement: .topBarLeading) {
                     AppMenu {
-                        AppPicker("Filter", selection: Binding(get: { selectedFilter }, set: { selectedFilter = $0; self.page = 0 })) {
+                        AppPicker("Order", selection: $ascending) {
+                            Text("Newest first").tag(false)
+                            Text("Oldest first").tag(true)
+                        }
+                        AppPicker("Filter", selection: $selectedFilter) {
                             ForEach(ChapterFilter.allCases) { Text($0.rawValue).tag($0) }
                         }
                     } label: {
-                        AppLabel("Filter chapters", systemName: selectedFilter != .all ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease", size: 17, relativeTo: .body)
+                        AppLabel("Sort and filter chapters", systemName: "line.3.horizontal.decrease.circle.fill", size: 17, relativeTo: .body)
                             .foregroundStyle(selectedFilter != .all ? (coverTint ?? .primary) : .primary)
                     }
                 }
                 AppToolbarItem(placement: .confirmationAction) { Button("Done") { if let onClose { onClose() } else { dismiss() } } }
-                if showsPager { pagerItems(items, pageCount: pageCount, page: page) }
             }
-            .toolbar(showsPager ? .visible : .hidden, for: .bottomBar)
             .chapterSelectionToolbar(
                 selection: selection, entry: entry, ordered: items,
                 allChapters: chapters, sourceKey: sourceKey)
-            .onChange(of: chapters) { _, _ in if !initialized && !chapters.isEmpty { if initialSearch.isEmpty && initialFilter == .all { goToCurrent() }; initialized = true } }
-            .onAppear { if !initialized && !chapters.isEmpty { if initialSearch.isEmpty && initialFilter == .all { goToCurrent() }; initialized = true } }
+            .onChange(of: key) { previous, current in
+                guard feedKey != current else { return }
+                selection.end()
+                if previous.ascending != current.ascending, previous.search == current.search,
+                   previous.filter == current.filter {
+                    reset(anchor: scrollTarget ?? currentChapterPath)
+                } else { reset(anchor: nil) }
+            }
+            .onChange(of: chapters) { _, _ in
+                if !initialized { initialize() }
+                else if span?.total != filtered.count {
+                    reset(anchor: scrollTarget ?? currentChapterPath)
+                }
+            }
+            .onAppear { initialize() }
             .onChange(of: scrollRequest) { _, request in
                 Task { @MainActor in
                     await Task.yield()
                     guard scrollRequest == request, let scrollTarget else { return }
-                    proxy.scrollTo(scrollTarget, anchor: .center)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        proxy.scrollTo(scrollTarget, anchor: scrollToTop ? .top : .center)
+                    }
                 }
             }
             }
         }
     }
+
+    private func feedEdge(leading: Bool, window: ChapterFeedSpan, items: [ChapterDisplay],
+                          configuration: FeedKey) -> some View {
+        Button {
+            extend(leading: leading, window: window, items: items, configuration: configuration)
+        } label: {
+            Text("Load more chapters")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 32)
+        }
+        .buttonStyle(AppPlainButtonStyle())
+        .accessibilityLabel(leading ? "Load more chapters above" : "Load more chapters")
+        // Viewport visibility, not List row prefetch, triggers a single adjacent batch.
+        .onScrollVisibilityChange(threshold: 0.5) { visible in
+            if visible {
+                visibleEdges.insert(leading)
+                if hasUserScrolled || selection.isDragSelecting {
+                    extend(leading: leading, window: window, items: items, configuration: configuration)
+                }
+            } else { visibleEdges.remove(leading) }
+        }
+        // Near-edge List mounting is a fallback, but never load a batch just
+        // because the initial programmatic jump mounted a sentinel.
+        .onAppear {
+            visibleEdges.insert(leading)
+            if hasUserScrolled || selection.isDragSelecting {
+                extend(leading: leading, window: window, items: items, configuration: configuration)
+            }
+        }
+        .onDisappear { visibleEdges.remove(leading) }
+        .id("directory-feed-edge-\(leading)-\(window.range.lowerBound)-\(window.range.upperBound)")
+    }
+
+    private func extend(leading: Bool, window: ChapterFeedSpan, items: [ChapterDisplay], configuration: FeedKey) {
+        guard initialized, feedKey == configuration, key == configuration, span == window else { return }
+        let position = leading ? window.previousPosition(ascending: true) : window.nextPosition(ascending: true)
+        guard let position else { return }
+        let start = position / batchSize * batchSize
+        var expanded = window
+        guard expanded.include(start..<min(items.count, start + batchSize)), expanded.range != window.range else { return }
+        span = expanded
+        if leading, !window.range.isEmpty {
+            // The old first row stays visible while preceding rows are inserted.
+            scrollTarget = items[window.range.lowerBound].path
+            scrollToTop = true
+            scrollRequest = UUID()
+        }
+    }
+
+    private func initialize() {
+        guard !initialized, !chapters.isEmpty else { return }
+        initialized = true
+        reset(anchor: initialSearch.isEmpty && initialFilter == .all ? currentChapterPath : nil)
+    }
+
+    private func reset(anchor: String?) {
+        let items = filtered
+        span = initialSpan(items, anchor: anchor)
+        feedKey = key
+        hasUserScrolled = false
+        visibleEdges = []
+        scrollTarget = anchor.flatMap { path in items.contains(where: { $0.path == path }) ? path : nil }
+            ?? "chapter-directory-header"
+        scrollToTop = anchor == nil
+        scrollRequest = UUID()
+    }
+
     private func goToCurrent() {
         search = ""; selectedFilter = .all
-        page = (chapters.firstIndex { $0.path == currentChapterPath } ?? 0) / pageSize
-        scrollTarget = currentChapterPath ?? chapters.first?.path; scrollRequest = UUID()
+        reset(anchor: currentChapterPath)
         jumpError = nil; jumpFocused = false
     }
+
     private func jump() {
-        guard let number = Int(jumpNumber), let index = chapters.firstIndex(where: { $0.position + 1 == number }) else {
+        guard let number = Int(jumpNumber), let chapter = chapters.first(where: { $0.position + 1 == number }) else {
             jumpError = "Enter a chapter number from this book."; return
         }
-        search = ""; selectedFilter = .all; page = index / pageSize
-        scrollTarget = chapters[index].path; scrollRequest = UUID()
+        search = ""; selectedFilter = .all
+        reset(anchor: chapter.path)
         jumpNumber = ""; jumpError = nil; jumpFocused = false
     }
 
