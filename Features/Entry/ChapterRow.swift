@@ -25,6 +25,7 @@ struct ChapterRow: View {
     var showsNumber = false
     /// Precomputed count of offline TTS voices for this chapter (0 for manga).
     var audioCount: Int = 0
+    var directory: ChapterDirectorySession? = nil
     private var isSelecting: Bool { selection?.isActive == true }
     private var isSelected: Bool { selection?.paths.contains(chapter.path) == true }
     /// Whether the metadata line under the title has anything to show. Rows are
@@ -134,7 +135,8 @@ struct ChapterRow: View {
                 chapter,
                 sourceKey: sourceKey,
                 entryURL: entry?.url ?? chapter.entryURL,
-                kind: entry?.kind ?? chapter.kind
+                kind: entry?.kind ?? chapter.kind,
+                directory: directory, chapterPosition: directory == nil ? nil : chapter.position
             )
         } label: {
             HStack(spacing: 12) {
@@ -559,6 +561,8 @@ struct ChapterSelectionToolbar: ViewModifier {
     /// Every chapter of the book, for "mark previous as read".
     let allChapters: [ChapterDisplay]
     let sourceKey: String
+    var selectionLimited = false
+    var completeDirectory = true
     @State private var showAudio = false
 
     private var picked: [Chapter] {
@@ -606,15 +610,15 @@ struct ChapterSelectionToolbar: ViewModifier {
     }
 
     @ViewBuilder private var moreMenuItems: some View {
-        AppMenuButton("Select all below", systemImage: "arrow.down.to.line") { selection.selectBelow(in: orderedPaths) }
-        AppMenuButton("Select all", systemImage: "checklist") { selection.selectAll(in: orderedPaths) }
+        AppMenuButton(selectionLimited ? "Select below on this page" : "Select all below", systemImage: "arrow.down.to.line") { selection.selectBelow(in: orderedPaths) }
+        AppMenuButton(selectionLimited ? "Select this page" : "Select all", systemImage: "checklist") { selection.selectAll(in: orderedPaths) }
         AppMenuButton("Invert selection", systemImage: "arrow.left.arrow.right") { selection.invert(in: orderedPaths) }
         if canDownload {
             Divider()
             AppMenuButton("Download", systemImage: "arrow.down.circle") { download() }
         }
         Divider()
-        AppMenuButton("Mark previous as read", systemImage: "eye") { markPreviousRead() }
+        AppMenuButton(completeDirectory ? "Mark previous as read" : "Mark loaded previous as read", systemImage: "eye") { markPreviousRead() }
         AppMenuButton(allBookmarked ? "Remove bookmark" : "Bookmark", systemImage: "bookmark") { toggleBookmark() }
         if selection.paths.count == 1, (entry?.kind ?? .novel) == .novel {
             AppMenuButton("Chapter audio", systemImage: "headphones") { showAudio = true }
@@ -750,11 +754,13 @@ private struct ChapterSelectionBar<MenuItems: View>: View {
 extension View {
     func chapterSelectionToolbar(
         selection: ChapterSelection, entry: Entry?, ordered: [ChapterDisplay],
-        allChapters: [ChapterDisplay], sourceKey: String
+        allChapters: [ChapterDisplay], sourceKey: String,
+        selectionLimited: Bool = false, completeDirectory: Bool = true
     ) -> some View {
         modifier(ChapterSelectionToolbar(
             selection: selection, entry: entry, ordered: ordered,
-            allChapters: allChapters, sourceKey: sourceKey))
+            allChapters: allChapters, sourceKey: sourceKey,
+            selectionLimited: selectionLimited, completeDirectory: completeDirectory))
     }
 }
 

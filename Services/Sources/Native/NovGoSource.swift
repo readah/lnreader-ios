@@ -3,7 +3,7 @@
 import Foundation
 import SwiftSoup
 
-actor NovGoSource: NovelSource {
+actor NovGoSource: NovelSource, PagedChapterSource {
     nonisolated let key = SourceKey.makeBuiltin(id: "novgo")
     nonisolated let kind = ContentKind.novel
     nonisolated let name = "NovGo"
@@ -18,6 +18,9 @@ actor NovGoSource: NovelSource {
     private let fetch: Fetch
     // One short-lived, completed TOC to avoid duplicating expensive initial reads.
     private var cache: (path: String, until: Date, chapters: [SourceChapter])?
+    // Multiple detail/reader sessions can coexist. Retain a small number of
+    // validated public index descriptors, keyed by canonical novel path.
+    private var headers: [String: (index: Index, until: Date)] = [:]
 
     init(fetch: Fetch? = nil) {
         self.fetch = fetch ?? { url in
@@ -116,31 +119,31 @@ actor NovGoSource: NovelSource {
         let code: Int, html: String, page: Int, pageSize: Int, totalPage: Int, totalChapters: Int
     }
 
-    func fetchEntry(_ entry: SourceEntry,
-                    onDetails: @MainActor @Sendable (SourceEntry) -> Void,
-                    onChapterProgress: @escaping @MainActor @Sendable (Int, Int) -> Void)
-        async throws -> (details: SourceEntry, chapters: [SourceChapter]) {
-        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
-        // Both metadata and the initial index live on the same public page.
-        let doc = try await document(url)
-        let metadata = try parseDetails(doc, entry: entry, url: url)
-        try Task.checkCancellation()
-        await onDetails(metadata)
-        let complete = try await chapterIndex(path: url.path, document: doc, onProgress: onChapterProgress)
-        try Task.checkCancellation()
-        return (metadata, complete)
+    private struct Index {
+        let path: String
+        let novelID: Int
+        let pageSize: Int
+        let total: Int
+        let pages: Int
+        let first: SourceChapterPage
     }
 
-    func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
-        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
-        if let cache, cache.path == url.path, cache.until > Date() { return cache.chapters }
-        let doc = try await document(url)
-        return try await chapterIndex(path: url.path, document: doc)
+    private func rows(_ elements: Elements, path: String, offset: Int, expected: Int) throws -> [SourceChapter] {
+        guard elements.count == expected else { throw SourceError.parseFailed("NovGo chapter index contains missing rows") }
+        var result: [SourceChapter] = [], seen = Set<String>()
+        for row in elements.array() {
+            guard let chapterPath = Self.path(try row.attr("href"), depth: 2),
+                  chapterPath.hasPrefix(String(path.dropLast(5)) + "/"),
+                  seen.insert(chapterPath).inserted, let title = row.firstText("span.chapter-text") else {
+                throw SourceError.parseFailed("NovGo chapter index contains invalid or repeated rows")
+            }
+            // The publisher's picker supplies oldest-first, including extras.
+            result.append(SourceChapter(url: chapterPath, name: title, chapterNumber: Double(offset + result.count + 1)))
+        }
+        return result
     }
 
-    private func chapterIndex(path: String, document doc: Document,
-                              onProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil) async throws -> [SourceChapter] {
-        try Task.checkCancellation()
+    private func index(path: String, document doc: Document) throws -> Index {
         guard let list = try doc.select("#list-chapter").first(),
               try list.attr("data-current-page") == "1", try list.attr("data-list-url") == "/ajax-chapter-list",
               let novelID = Int(try list.attr("data-novel-id")), novelID > 0,
@@ -149,50 +152,112 @@ actor NovGoSource: NovelSource {
               let pages = Int(try list.attr("data-total-page")), pages == max(1, (total + pageSize - 1) / pageSize) else {
             throw SourceError.parseFailed("NovGo chapter index")
         }
-        var result: [SourceChapter] = [], seen = Set<String>()
-        func append(_ rows: Elements, page: Int) throws {
-            guard rows.count == min(pageSize, max(0, total - (page - 1) * pageSize)) else {
-                throw SourceError.parseFailed("NovGo chapter index contains missing rows")
-            }
-            for row in rows.array() {
-                guard let chapterPath = Self.path(try row.attr("href"), depth: 2),
-                      chapterPath.hasPrefix(String(path.dropLast(5)) + "/"),
-                      seen.insert(chapterPath).inserted, let title = row.firstText("span.chapter-text") else {
-                    throw SourceError.parseFailed("NovGo chapter index contains invalid or repeated rows")
-                }
-                // Index is oldest-first and includes extras; use it to retain exact published order.
-                result.append(SourceChapter(url: chapterPath, name: title, chapterNumber: Double(result.count + 1)))
-            }
+        let first = try rows(list.select("#idData li a.con[href]"), path: path, offset: 0, expected: min(total, pageSize))
+        // A total alone misses replacements. Bind every remote page to the
+        // validated first-page URLs; never mix two headers in a directory.
+        let revision = "\(novelID):\(total):\(pageSize):" + first.map(\.url).joined(separator: "|")
+        let page = try SourceChapterPage(offset: 0, total: total, chapters: first, revision: revision)
+        let descriptor = Index(path: path, novelID: novelID, pageSize: pageSize, total: total, pages: pages, first: page)
+        headers[path] = (descriptor, Date().addingTimeInterval(300))
+        if headers.count > 4, let oldest = headers.min(by: { $0.value.until < $1.value.until })?.key {
+            headers.removeValue(forKey: oldest)
         }
-        try append(list.select("#idData li a.con[href]"), page: 1)
-        // A detail reload saw a fresh index header. Reuse a completed snapshot
-        // only if both its reported size and first page still match.
-        if let cache, cache.path == path, cache.until > Date(), cache.chapters.count == total,
-           cache.chapters.prefix(result.count).elementsEqual(result) {
-            await onProgress?(total, total)
+        return descriptor
+    }
+
+    private func readPage(_ number: Int, in index: Index) async throws -> SourceChapterPage {
+        try Task.checkCancellation()
+        guard (1...index.pages).contains(number) else { throw SourceError.entryNotFound("NovGo chapter directory page") }
+        if number == 1 { return index.first }
+        let offset = (number - 1) * index.pageSize
+        let length = min(index.pageSize, index.total - offset)
+        if let cache, cache.path == index.path, cache.until > Date(), cache.chapters.count == index.total,
+           cache.chapters.prefix(index.first.chapters.count).elementsEqual(index.first.chapters) {
+            return try SourceChapterPage(offset: offset, total: index.total,
+                chapters: Array(cache.chapters[offset..<offset + length]), revision: index.first.revision)
+        }
+        // Same page size and request as the site's normal chapter picker.
+        let target = Self.url("/ajax-chapter-list?novelId=\(index.novelID)&page=\(number)&pageSize=\(index.pageSize)")!
+        let text = try await fetch(target)
+        try Task.checkCancellation()
+        let response = try JSONDecoder().decode(ChapterPage.self, from: Data(text.utf8))
+        guard response.code == 200, response.page == number, response.pageSize == index.pageSize,
+              response.totalPage == index.pages, response.totalChapters == index.total else {
+            throw SourceError.parseFailed("NovGo chapter index changed while loading; refresh to retry")
+        }
+        let fragment = try SwiftSoup.parseBodyFragment(response.html)
+        let chapters = try rows(fragment.select("li a.con[href]"), path: index.path, offset: offset, expected: length)
+        return try SourceChapterPage(offset: offset, total: index.total, chapters: chapters, revision: index.first.revision)
+    }
+
+    func openChapterDirectory(_ entry: SourceEntry, newestFirst: Bool,
+                              onDetails: @MainActor @Sendable (SourceEntry) -> Void)
+        async throws -> (details: SourceEntry, page: SourceChapterPage) {
+        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
+        let doc = try await document(url)
+        let metadata = try parseDetails(doc, entry: entry, url: url)
+        let header = try index(path: url.path, document: doc)
+        try Task.checkCancellation()
+        await onDetails(metadata)
+        return (metadata, try await readPage(newestFirst ? header.pages : 1, in: header))
+    }
+
+    func chapterPage(_ entry: SourceEntry, containing position: Int) async throws -> SourceChapterPage {
+        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
+        let header: Index
+        if let cached = headers[url.path], cached.until > Date() {
+            header = cached.index
+        } else {
+            header = try index(path: url.path, document: await document(url))
+        }
+        guard position >= 0, position < header.total || (position == 0 && header.total == 0) else {
+            throw SourceError.entryNotFound("NovGo chapter directory position")
+        }
+        return try await readPage(position / header.pageSize + 1, in: header)
+    }
+
+    // Complete authoritative list stays available to explicit refresh,
+    // downloads and library updates; ordinary detail browsing uses the pager.
+    func fetchEntry(_ entry: SourceEntry,
+                    onDetails: @MainActor @Sendable (SourceEntry) -> Void,
+                    onChapterProgress: @escaping @MainActor @Sendable (Int, Int) -> Void)
+        async throws -> (details: SourceEntry, chapters: [SourceChapter]) {
+        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
+        let doc = try await document(url)
+        let metadata = try parseDetails(doc, entry: entry, url: url)
+        let header = try index(path: url.path, document: doc)
+        try Task.checkCancellation()
+        await onDetails(metadata)
+        return (metadata, try await chapterIndex(header, onProgress: onChapterProgress))
+    }
+
+    func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
+        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
+        if let cache, cache.path == url.path, cache.until > Date() { return cache.chapters }
+        let header = try index(path: url.path, document: await document(url))
+        return try await chapterIndex(header)
+    }
+
+    private func chapterIndex(_ index: Index,
+                              onProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil) async throws -> [SourceChapter] {
+        try Task.checkCancellation()
+        if let cache, cache.path == index.path, cache.until > Date(), cache.chapters.count == index.total,
+           cache.chapters.prefix(index.first.chapters.count).elementsEqual(index.first.chapters) {
+            await onProgress?(index.total, index.total)
             return cache.chapters
         }
-        await onProgress?(result.count, total)
-        if pages > 1 {
-            for page in 2...pages {
-                try Task.checkCancellation()
-                // Same page size and request used by the site's normal chapter picker.
-                let target = Self.url("/ajax-chapter-list?novelId=\(novelID)&page=\(page)&pageSize=\(pageSize)")!
-                let text = try await fetch(target)
-                try Task.checkCancellation()
-                let response = try JSONDecoder().decode(ChapterPage.self, from: Data(text.utf8))
-                guard response.code == 200, response.page == page, response.pageSize == pageSize,
-                      response.totalPage == pages, response.totalChapters == total else {
-                    throw SourceError.parseFailed("NovGo chapter index changed while loading; refresh to retry")
-                }
-                let fragment = try SwiftSoup.parseBodyFragment(response.html)
-                try append(fragment.select("li a.con[href]"), page: page)
-                await onProgress?(result.count, total)
+        var result: [SourceChapter] = [], seen = Set<String>()
+        for number in 1...index.pages {
+            let page = try await readPage(number, in: index)
+            guard page.offset == result.count, page.chapters.allSatisfy({ seen.insert($0.url).inserted }) else {
+                throw SourceError.parseFailed("NovGo chapter index contains invalid or repeated rows")
             }
+            result.append(contentsOf: page.chapters)
+            await onProgress?(result.count, index.total)
         }
-        guard result.count == total else { throw SourceError.parseFailed("NovGo incomplete chapter index") }
+        guard result.count == index.total else { throw SourceError.parseFailed("NovGo incomplete chapter index") }
         try Task.checkCancellation()
-        cache = (path, Date().addingTimeInterval(300), result)
+        cache = (index.path, Date().addingTimeInterval(300), result)
         return result
     }
 

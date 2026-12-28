@@ -115,35 +115,6 @@ enum ChapterOrder {
     /// Reversing changes nothing but the order — the same chapters, the same
     /// URLs — so a source cannot lose a chapter to this.
     static func normalized(_ incoming: [SourceChapter]) -> [SourceChapter] {
-        guard incoming.count > 1 else { return incoming }
-
-        let numbered = incoming.filter { $0.chapterNumber >= 0 }
-        let dated = incoming.filter { $0.dateUpload != nil }
-
-        let newestFirst = descending(numbered, by: { $0.chapterNumber })
-            ?? descending(dated, by: { $0.dateUpload?.timeIntervalSince1970 ?? 0 })
-            ?? false
-
-        return newestFirst ? Array(incoming.reversed()) : incoming
-    }
-
-    /// Whether `items` mostly counts down. `nil` when it does not say — fewer
-    /// than two usable values, or as many steps up as down.
-    ///
-    /// Counting adjacent pairs instead of comparing the ends keeps one stray
-    /// chapter (a bonus chapter numbered 0, a pinned announcement) from
-    /// flipping the whole list.
-    private static func descending<T>(_ items: [T], by value: (T) -> Double) -> Bool? {
-        guard items.count > 1 else { return nil }
-        var rising = 0
-        var falling = 0
-        var previous = value(items[0])
-        for item in items.dropFirst() {
-            let current = value(item)
-            if current > previous { rising += 1 } else if current < previous { falling += 1 }
-            previous = current
-        }
-        guard rising != falling else { return nil }
-        return falling > rising
+        SourceChapter.oldestFirst(incoming)
     }
 }
