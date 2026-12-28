@@ -389,18 +389,36 @@ final class AllMangaSource: MangaSource {
     }
 
     private static func description(of manga: [String: Any]) -> String {
-        var text = stripHTML(manga["description"] as? String ?? "") + "\n\n"
-        if let mal = string(manga["malId"]), !mal.isEmpty { text += "[MyAnimeList](https://myanimelist.net/manga/\(mal))\n" }
-        if let ani = string(manga["aniListId"]), !ani.isEmpty { text += "[AniList](https://anilist.co/manga/\(ani))\n" }
-        text += "\n\n"
+        var blocks = [stripHTML(manga["description"] as? String ?? "")]
+        var facts: [String] = []
+        let country = (manga["countryOfOrigin"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let languages = ["JP": "Japanese", "KR": "Korean", "CN": "Chinese", "TW": "Traditional Chinese"]
+        if let country, let language = languages[country] { facts.append("Original language: \(language)") }
+        if let year = (manga["airedStart"] as? [String: Any])?["year"] as? Int, year > 0 { facts.append("Year: \(year)") }
+        if let magazine = (manga["magazine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !magazine.isEmpty {
+            facts.append("Magazine: \(magazine)")
+        }
+        if manga["isAdult"] as? Bool == true { facts.append("Content rating: Adults") }
+        if let stats = manga["pageStatus"] as? [String: Any] {
+            if let rating = catalogRatingLine(average: stats["userScoreAverValue"] as? Double, votes: stats["userScoreCount"] as? Int) {
+                facts.append(rating)
+            }
+            if let views = stats["views"] as? Int, views >= 0 { facts.append("Views: \(views.formatted())") }
+        }
+        blocks.append(facts.joined(separator: "\n"))
+
+        var links: [String] = []
+        if let mal = string(manga["malId"]), !mal.isEmpty { links.append("[MyAnimeList](https://myanimelist.net/manga/\(mal))") }
+        if let ani = string(manga["aniListId"]), !ani.isEmpty { links.append("[AniList](https://anilist.co/manga/\(ani))") }
+        blocks.append(links.joined(separator: "\n"))
+
         var seen = Set([title(of: manga).lowercased()])
-        let alt = ([manga["name"] as? String].compactMap { $0 } + (manga["altNames"] as? [String] ?? []))
+        let originals = [manga["name"] as? String, manga["nativeName"] as? String].compactMap { $0 }
+        let alt = (originals + (manga["altNames"] as? [String] ?? []))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
-        if !alt.isEmpty {
-            text += "Alternative Titles:\n" + alt.map { "- \($0)" }.joined(separator: "\n")
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !alt.isEmpty { blocks.append("Alternative Titles:\n" + alt.map { "- \($0)" }.joined(separator: "\n")) }
+        return blocks.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     // MARK: - Queries and page scripts
@@ -420,7 +438,8 @@ final class AllMangaSource: MangaSource {
     private static let updateQuery =
         "query ($id: String!, $showId: String!, $search: SearchInput) { "
         + "manga(_id: $id, search: $search) { _id name thumbnail description authors genres tags status "
-        + "altNames englishName malId aniListId relatedMangas availableChaptersDetail } "
+        + "altNames nativeName englishName malId aniListId relatedMangas availableChaptersDetail "
+        + "countryOfOrigin airedStart magazine isAdult pageStatus { views userScoreCount userScoreAverValue } } "
         + "episodeInfos(showId: $showId, episodeNumStart: 0, episodeNumEnd: 9999) "
         + "{ episodeIdNum notes uploadDates } }"
 

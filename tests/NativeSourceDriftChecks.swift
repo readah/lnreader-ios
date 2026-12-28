@@ -8,6 +8,7 @@ struct NativeSourceDriftChecks {
     static func main() async throws {
         try await NovGoChecks.run()
         try await checkAllMangaCatalog()
+        try checkMangaFireCatalog()
 
         try await checkMangaKatana()
         try await checkMangaRead()
@@ -77,6 +78,33 @@ struct NativeSourceDriftChecks {
         print("PASS native-source-drift fixtures")
     }
 
+    static func checkMangaFireCatalog() throws {
+        let source = MangaFireSource()
+        let saved = SourceEntry(sourceKey: source.key, kind: .manga, url: "/manga/saved.abc", title: "Old", thumbnailURL: "old-cover")
+        func details(_ json: String) throws -> SourceEntry {
+            let response = try JSONDecoder().decode(MangaFireDetailsResponse.self, from: Data(json.utf8))
+            return source.details(from: response, replacing: saved)
+        }
+
+        let rich = try details(#"""
+        {"data":{"title":"Title","type":"manhwa","synopsis_html":"<p>Synopsis</p>","content_rating":"suggestive",
+        "year":2024,"rating":{"average":8,"count":1},"follows":0,"genres":[{"name":"Action"}],
+        "alt_titles":["Title"," alt ","ALT"],"links":[{"name":"Site","url":"https://example.org/title"},
+        {"name":"Bad","url":"javascript:bad"},{"name":"Missing"}]}}
+        """#)
+        precondition(rich.url == saved.url && rich.thumbnailURL == saved.thumbnailURL && rich.title == "Title")
+        precondition(rich.genres == ["Manhwa", "Action"])
+        let summary = rich.description ?? ""
+        for line in ["Synopsis", "Original language: Korean", "Content rating: Teen", "Year: 2024",
+                     "Rating: 8/10 (1 vote)", "Followers: 0", "Site: https://example.org/title"] {
+            precondition(summary.components(separatedBy: "\n").contains(line))
+        }
+        precondition(summary.hasSuffix("Alternative titles:\n- alt") && !summary.contains("Bad") && !summary.contains("Missing"))
+
+        let sparse = try details(#"{"data":{"title":"Title","type":"comic","rating":{"average":9,"count":0},"year":0}}"#)
+        precondition(sparse.description == nil)
+    }
+
     static func checkAllMangaCatalog() async throws {
         precondition(AllMangaSource.searchText("  King's  “A” & B’s  ") == "King “A” B")
         precondition(AllMangaSource.searchText(" ' & \" ") == "")
@@ -100,16 +128,23 @@ struct NativeSourceDriftChecks {
             "name": "Original Title", "englishName": "Catalog Title",
             "authors": [" A. Smith ", " ", "B. Lee"], "genres": ["Action"],
             "tags": ["theme:male_protagonist", "theme:action", "Plain Tag"],
-            "status": "Cancelled", "malId": "123", "altNames": ["Alternate", "Original Title", "Catalog Title"],
+            "status": "Cancelled", "malId": "123", "nativeName": "原題", "altNames": ["Alternate", "原題", "Original Title", "Catalog Title"],
+            "countryOfOrigin": " tw ", "airedStart": ["year": 2025], "magazine": " Weekly ", "isAdult": true,
+            "pageStatus": ["views": 0, "userScoreCount": 2, "userScoreAverValue": 9.0] as [String: Any],
         ], url: "/manga/fixture/saved-slug")
         precondition(details.url == "/manga/fixture/saved-slug" && details.title == "Catalog Title")
         precondition(details.author == "A. Smith, B. Lee" && details.artist == "A. Smith")
         precondition(details.genres == ["Action", "Male Protagonist", "Plain Tag"])
         precondition(details.status == .cancelled)
         precondition(details.description?.contains("https://myanimelist.net/manga/123") == true)
-        precondition(details.description?.hasSuffix("Alternative Titles:\n- Original Title\n- Alternate") == true)
+        precondition(details.description?.hasSuffix("Alternative Titles:\n- Original Title\n- 原題\n- Alternate") == true)
+        let lines = details.description?.components(separatedBy: "\n") ?? []
+        for fact in ["Original language: Traditional Chinese", "Year: 2025", "Magazine: Weekly", "Content rating: Adults", "Views: 0", "Rating: 9/10 (2 votes)"] {
+            precondition(lines.contains(fact), "Missing \(fact) in \(lines)")
+        }
         let sparse = source.details(from: ["name": "Original Title", "status": "Not Yet Released"], url: "fixture")
         precondition(sparse.author == nil && sparse.genres.isEmpty && sparse.status == .unknown)
+        precondition(sparse.description?.isEmpty != false)
 
         let pages = AllMangaSource.pages(from: [
             ["pictureUrlHead": "empty.example", "pictureUrls": []],
