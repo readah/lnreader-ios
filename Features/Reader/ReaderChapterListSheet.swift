@@ -9,8 +9,6 @@ struct ReaderChapterListSheet: View {
     let onSelectChapter: (ChapterDisplay, SourceChapterPage?) -> Void
     let onDismiss: () -> Void
     @State private var chapters: [ChapterDisplay] = []
-    /// The same setting the detail screen's menu writes.
-    @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
 
     var body: some View {
         if let directory {
@@ -26,21 +24,19 @@ struct ReaderChapterListSheet: View {
                 // The rows are value snapshots, so a read-state change made in this
                 // sheet has to rebuild them before the unread dot can go away.
                 .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in load() }
-                .onChange(of: ascending) { _, _ in load() }
         }
     }
 
     private func load() {
         // The book is already here, so pass its identity to each display value.
-        let sorted = ChapterOrder.display(entry?.visibleChapters ?? [], ascending: ascending)
         let key = entry?.sourceKey ?? ""
-        chapters = sorted.map { ChapterDisplay(chapter: $0, sourceKey: key, entryURL: entry?.url, kind: .novel) }
+        chapters = ChapterOrder.oldestFirst(entry?.visibleChapters ?? []).map { ChapterDisplay(chapter: $0, sourceKey: key, entryURL: entry?.url, kind: .novel) }
     }
 }
 
-/// A provider-native chapter window. One load at a time; never concatenate sparse
-/// ranges and call them adjacent. Selection reads a real source row, but bulk
-/// actions are deliberately left to the detail screen's persisted selection.
+/// A provider-native feed of touching chapter windows. One request at a time;
+/// never concatenate sparse cached ranges and call them adjacent. Selection
+/// passes the original validated source page, not a recomputed page or ordinal.
 private struct PagedReaderChapterSheet: View {
     let entry: Entry?
     let directory: ChapterDirectorySession
@@ -49,101 +45,184 @@ private struct PagedReaderChapterSheet: View {
     let onSelect: (ChapterDisplay, SourceChapterPage) -> Void
     let onDismiss: () -> Void
     @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
-    @Environment(\.coverTint) private var coverTint
     @Environment(\.modelContext) private var modelContext
-    @State private var page: SourceChapterPage?
+    @State private var span: ChapterFeedSpan?
+    @State private var pages: [Int: SourceChapterPage] = [:]
     @State private var rows: [ChapterDisplay] = []
     @State private var requestedPosition: Int?
+    @State private var requestedChange: FeedChange = .replace
     @State private var requestID = UUID()
     @State private var loading = true
     @State private var error: String?
+    @State private var jumpError: String?
     @State private var jump = ""
     @State private var search = ""
+    @State private var scrollTarget: String?
+    @State private var scrollToTop = false
+    @State private var scrollRequest = UUID()
+    @State private var automaticBlocked: Set<FeedChange> = []
+    @State private var leadingVisible = false
+    @State private var trailingVisible = false
+    @State private var hasUserScrolled = false
     @FocusState private var jumpFocused: Bool
+
+    private enum FeedChange: Hashable { case replace, append, prepend }
 
     var body: some View {
         let displayed = ascending ? rows : Array(rows.reversed())
         let filtered = search.isEmpty ? displayed : displayed.filter {
-            $0.name.localizedCaseInsensitiveContains(search) || String($0.position + 1) == search
+            $0.name.localizedCaseInsensitiveContains(search) || String($0.position + 1) == search.trimmingCharacters(in: .whitespaces)
         }
-        AppNavigationStack {
-            List {
-                Section {
-                    Text(entry?.displayTitle ?? directory.entry.title)
-                        .font(.headline)
-                    if let page {
-                        Text("\(page.chapters.count) loaded of \(page.total) chapters")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        TextField("Jump to chapter", text: $jump)
-                            .keyboardType(.numberPad).focused($jumpFocused)
-                        Button("Go", action: jumpToNumber)
-                            .buttonStyle(AppBorderlessButtonStyle())
-                            .disabled(loading || jump.isEmpty)
-                    }
-                    if let error {
-                        Text(error).font(.caption).foregroundStyle(.secondary)
-                        Button("Retry") { request(requestedPosition) }
-                    }
-                    if loading { ProgressView("Loading chapters…") }
-                }
-                if let page {
+
+        return AppNavigationStack {
+            ScrollViewReader { proxy in
+                List {
                     Section {
-                        ForEach(filtered) { chapter in
-                            Button { onSelect(chapter, page) } label: { chapterRow(chapter) }
+                        HStack {
+                            Text(entry?.displayTitle ?? directory.entry.title).font(.headline)
+                            Spacer()
+                            Button { focus(rows.first(where: { $0.path == currentChapterPath })?.position ?? chapterPosition) } label: {
+                                AppLabel("Go to current chapter", systemName: "location.fill", size: 17, relativeTo: .body).labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(AppBorderlessButtonStyle())
+                        }
+                        if let span {
+                            Text("\(span.range.count) loaded of \(span.total) chapters")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            TextField("Jump to chapter", text: $jump)
+                                .keyboardType(.numberPad).focused($jumpFocused)
+                            Button("Go", action: jumpToNumber)
+                                .buttonStyle(AppBorderlessButtonStyle())
+                                .disabled(jump.isEmpty)
+                        }
+                        if let jumpError { Text(jumpError).font(.caption).foregroundStyle(.secondary) }
+                        if requestedChange == .replace {
+                            if loading { ProgressView("Loading chapters…") }
+                            else if let error {
+                                Text(error).font(.caption).foregroundStyle(.secondary)
+                                Button("Retry") { retry() }
+                            }
+                        }
+                    }
+                    if let span {
+                        Section {
+                            if span.previousPosition(ascending: ascending) != nil {
+                                feedEdge(.prepend, span: span)
+                            }
+                            ForEach(filtered) { chapter in
+                                Button {
+                                    guard let page = pages.values.first(where: {
+                                        $0.contains(chapter.position)
+                                            && $0.chapters[chapter.position - $0.offset].url == chapter.path
+                                    }) else { return }
+                                    onSelect(chapter, page)
+                                } label: { chapterRow(chapter) }
                                 .buttonStyle(AppPlainButtonStyle())
-                                .disabled(loading)
+                                .disabled(loading && requestedChange == .replace)
+                                .id(chapter.path)
+                            }
+                            if filtered.isEmpty && !loading {
+                                Text(search.isEmpty ? "No chapters in the loaded range" : "No matches in loaded chapters")
+                                    .foregroundStyle(.secondary)
+                            }
+                            if span.nextPosition(ascending: ascending) != nil {
+                                feedEdge(.append, span: span)
+                            }
+                        } header: {
+                            if span.range.isEmpty { Text("Chapters") }
+                            else { Text(search.isEmpty ? "Chapters \(span.range.lowerBound + 1)–\(span.range.upperBound)" : "\(filtered.count) matches in loaded chapters") }
                         }
-                        if filtered.isEmpty && !loading {
-                            Text(search.isEmpty ? "No chapters" : "No matches in this page")
-                                .foregroundStyle(.secondary)
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting {
+                        hasUserScrolled = true
+                        if let span {
+                            if trailingVisible { autoExtend(.append, span: span) }
+                            else if leadingVisible { autoExtend(.prepend, span: span) }
                         }
-                    } header: {
-                        Text(page.chapters.isEmpty ? "Chapters" : "Chapters \(page.offset + 1)–\(page.end)")
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .appSearchable(text: $search, prompt: "Search loaded chapters")
+                .appNavigationTitle("Chapters").navigationBarTitleDisplayMode(.large)
+                .appToolbar {
+                    AppToolbarItem(placement: .topBarLeading) {
+                        AppMenu {
+                            AppPicker("Order", selection: $ascending) {
+                                Text("Newest first").tag(false)
+                                Text("Oldest first").tag(true)
+                            }
+                        } label: { AppLabel("Order chapters", systemName: "arrow.up.arrow.down", size: 17, relativeTo: .body) }
+                    }
+                    AppToolbarItem(placement: .confirmationAction) { Button("Done", action: onDismiss) }
+                }
+                .onChange(of: scrollRequest) { _, request in
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard scrollRequest == request, let scrollTarget else { return }
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            proxy.scrollTo(scrollTarget, anchor: scrollToTop ? .top : .center)
+                        }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .appSearchable(text: $search, prompt: "Search loaded page")
-            .appNavigationTitle("Chapters").navigationBarTitleDisplayMode(.large)
-            .appToolbar {
-                AppToolbarItem(placement: .topBarLeading) {
-                    AppMenu {
-                        AppPicker("Order", selection: $ascending) {
-                            Text("Newest first").tag(false)
-                            Text("Oldest first").tag(true)
-                        }
-                    } label: { AppLabel("Order chapters", systemName: "arrow.up.arrow.down", size: 17, relativeTo: .body) }
-                }
-                AppToolbarItem(placement: .confirmationAction) { Button("Done", action: onDismiss) }
-                if let page, page.total > page.chapters.count {
-                    AppToolbarItemGroup(placement: .bottomBar) {
-                        Button { request(ascending ? page.offset - 1 : page.end) } label: {
-                            AppLabel("Previous chapter page", systemName: "chevron.left", size: 17, relativeTo: .body).labelStyle(.iconOnly)
-                        }
-                        .disabled(loading || (ascending ? page.offset == 0 : page.end >= page.total))
-                        Spacer()
-                        Text("\(page.offset + 1)–\(page.end) / \(page.total)").font(.subheadline.monospacedDigit())
-                        Spacer()
-                        Button { request(ascending ? page.end : page.offset - 1) } label: {
-                            AppLabel("Next chapter page", systemName: "chevron.right", size: 17, relativeTo: .body).labelStyle(.iconOnly)
-                        }
-                        .disabled(loading || (ascending ? page.end >= page.total : page.offset == 0))
-                    }
-                }
-            }
-            .toolbar((page.map { $0.total > $0.chapters.count } ?? false) ? .visible : .hidden, for: .bottomBar)
         }
         .task(id: requestID) {
+            guard loading else { return }
             let token = requestID
             let position = requestedPosition ?? chapterPosition
-            await load(position, token: token)
+            let change = requestedChange, order = ascending
+            await load(position, change: change, order: order, token: token)
+        }
+        .onChange(of: ascending) { _, _ in
+            // A sort change invalidates any request made on the old visual edge.
+            request(chapterPosition, change: .replace)
         }
         .onReceive(NotificationCenter.default.publisher(for: .lnreaderChapterReadChanged)) { _ in
-            if let page { rebuildRows(page) }
+            rows = pages.values.sorted { $0.offset < $1.offset }.flatMap(displayRows)
         }
+    }
+
+    private func feedEdge(_ change: FeedChange, span: ChapterFeedSpan) -> some View {
+        VStack(spacing: 6) {
+            if loading && requestedChange == change {
+                ProgressView("Loading chapters…")
+            } else if let error, requestedChange == change {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+                Button("Retry") { retry() }.buttonStyle(AppBorderlessButtonStyle())
+            } else {
+                Button {
+                    extend(change, expected: span)
+                } label: {
+                    Text("Load more chapters")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(AppPlainButtonStyle())
+                .accessibilityLabel(change == .prepend ? "Load more chapters above" : "Load more chapters")
+                .disabled(loading || error != nil)
+                .onScrollVisibilityChange(threshold: 0.5) { visible in
+                    // A search of loaded rows must not drain the entire remote
+                    // catalogue just because it has few or no matches.
+                    setEdge(change, visible: visible)
+                    if visible { autoExtend(change, span: span) }
+                }
+                // List may mount its near-edge content before the viewport
+                // callback. This fallback is also gated on real user scrolling.
+                .onAppear {
+                    setEdge(change, visible: true)
+                    autoExtend(change, span: span)
+                }
+                .onDisappear { setEdge(change, visible: false) }
+            }
+        }
+        .id("reader-feed-edge-\(change)-\(span.range.lowerBound)-\(span.range.upperBound)")
     }
 
     private func chapterRow(_ chapter: ChapterDisplay) -> some View {
@@ -169,63 +248,138 @@ private struct PagedReaderChapterSheet: View {
         .contentShape(Rectangle())
     }
 
-    private func request(_ position: Int?) {
+    private func request(_ position: Int?, change: FeedChange) {
         requestedPosition = position
+        requestedChange = change
         loading = true
         error = nil
-        search = ""
+        jumpError = nil
+        if change == .replace {
+            search = ""
+            hasUserScrolled = false
+            automaticBlocked = []
+            leadingVisible = false
+            trailingVisible = false
+        }
         requestID = UUID()
     }
 
+    private func extend(_ change: FeedChange, expected: ChapterFeedSpan) {
+        guard !loading, error == nil, span == expected else { return }
+        let target = change == .prepend ? expected.previousPosition(ascending: ascending)
+            : expected.nextPosition(ascending: ascending)
+        guard let target else { return }
+        request(target, change: change)
+    }
+
+    private func setEdge(_ change: FeedChange, visible: Bool) {
+        if change == .prepend { leadingVisible = visible }
+        else { trailingVisible = visible }
+    }
+
+    private func autoExtend(_ change: FeedChange, span: ChapterFeedSpan) {
+        guard hasUserScrolled, search.isEmpty, !rows.isEmpty, !automaticBlocked.contains(change) else { return }
+        extend(change, expected: span)
+    }
+
+    private func retry() { request(requestedPosition, change: requestedChange) }
+
     private func jumpToNumber() {
-        guard let number = Int(jump), number > 0, let page, number <= page.total else {
-            error = "Enter a chapter number within this book."
+        guard let number = Int(jump), number > 0, let span, number <= span.total else {
+            jumpError = "Enter a chapter number within this book."
             return
         }
         jump = ""
         jumpFocused = false
-        request(number - 1)
+        focus(number - 1)
     }
 
-    private func load(_ position: Int?, token: UUID) async {
+    private func focus(_ position: Int?) {
+        if let position, span?.contains(position) == true,
+           let row = rows.first(where: { $0.position == position }) {
+            // An explicit jump supersedes an in-flight edge load, even when
+            // the destination is already present in the contiguous feed.
+            loading = false
+            requestID = UUID()
+            error = nil
+            jumpError = nil
+            search = ""
+            hasUserScrolled = false
+            scrollTarget = row.path
+            scrollToTop = false
+            scrollRequest = UUID()
+        } else { request(position, change: .replace) }
+    }
+
+    private func load(_ position: Int?, change: FeedChange, order: Bool, token: UUID) async {
         do {
             let first: SourceChapterPage?
             if await directory.totalCount() == nil {
-                let opened = try await directory.open(newestFirst: !ascending, onDetails: { _ in })
+                let opened = try await directory.open(newestFirst: !order, onDetails: { _ in })
                 first = opened.page
             } else {
                 first = nil
             }
             let total = await directory.totalCount() ?? 0
-            let target = position ?? (ascending ? 0 : max(0, total - 1))
+            let target = position ?? (order ? 0 : max(0, total - 1))
             let result: SourceChapterPage
             if let first, first.contains(target) || first.total == 0 { result = first }
             else if total == 0, let empty = await directory.loadedPages().first { result = empty }
             else { result = try await directory.page(containing: target) }
-            guard !Task.isCancelled, requestID == token else { return }
-            page = result
-            rebuildRows(result)
+            guard !Task.isCancelled, requestID == token, ascending == order else { return }
+
+            let newRows = displayRows(result)
+            switch change {
+            case .replace:
+                span = ChapterFeedSpan(page: result)
+                pages = [result.offset: result]
+                rows = newRows
+                scrollTarget = newRows.first(where: { $0.position == target })?.path
+                    ?? (order ? newRows.first?.path : newRows.last?.path)
+                scrollToTop = false
+                scrollRequest = UUID()
+            case .append, .prepend:
+                guard var expanded = span, expanded.include(result), expanded != span else {
+                    throw SourceError.parseFailed("Chapter directory page did not extend the loaded range")
+                }
+                let matchingRows = search.isEmpty ? rows : rows.filter {
+                    $0.name.localizedCaseInsensitiveContains(search) || String($0.position + 1) == search.trimmingCharacters(in: .whitespaces)
+                }
+                let prependedAnchor = order ? matchingRows.first?.path : matchingRows.last?.path
+                pages[result.offset] = result
+                let known = Set(rows.map(\.path))
+                let added = newRows.filter { !known.contains($0.path) }
+                rows = (rows + added).sorted { $0.position < $1.position }
+                span = expanded
+                // A page containing only hidden rows must not repeatedly fire
+                // the same visible sentinel and silently fetch the whole book.
+                if added.isEmpty { automaticBlocked.insert(change) }
+                else { automaticBlocked.remove(change) }
+                if change == .prepend, let prependedAnchor {
+                    scrollTarget = prependedAnchor
+                    scrollToTop = true
+                    scrollRequest = UUID()
+                }
+            }
             loading = false
         } catch {
-            guard !Task.isCancelled, requestID == token else { return }
+            guard !Task.isCancelled, requestID == token, ascending == order else { return }
             self.error = error.localizedDescription
             loading = false
         }
     }
 
-    private func rebuildRows(_ page: SourceChapterPage) {
+    private func displayRows(_ page: SourceChapterPage) -> [ChapterDisplay] {
         let saved: [Chapter]
         if let entry, !page.chapters.isEmpty {
             let entryURL = entry.url, key = entry.sourceKey, paths = page.chapters.map(\.url)
             let predicate = #Predicate<Chapter> {
                 $0.entry?.url == entryURL && $0.entry?.sourceKey == key && paths.contains($0.url)
             }
-            // Fetch only this bounded batch. If the store cannot answer the
-            // predicate, use its already available relationship for display.
             saved = (try? modelContext.fetch(FetchDescriptor(predicate: predicate))) ?? entry.chapters
         } else { saved = [] }
         let stored = Dictionary(saved.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
-        rows = page.chapters.enumerated().compactMap { index, source in
+        return page.chapters.enumerated().compactMap { index, source in
             let position = page.offset + index
             if let saved = stored[source.url] {
                 if saved.hidden && saved.url != currentChapterPath { return nil }
