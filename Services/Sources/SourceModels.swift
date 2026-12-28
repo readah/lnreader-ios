@@ -161,6 +161,45 @@ struct SourceChapterPage: Sendable, Hashable {
     func contains(_ position: Int) -> Bool { position >= offset && position < end }
 }
 
+/// Continuous displayed source positions, independent of disjoint cached pages.
+/// Local complete directories use filtered-array positions instead.
+struct ChapterFeedSpan: Equatable, Sendable {
+    let total: Int
+    private(set) var range: Range<Int>
+
+    init(range: Range<Int>, total: Int) {
+        precondition(total >= 0 && range.lowerBound >= 0 && range.upperBound <= total)
+        self.total = total
+        self.range = range
+    }
+
+    init(page: SourceChapterPage) {
+        self.init(range: page.offset..<page.end, total: page.total)
+    }
+
+    func contains(_ position: Int) -> Bool { range.contains(position) }
+
+    mutating func include(_ page: SourceChapterPage) -> Bool {
+        guard total == page.total else { return false }
+        return include(page.offset..<page.end)
+    }
+
+    mutating func include(_ other: Range<Int>) -> Bool {
+        guard other.lowerBound >= 0, other.upperBound <= total,
+              other.lowerBound <= range.upperBound, range.lowerBound <= other.upperBound else { return false }
+        range = min(range.lowerBound, other.lowerBound)..<max(range.upperBound, other.upperBound)
+        return true
+    }
+
+    /// The position contiguous with the visible trailing or leading edge.
+    func nextPosition(ascending: Bool) -> Int? {
+        let position = ascending ? range.upperBound : range.lowerBound - 1
+        return position >= 0 && position < total ? position : nil
+    }
+
+    func previousPosition(ascending: Bool) -> Int? { nextPosition(ascending: !ascending) }
+}
+
 // MARK: - Image page
 
 /// One page of a manga chapter.

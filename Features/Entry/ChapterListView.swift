@@ -31,18 +31,22 @@ struct ChapterListView: View {
     /// When the list was last fetched, or that it is being fetched now.
     var fetchStatus: String? = nil
     var directory: ChapterDirectorySession? = nil
-    /// Absolute bounds for a remote window, or local bounds in the filtered list.
-    var pageBounds: (offset: Int, end: Int, total: Int)?
+    var loadedCount = 0
+    var feedTotal = 0
+    var hasMoreBefore = false
+    var hasMoreAfter = false
     var isPaging = false
     var pageControlsDisabled = false
-    var searchLimitedToPage = false
+    var searchLimitedToLoaded = false
     var pageError: String?
-    var onSelectPage: ((Int) -> Void)?
+    var onLoadMore: ((Bool) -> Void)?
     var onRetryPage: (() -> Void)?
     @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
     /// Colour from the open book's cover, when Settings › Appearance turns it on.
     @Environment(\.coverTint) private var coverTint
     @Environment(\.coverTintStrength) private var tintStrength
+    @State private var visibleLeadingID: String?
+    @State private var visibleTrailingID: String?
     @State private var showSearchField = false
     @State private var showScanlators = false
     @FocusState private var searchFocused: Bool
@@ -128,8 +132,7 @@ struct ChapterListView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Chapters").font(Typography.title)
-                    Text(isLoading && totalCount == 0 ? "Loading chapter list…"
-                        : (isFiltered ? "\(filteredCount) matching chapters" + (searchLimitedToPage ? " on this page" : "") : "\(totalCount) chapters"))
+                    Text(chapterCountLabel)
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     if let fetchStatus {
                         Text(fetchStatus)
@@ -141,19 +144,11 @@ struct ChapterListView: View {
             }
             .padding(.top, 8)
 
-            pageControls
-            if isPaging {
-                ProgressView("Loading chapter page…")
-                    .frame(maxWidth: .infinity)
-            }
-            if let pageError {
-                VStack(alignment: .leading) {
-                    Text(pageError).font(Typography.small).foregroundStyle(.secondary)
-                    if let onRetryPage { Button("Retry page", action: onRetryPage) }
-                }
+            if hasMoreBefore {
+                feedControl(before: true)
             }
             if showSearchField {
-                GlassSearchField(prompt: searchLimitedToPage ? "Search this chapter page" : "Chapter name or number", text: $searchText, focus: $searchFocused)
+                GlassSearchField(prompt: searchLimitedToLoaded ? "Search loaded chapters" : "Chapter name or number", text: $searchText, focus: $searchFocused)
                     .transition(.blurReplace.combined(with: .offset(y: -6)))
             }
 
@@ -162,7 +157,7 @@ struct ChapterListView: View {
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .background(chapterCard)
             } else if chapters.isEmpty {
-                ContentUnavailableView(isFiltered ? "No matching chapters" : "No chapters yet", systemImage: "text.magnifyingglass")
+                ContentUnavailableView(isFiltered ? (searchLimitedToLoaded ? "No matches in loaded chapters" : "No matching chapters") : "No chapters yet", systemImage: "text.magnifyingglass")
             } else if (entry?.kind ?? chapters.first?.kind ?? .novel) == .manga {
                 chapterRows(audioCounts: [:])
             } else {
@@ -172,11 +167,16 @@ struct ChapterListView: View {
                     chapterRows(audioCounts: audioCounts)
                 }
             }
-            pageControls
+            feedControl(before: false)
         }
         .padding(.horizontal)
         .animation(searchAnimation, value: showSearchField)
         .onAppear { showSearchField = !searchText.isEmpty }
+        // The first short native window may become visible while its fetch
+        // task is still retiring. Recheck the actual visible edge when idle.
+        .onChange(of: isPaging || pageControlsDisabled) {
+            triggerVisibleEdge(allowLeading: false)
+        }
         .appSheet(isPresented: $showScanlators) {
             if let scanlatorSettings {
                 ScanlatorSettingsView(
@@ -187,21 +187,54 @@ struct ChapterListView: View {
         }
     }
 
-    @ViewBuilder private var pageControls: some View {
-        if let bounds = pageBounds, bounds.total > 0, let onSelectPage,
-           bounds.offset > 0 || bounds.end < bounds.total {
-            HStack {
-                Button("Older") { onSelectPage(bounds.offset - 1) }
-                    .disabled(bounds.offset == 0 || isPaging || pageControlsDisabled)
-                Spacer()
-                Text("\(bounds.offset + 1)–\(bounds.end) of \(bounds.total)")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                Button("Newer") { onSelectPage(bounds.end) }
-                    .disabled(bounds.end == bounds.total || isPaging || pageControlsDisabled)
-            }
-            .buttonStyle(.bordered)
+    private var chapterCountLabel: String {
+        if isLoading && totalCount == 0 { return "Loading chapter list…" }
+        if isFiltered {
+            return "\(filteredCount) matching chapters" + (searchLimitedToLoaded ? " loaded" : "")
         }
+        if loadedCount < feedTotal {
+            return searchLimitedToLoaded ? "\(loadedCount) of \(feedTotal) chapters loaded" : "Showing \(loadedCount) of \(feedTotal) chapters"
+        }
+        return "\(totalCount) chapters"
+    }
+
+    /// A footer retries an interrupted append; a leading control is only
+    /// relevant after a jump into the middle of a directory.
+    @ViewBuilder private func feedControl(before: Bool) -> some View {
+        if !before && isPaging {
+            ProgressView("Loading more chapters…").frame(maxWidth: .infinity)
+        } else if !before, let pageError {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(pageError).font(Typography.small).foregroundStyle(.secondary)
+                if let onRetryPage { Button("Retry", action: onRetryPage) }
+            }
+        } else if (before ? hasMoreBefore : hasMoreAfter), !isPaging {
+            Button(before ? "Load previous chapters" : "Load more chapters") { onLoadMore?(before) }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.primaryFill)
+                .disabled(pageControlsDisabled || pageError != nil)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func rowVisible(_ index: Int, id: String, visible: Bool) {
+        guard index == 0 || index == max(0, chapters.count - 4) else { return }
+        if index == 0 {
+            if visible { visibleLeadingID = id }
+            else if visibleLeadingID == id { visibleLeadingID = nil }
+        }
+        if index == max(0, chapters.count - 4) {
+            if visible { visibleTrailingID = id }
+            else if visibleTrailingID == id { visibleTrailingID = nil }
+        }
+        if visible { triggerVisibleEdge(allowLeading: true) }
+    }
+
+    private func triggerVisibleEdge(allowLeading: Bool) {
+        guard !isPaging, !pageControlsDisabled, pageError == nil,
+              !(searchLimitedToLoaded && isFiltered), !chapters.isEmpty else { return }
+        if allowLeading, hasMoreBefore, visibleLeadingID == chapters.first?.id { onLoadMore?(true) }
+        else if hasMoreAfter, visibleTrailingID == chapters[max(0, chapters.count - 4)].id { onLoadMore?(false) }
     }
 
     private func chapterRows(audioCounts: [String: Int]) -> some View {
@@ -215,6 +248,9 @@ struct ChapterListView: View {
                            showsNumber: showsChapterNumbers,
                            audioCount: audioCounts[chapter.path] ?? 0,
                            directory: directory)
+                    .onScrollVisibilityChange(threshold: 0.5) { visible in
+                        rowVisible(index, id: chapter.id, visible: visible)
+                    }
                     .overlay {
                         if chapter.id == highlightedChapterID {
                             Rectangle()

@@ -610,8 +610,8 @@ struct ChapterSelectionToolbar: ViewModifier {
     }
 
     @ViewBuilder private var moreMenuItems: some View {
-        AppMenuButton(selectionLimited ? "Select below on this page" : "Select all below", systemImage: "arrow.down.to.line") { selection.selectBelow(in: orderedPaths) }
-        AppMenuButton(selectionLimited ? "Select this page" : "Select all", systemImage: "checklist") { selection.selectAll(in: orderedPaths) }
+        AppMenuButton(selectionLimited ? "Select loaded chapters below" : "Select all below", systemImage: "arrow.down.to.line") { selection.selectBelow(in: orderedPaths) }
+        AppMenuButton(selectionLimited ? "Select loaded chapters" : "Select all", systemImage: "checklist") { selection.selectAll(in: orderedPaths) }
         AppMenuButton("Invert selection", systemImage: "arrow.left.arrow.right") { selection.invert(in: orderedPaths) }
         if canDownload {
             Divider()

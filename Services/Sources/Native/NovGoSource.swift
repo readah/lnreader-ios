@@ -16,7 +16,7 @@ actor NovGoSource: NovelSource, PagedChapterSource {
     private static let client = HTTPClient(interceptors: [RateLimitInterceptor(minimumInterval: 1.25)])
     typealias Fetch = @Sendable (URL) async throws -> String
     private let fetch: Fetch
-    // One short-lived, completed TOC to avoid duplicating expensive initial reads.
+    // A short-lived completed TOC for non-refresh complete-list consumers only.
     private var cache: (path: String, until: Date, chapters: [SourceChapter])?
     // Multiple detail/reader sessions can coexist. Retain a small number of
     // validated public index descriptors, keyed by canonical novel path.
@@ -24,7 +24,11 @@ actor NovGoSource: NovelSource, PagedChapterSource {
 
     init(fetch: Fetch? = nil) {
         self.fetch = fetch ?? { url in
-            let request = HTTPRequest(url: url, headers: ["User-Agent": "LNReader-iOS (https://github.com/readah/lnreader-ios)"])
+            var headers = ["User-Agent": "LNReader-iOS (https://github.com/readah/lnreader-ios)"]
+            if url.path == "/ajax-chapter-list" || Self.path(url.absoluteString, depth: 1) != nil {
+                headers["Cache-Control"] = "no-cache"
+            }
+            let request = HTTPRequest(url: url, headers: headers)
             let response = try await Self.client.send(request, sourceKey: "builtin:novgo")
             guard response.url.scheme == "https", response.url.host == Self.site.host else {
                 throw SourceError.parseFailed("NovGo redirected off site")
@@ -165,13 +169,13 @@ actor NovGoSource: NovelSource, PagedChapterSource {
         return descriptor
     }
 
-    private func readPage(_ number: Int, in index: Index) async throws -> SourceChapterPage {
+    private func readPage(_ number: Int, in index: Index, reuseCache: Bool = false) async throws -> SourceChapterPage {
         try Task.checkCancellation()
         guard (1...index.pages).contains(number) else { throw SourceError.entryNotFound("NovGo chapter directory page") }
         if number == 1 { return index.first }
         let offset = (number - 1) * index.pageSize
         let length = min(index.pageSize, index.total - offset)
-        if let cache, cache.path == index.path, cache.until > Date(), cache.chapters.count == index.total,
+        if reuseCache, let cache, cache.path == index.path, cache.until > Date(), cache.chapters.count == index.total,
            cache.chapters.prefix(index.first.chapters.count).elementsEqual(index.first.chapters) {
             return try SourceChapterPage(offset: offset, total: index.total,
                 chapters: Array(cache.chapters[offset..<offset + length]), revision: index.first.revision)
@@ -228,27 +232,27 @@ actor NovGoSource: NovelSource, PagedChapterSource {
         let header = try index(path: url.path, document: doc)
         try Task.checkCancellation()
         await onDetails(metadata)
-        return (metadata, try await chapterIndex(header, onProgress: onChapterProgress))
+        return (metadata, try await chapterIndex(header, reuseCache: false, onProgress: onChapterProgress))
     }
 
     func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
         guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
         if let cache, cache.path == url.path, cache.until > Date() { return cache.chapters }
         let header = try index(path: url.path, document: await document(url))
-        return try await chapterIndex(header)
+        return try await chapterIndex(header, reuseCache: true)
     }
 
-    private func chapterIndex(_ index: Index,
+    private func chapterIndex(_ index: Index, reuseCache: Bool,
                               onProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil) async throws -> [SourceChapter] {
         try Task.checkCancellation()
-        if let cache, cache.path == index.path, cache.until > Date(), cache.chapters.count == index.total,
+        if reuseCache, let cache, cache.path == index.path, cache.until > Date(), cache.chapters.count == index.total,
            cache.chapters.prefix(index.first.chapters.count).elementsEqual(index.first.chapters) {
             await onProgress?(index.total, index.total)
             return cache.chapters
         }
         var result: [SourceChapter] = [], seen = Set<String>()
         for number in 1...index.pages {
-            let page = try await readPage(number, in: index)
+            let page = try await readPage(number, in: index, reuseCache: reuseCache)
             guard page.offset == result.count, page.chapters.allSatisfy({ seen.insert($0.url).inserted }) else {
                 throw SourceError.parseFailed("NovGo chapter index contains invalid or repeated rows")
             }

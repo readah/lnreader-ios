@@ -36,28 +36,38 @@ struct EntryDetailView: View {
     @State private var isLoading = true
     /// Both initial load and refresh belong to the view's task.
     /// An identity check keeps a cancelled request from publishing into a newer one.
+    private enum FetchMode: Hashable, Sendable { case initial, latest, all }
     private struct FetchRequest: Hashable, Sendable {
         let id = UUID()
-        let force: Bool
+        let mode: FetchMode
+        var force: Bool { mode != .initial }
     }
-    @State private var fetchRequest: FetchRequest? = FetchRequest(force: false)
+    @State private var fetchRequest: FetchRequest? = FetchRequest(mode: .initial)
     @State private var chapterProgress: (loaded: Int, total: Int)?
     @State private var directory: ChapterDirectorySession?
-    @State private var directoryPage: SourceChapterPage?
+    @State private var remoteFeed: ChapterFeedSpan?
     @State private var directoryPages: [SourceChapterPage] = []
+    private enum FeedExtension: Hashable, Sendable { case reset, append, prepend, reader }
     private struct PageRequest: Hashable, Sendable {
         let id = UUID()
         let position: Int
+        var extensionMode: FeedExtension = .reset
         var readAfter = false
         var scrollAfter = false
+        var anchorID: String? = nil
     }
     @State private var pageRequest: PageRequest?
     @State private var failedPageRequest: PageRequest?
     @State private var pageError: String?
-    @State private var localWindowPosition: Int?
+    @State private var localFeed: ChapterFeedSpan?
+    @State private var localFeedFilterKey: String?
     @State private var chapterRefreshID = UUID()
+    @State private var isRefreshingChapterRows = false
+    @State private var pendingChapterScroll: ChapterScrollRequest?
+    @State private var restoringFeedAnchor = false
     @State private var fullDownloadUnread: Bool?
-    @State private var retryFullFetch = false
+    @State private var retryFetchMode: FetchMode = .initial
+    @State private var latestCheckedAt: Date?
     @State private var showFullDescription = false
     @State private var selectedFilter: ChapterFilter = .all
     @State private var errorMessage: String?
@@ -231,13 +241,13 @@ struct EntryDetailView: View {
         }
         .onChange(of: chaptersAscending) { _, ascending in
             chapterSelection.end()
-            localWindowPosition = nil
-            if let page = directoryPage, page.total > 0 {
-                selectChapterPage(ascending ? 0 : page.total - 1)
+            localFeed = nil
+            if let feed = remoteFeed, feed.total > 0 {
+                selectChapterPage(ascending ? 0 : feed.total - 1)
             }
         }
-        .onChange(of: chapterSearch) { localWindowPosition = nil }
-        .onChange(of: selectedFilter) { localWindowPosition = nil }
+        .onChange(of: chapterSearch) { resetFeedForFilter() }
+        .onChange(of: selectedFilter) { resetFeedForFilter() }
         .appAlert("Couldn't refresh", isPresented: Binding(
             get: { refetchError != nil },
             set: { if !$0 { refetchError = nil } }
@@ -275,7 +285,7 @@ struct EntryDetailView: View {
         .appSheet(isPresented: $showAudioDownloads) {
             BookAudioDownloadsView(
                 bookId: TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath),
-                bookTitle: hasCompleteDirectory ? displayTitle : displayTitle + " (loaded chapter page)",
+                bookTitle: hasCompleteDirectory ? displayTitle : displayTitle + " (loaded chapters)",
                 sourceKey: sourceKey,
                 entryURL: bookPath,
                 chapters: (hasCompleteDirectory ? allChapters : pagedChapters).map { TTSChapterChoice($0) },
@@ -341,14 +351,14 @@ struct EntryDetailView: View {
         let window = chapterWindow
         return EntryDetailScrollView(
             scrollRequest: scrollRequest,
-            onArrive: flashChapter,
+            onArrive: chapterScrollArrived,
             content: entryContent(window: window)
         )
         .scrollDisabled(chapterSelection.isDragSelecting)
         .chapterSelectionToolbar(
             selection: chapterSelection, entry: localEntry,
             ordered: window.rows, allChapters: allChapters, sourceKey: sourceKey,
-            selectionLimited: window.total > window.rows.count,
+            selectionLimited: window.total > window.end - window.offset,
             completeDirectory: hasCompleteDirectory)
         // `allChapters` is a snapshot of `ChapterDisplay` values, so a read-state
         // change has to be rebuilt from the store before the rows can show it.
@@ -442,8 +452,8 @@ struct EntryDetailView: View {
             entry: localEntry,
             allChapters: allChapters,
             chapters: displayed,
-            totalCount: directoryPage?.total ?? orderedChapters.count,
-            filteredCount: directoryPage != nil ? displayed.count : filteredChapters.count,
+            totalCount: remoteFeed?.total ?? orderedChapters.count,
+            filteredCount: remoteFeed != nil ? displayed.count : filteredChapters.count,
             showsChapterNumbers: !isManga,
             highlightedChapterID: highlightedChapterID,
             scanlatorSettings: scanlatorSettings,
@@ -455,12 +465,15 @@ struct EntryDetailView: View {
             searchText: $chapterSearch,
             fetchStatus: fetchStatus,
             directory: readerDirectory,
-            pageBounds: (window.offset, window.end, window.total),
+            loadedCount: window.end - window.offset,
+            feedTotal: window.total,
+            hasMoreBefore: chaptersAscending ? window.offset > 0 : window.end < window.total,
+            hasMoreAfter: chaptersAscending ? window.end < window.total : window.offset > 0,
             isPaging: pageRequest != nil,
-            pageControlsDisabled: isRefetching,
-            searchLimitedToPage: directoryPage != nil,
+            pageControlsDisabled: isRefetching || fetchRequest != nil || isRefreshingChapterRows || restoringFeedAnchor,
+            searchLimitedToLoaded: remoteFeed != nil,
             pageError: pageError,
-            onSelectPage: { selectChapterPage($0) },
+            onLoadMore: extendChapterFeed,
             onRetryPage: retryChapterPage
         )
     }
@@ -485,7 +498,8 @@ struct EntryDetailView: View {
         }
         if isRefetching { return "Refreshing…" }
         if isLoading { return "Loading chapters…" }
-        if directoryPage != nil { return "Chapter pages load on demand" }
+        if let latestCheckedAt { return "Latest checked \(latestCheckedAt.formatted(.relative(presentation: .named)))" }
+        if remoteFeed != nil { return "More chapters load as you scroll" }
         guard canRefetch else { return nil }
         guard let lastFetched else { return "Not fetched yet" }
         return "Updated \(lastFetched.formatted(.relative(presentation: .named)))"
@@ -501,6 +515,12 @@ struct EntryDetailView: View {
             }
             if webURL != nil {
                 webViewButton
+            }
+            if canRefetch {
+                Button { requestRefresh(mode: .all) } label: {
+                    AppMenuLabel("Refetch All", systemImage: "arrow.clockwise")
+                }
+                .disabled(fetchRequest != nil)
             }
             if canExportEPUB {
                 Button {
@@ -526,7 +546,11 @@ struct EntryDetailView: View {
     private var refreshButton: some View {
         Button {
             if fetchRequest != nil { cancelFetch() }
-            else if pageRequest != nil { pageRequest = nil }
+            else if let request = pageRequest {
+                failedPageRequest = request
+                pageError = "Loading cancelled."
+                pageRequest = nil
+            }
             else { requestRefresh() }
         } label: {
             AppIcon(systemName: fetchRequest != nil || pageRequest != nil ? "xmark.circle" : "arrow.clockwise", size: 17, relativeTo: .body)
@@ -534,34 +558,35 @@ struct EntryDetailView: View {
         .accessibilityLabel(fetchRequest != nil || pageRequest != nil ? "Cancel loading" : "Refresh")
     }
 
-    private func requestRefresh() {
+    private func requestRefresh(mode: FetchMode = .latest) {
         guard fetchRequest == nil else { return }
         pageRequest = nil
+        failedPageRequest = nil
         pageError = nil
         errorMessage = nil
         isRefetching = true
-        if lastFetched == nil { isLoading = true }
-        fetchRequest = FetchRequest(force: true)
+        if lastFetched == nil && allChapters.isEmpty { isLoading = true }
+        fetchRequest = FetchRequest(mode: mode)
     }
 
     private func retryEntry() {
         guard fetchRequest == nil else { return }
-        if retryFullFetch { requestRefresh() }
+        if retryFetchMode != .initial { requestRefresh(mode: retryFetchMode) }
         else {
             errorMessage = nil
             isLoading = true
-            fetchRequest = FetchRequest(force: false)
+            fetchRequest = FetchRequest(mode: .initial)
         }
     }
 
     private func cancelFetch() {
-        retryFullFetch = fetchRequest?.force == true
+        retryFetchMode = fetchRequest?.mode ?? .initial
         fetchRequest = nil
         chapterProgress = nil
         fullDownloadUnread = nil
         isLoading = false
         isRefetching = false
-        if lastFetched == nil {
+        if lastFetched == nil && allChapters.isEmpty {
             errorMessage = "Loading cancelled. Tap Retry to try again."
         }
     }
@@ -664,6 +689,7 @@ struct EntryDetailView: View {
         let generation = UUID()
         chapterRefreshID = generation
         if let localEntry {
+            isRefreshingChapterRows = true
             let entryURL = localEntry.url
             let entrySourceKey = localEntry.sourceKey
             let entryKind = localEntry.kind
@@ -719,6 +745,7 @@ struct EntryDetailView: View {
                         self.allChapters = mapped
                         self.lastOpenedPath = lastOpenedPath
                         self.rebuildOrderedChapters()
+                        self.finishChapterRowRefresh()
                     }
                 } catch {
                     print("⚠️ Failed to fetch chapters on background context: \(error)")
@@ -731,13 +758,14 @@ struct EntryDetailView: View {
                         }
                         self.allChapters = ChapterOrder.oldestFirst(mapped)
                         self.rebuildOrderedChapters()
+                        self.finishChapterRowRefresh()
                     }
                 }
             }
         } else {
             let kind = localEntry?.kind ?? sourceEntry?.kind ?? .novel
             let mapped: [ChapterDisplay]
-            if directoryPage != nil {
+            if remoteFeed != nil {
                 mapped = directoryPages.flatMap { page in
                     page.chapters.enumerated().map {
                         ChapterDisplay(sourceChapter: $1, position: page.offset + $0,
@@ -752,6 +780,34 @@ struct EntryDetailView: View {
             }
             self.allChapters = mapped
             rebuildOrderedChapters()
+            finishChapterRowRefresh()
+        }
+    }
+
+    private func finishChapterRowRefresh() {
+        isRefreshingChapterRows = false
+        if let pendingChapterScroll {
+            self.pendingChapterScroll = nil
+            scrollRequest = pendingChapterScroll
+        }
+    }
+
+    private func requestChapterScroll(_ request: ChapterScrollRequest) {
+        restoringFeedAnchor = request.preserveAnchor
+        if isRefreshingChapterRows {
+            pendingChapterScroll = request
+        } else {
+            pendingChapterScroll = nil
+            scrollRequest = request
+        }
+    }
+
+    private func chapterScrollArrived(_ id: String) {
+        guard scrollRequest?.id == id else { return }
+        if restoringFeedAnchor {
+            restoringFeedAnchor = false
+        } else if scrollRequest?.preserveAnchor != true {
+            flashChapter(id)
         }
     }
 
@@ -774,7 +830,7 @@ struct EntryDetailView: View {
         // would not be the other.
         let oldestFirst = ChapterOrder.oldestFirst(base)
         orderedChapters = ChapterOrder.newestFirst(base)
-        if let page = directoryPage, !hasCompleteDirectory {
+        if let page = remoteFeed, !hasCompleteDirectory {
             // Use the same sparse target for the hero, tap and hold. A gap is
             // unread/unknown, never permission to jump to a cached later title.
             let byPosition = Dictionary(oldestFirst.map { ($0.position, $0) }, uniquingKeysWith: { first, _ in first })
@@ -833,43 +889,100 @@ struct EntryDetailView: View {
         contentKind == .manga
     }
 
-    /// Native windows use absolute source positions. Complete/local lists
-    /// apply the same 500-row presentation cap to the filtered array.
-    private var chapterWindow: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int) {
-        if let page = directoryPage {
-            let paths = Set(page.chapters.map(\.url))
-            return (ChapterOrder.display(filteredChapters.filter { paths.contains($0.path) }, ascending: chaptersAscending),
-                    page.offset, page.end, page.total)
+    /// Native feed positions are source ordinals. Complete/local feeds use
+    /// indices in the filtered order (including any scanlator rules).
+    private var feedFilterKey: String { selectedFilter.rawValue + "\u{0}" + chapterSearch }
+
+    private func resetFeedForFilter() {
+        if localFeedFilterKey != feedFilterKey { localFeed = nil }
+        chapterSelection.end()
+    }
+
+    private var feedSpan: ChapterFeedSpan {
+        if let remoteFeed { return remoteFeed }
+        let total = filteredChapters.count
+        guard total > 0 else { return ChapterFeedSpan(range: 0..<0, total: 0) }
+        if let localFeed, localFeedFilterKey == feedFilterKey {
+            if localFeed.total == total { return localFeed }
+            let count = min(total, localFeed.range.count)
+            let lower = localFeed.range.upperBound == localFeed.total && !chaptersAscending
+                ? total - count : min(localFeed.range.lowerBound, total - count)
+            return ChapterFeedSpan(range: lower..<lower + count, total: total)
         }
-        let oldest = ChapterOrder.oldestFirst(filteredChapters)
-        let total = oldest.count
-        guard total > 0 else { return ([], 0, 0, 0) }
-        let limit = SourceChapterPage.maximumCount
-        let leading = chaptersAscending ? 0 : total % limit
-        let requested = localWindowPosition ?? (chaptersAscending ? 0 : total - 1)
-        let position = min(max(0, requested), total - 1)
-        let offset = position < leading ? 0 : leading + ((position - leading) / limit) * limit
-        let end = position < leading ? leading : min(total, offset + limit)
-        return (ChapterOrder.display(Array(oldest[offset..<end]), ascending: chaptersAscending), offset, end, total)
+        let count = min(total, SourceChapterPage.maximumCount)
+        return ChapterFeedSpan(range: chaptersAscending ? 0..<count : total - count..<total, total: total)
+    }
+
+    private var chapterWindow: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int) {
+        let span = feedSpan
+        let rows: [ChapterDisplay]
+        if remoteFeed != nil {
+            // Disjoint cached pages remain available for resume/reader only;
+            // never make them appear adjacent in the active scrolling feed.
+            let paths = Set(directoryPages.filter {
+                $0.offset < span.range.upperBound && $0.end > span.range.lowerBound
+            }.flatMap { page in
+                page.chapters.enumerated().compactMap {
+                    span.contains(page.offset + $0.offset) ? $0.element.url : nil
+                }
+            })
+            rows = filteredChapters.filter { paths.contains($0.path) }
+        } else {
+            let oldest = ChapterOrder.oldestFirst(filteredChapters)
+            rows = Array(oldest[span.range])
+        }
+        return (ChapterOrder.display(rows, ascending: chaptersAscending),
+                span.range.lowerBound, span.range.upperBound, span.total)
     }
 
     private var pagedChapters: [ChapterDisplay] { chapterWindow.rows }
 
+    private func extendChapterFeed(_ before: Bool) {
+        guard fetchRequest == nil, pageRequest == nil, pageError == nil,
+              !isRefreshingChapterRows, !restoringFeedAnchor else { return }
+        var span = feedSpan
+        guard let position = before ? span.previousPosition(ascending: chaptersAscending)
+                                    : span.nextPosition(ascending: chaptersAscending) else { return }
+        let anchor = before ? pagedChapters.first?.id : nil
+        if remoteFeed != nil {
+            pageRequest = PageRequest(position: position, extensionMode: before ? .prepend : .append, anchorID: anchor)
+        } else {
+            let count = SourceChapterPage.maximumCount
+            let range = position < span.range.lowerBound
+                ? max(0, span.range.lowerBound - count)..<span.range.lowerBound
+                : span.range.upperBound..<min(span.total, span.range.upperBound + count)
+            guard span.include(range) else { return }
+            localFeed = span
+            localFeedFilterKey = feedFilterKey
+            if let anchor { requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true)) }
+        }
+    }
+
     private func selectChapterPage(_ position: Int, readAfter: Bool = false, scrollAfter: Bool = false) {
         guard fetchRequest?.force != true else { return }
-        chapterSelection.end()
+        if !readAfter { chapterSelection.end() }
         pageError = nil
         failedPageRequest = nil
-        if directoryPage != nil {
-            pageRequest = PageRequest(position: position, readAfter: readAfter, scrollAfter: scrollAfter)
+        if remoteFeed != nil {
+            pageRequest = PageRequest(position: position, extensionMode: readAfter ? .reader : .reset,
+                                      readAfter: readAfter, scrollAfter: scrollAfter)
         } else if position >= 0 {
-            localWindowPosition = position
+            let total = filteredChapters.count
+            guard position < total else { return }
+            let count = min(total, SourceChapterPage.maximumCount)
+            let lower = min(max(0, position - count / 2), total - count)
+            localFeed = ChapterFeedSpan(range: lower..<lower + count, total: total)
+            localFeedFilterKey = feedFilterKey
         }
     }
 
     private func retryChapterPage() {
-        guard let failed = failedPageRequest else { return }
-        selectChapterPage(failed.position, readAfter: failed.readAfter, scrollAfter: failed.scrollAfter)
+        guard let failed = failedPageRequest, pageRequest == nil, fetchRequest == nil else { return }
+        pageError = nil
+        failedPageRequest = nil
+        pageRequest = PageRequest(position: failed.position, extensionMode: failed.extensionMode,
+                                  readAfter: failed.readAfter, scrollAfter: failed.scrollAfter,
+                                  anchorID: failed.anchorID)
     }
 
     private func loadChapterPage(_ request: PageRequest) async {
@@ -880,19 +993,17 @@ struct EntryDetailView: View {
         do {
             let page = try await directory.page(containing: request.position)
             let metadata = await directory.detailSnapshot() ?? details ?? directory.entry
-            try await installDirectoryPage(page, metadata: metadata, session: directory, requestID: request.id)
+            try await installDirectoryPage(page, metadata: metadata, session: directory, requestID: request.id,
+                                           extensionMode: request.extensionMode)
             guard !Task.isCancelled, pageRequest == request else { return }
-            if request.readAfter, page.contains(request.position) {
+            if request.readAfter || request.scrollAfter, page.contains(request.position) {
                 let value = page.chapters[request.position - page.offset]
                 let row = ChapterDisplay(sourceChapter: value, position: request.position,
                                          sourceKey: sourceKey, entryURL: bookPath, kind: contentKind)
-                openReader(row)
-            }
-            if request.scrollAfter, page.contains(request.position) {
-                let value = page.chapters[request.position - page.offset]
-                let row = ChapterDisplay(sourceChapter: value, position: request.position,
-                                         sourceKey: sourceKey, entryURL: bookPath, kind: contentKind)
-                scrollRequest = ChapterScrollRequest(id: row.id)
+                if request.readAfter { openReader(row) }
+                if request.scrollAfter { requestChapterScroll(ChapterScrollRequest(id: row.id)) }
+            } else if let anchor = request.anchorID {
+                requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true))
             }
         } catch {
             guard !Task.isCancelled, pageRequest == request else { return }
@@ -906,10 +1017,19 @@ struct EntryDetailView: View {
     }
 
     private func installDirectoryPage(_ page: SourceChapterPage, metadata: SourceEntry,
-                                      session: ChapterDirectorySession, requestID: UUID) async throws {
+                                      session: ChapterDirectorySession, requestID: UUID,
+                                      extensionMode: FeedExtension = .reset) async throws {
         let complete = await session.completeSnapshot()
         let pages = await session.loadedPages()
         guard requestIsCurrent(requestID, session: session) else { throw CancellationError() }
+        var span = remoteFeed ?? ChapterFeedSpan(page: page)
+        switch extensionMode {
+        case .reset: span = ChapterFeedSpan(page: page)
+        case .append, .prepend:
+            guard span.include(page) else { throw SourceError.parseFailed("Chapter list changed. Refresh to retry.") }
+        case .reader: break // independent cached page; no gap in the visible feed
+        }
+
         if let localEntry {
             let merger = LibraryUpdateMerger(container: modelContext.container)
             if let complete {
@@ -923,13 +1043,22 @@ struct EntryDetailView: View {
         details = metadata
         directoryPages = pages
         if let complete {
-            // A one-shot response or genuinely gap-free set can be authoritative.
             sourceChapters = complete
             fetchedAt = .now
-            directoryPage = nil
-            localWindowPosition = page.offset
+            // Finish a native feed without collapsing its already visible rows.
+            // For a one-shot source, show a bounded initial local feed.
+            if remoteFeed != nil {
+                let visible = span.range.count
+                let total = complete.count
+                let lower = min(span.range.lowerBound, total - min(visible, total))
+                localFeed = ChapterFeedSpan(range: lower..<min(total, span.range.upperBound), total: total)
+                localFeedFilterKey = feedFilterKey
+            } else {
+                localFeed = nil
+            }
+            remoteFeed = nil
         } else {
-            directoryPage = page
+            remoteFeed = span
         }
         refreshChapters()
     }
@@ -940,7 +1069,7 @@ struct EntryDetailView: View {
         if fetchRequest != nil { cancelFetch() }
         pageRequest = nil
         fullDownloadUnread = unread
-        requestRefresh()
+        requestRefresh(mode: .all)
     }
 
     private func enqueueCompleteDownload(unread: Bool, chapters source: [SourceChapter]) throws {
@@ -1134,7 +1263,7 @@ struct EntryDetailView: View {
         let url = localEntry?.url ?? sourceEntry?.url ?? ""
         guard !url.isEmpty else { return }
         let hadCompleteFetch = lastFetched != nil
-        isLoading = !hadCompleteFetch
+        isLoading = !hadCompleteFetch && allChapters.isEmpty
         isRefetching = force
         errorMessage = nil
         chapterProgress = nil
@@ -1143,21 +1272,23 @@ struct EntryDetailView: View {
             let entry = localEntry.map(Self.sourceEntry(from:))
                 ?? sourceEntry
                 ?? SourceEntry(sourceKey: sourceKey, kind: .novel, url: url, title: "")
-            if !force {
+            if request.mode == .initial {
                 let session = ChapterDirectorySession(source: source, entry: entry)
-                directory = session
-                directoryPages = []
-                // The native oldest page is already embedded in the entry HTML.
-                // Show it immediately; request the newest page directly if wanted.
-                let initial = try await session.open(newestFirst: !chaptersAscending && !isNativePagedSource,
-                                                     onDetails: { metadata in
+                let initial = try await session.open(newestFirst: !chaptersAscending, onDetails: { metadata in
                     guard !Task.isCancelled, self.fetchRequest == request else { return }
                     if self.localEntry == nil { self.details = metadata }
                 })
-                try await installDirectoryPage(initial.page, metadata: initial.details, session: session, requestID: request.id)
-                if directoryPage != nil, !chaptersAscending, initial.page.end < initial.page.total {
-                    pageRequest = PageRequest(position: initial.page.total - 1)
-                }
+                guard !Task.isCancelled, fetchRequest == request else { return }
+                let target = chaptersAscending ? 0 : max(0, initial.page.total - 1)
+                let visible = initial.page.total == 0 || initial.page.contains(target)
+                    ? initial.page : try await session.page(containing: target)
+                guard !Task.isCancelled, fetchRequest == request else { return }
+                directory = session
+                try await installDirectoryPage(visible, metadata: initial.details, session: session, requestID: request.id)
+                return
+            }
+            if request.mode == .latest, source is any PagedChapterSource {
+                try await refreshLatest(source: source, entry: entry, request: request)
                 return
             }
 
@@ -1186,9 +1317,10 @@ struct EntryDetailView: View {
                                                   chapters: result.chapters, newestFirst: !chaptersAscending)
             sourceChapters = await session.completeSnapshot() ?? []
             directory = localEntry == nil ? session : nil
-            directoryPage = nil
+            remoteFeed = nil
             directoryPages = []
-            localWindowPosition = nil
+            localFeed = nil
+            latestCheckedAt = nil
             fetchedAt = .now
             refreshChapters()
             if let unread = fullDownloadUnread {
@@ -1200,10 +1332,75 @@ struct EntryDetailView: View {
             if force && hadCompleteFetch {
                 refetchError = error.localizedDescription
             } else {
-                retryFullFetch = force
+                retryFetchMode = request.mode
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// Normal refresh checks a fresh latest window, with at most one adjacent
+    /// predecessor to validate overlap with a saved authoritative tail.
+    /// Refetch All is the only explicit exhaustive request.
+    private func refreshLatest(source: any CatalogSource, entry: SourceEntry,
+                               request: FetchRequest) async throws {
+        let baseline = localEntry?.lastUpdate
+        let tail = allChapters.map(\.position).max()
+        let session = ChapterDirectorySession(source: source, entry: entry)
+        let latest = try await session.open(newestFirst: true, onDetails: { _ in })
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+
+        var observationPages = [latest.page]
+        if localEntry != nil, let tail, latest.page.offset > tail, latest.page.offset > 0 {
+            let predecessor = try await session.page(containing: latest.page.offset - 1)
+            observationPages.insert(predecessor, at: 0)
+        }
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+
+        if let localEntry {
+            let merger = LibraryUpdateMerger(container: modelContext.container)
+            let observed = try await merger.observeLatest(id: localEntry.persistentModelID,
+                details: latest.details, pages: observationPages, expectedLastUpdate: baseline)
+            guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+            switch observed {
+            case .needsReconciliation:
+                refetchError = "The source chapter list changed. Use Refetch All to reconcile the complete directory."
+                return
+            case .unchanged, .appended:
+                // The saved full directory remains authoritative and the reader
+                // can navigate it offline. No fresh sparse feed replaces it.
+                directory = nil
+                directoryPages = []
+                remoteFeed = nil
+                details = latest.details
+                if !chaptersAscending { localFeed = nil }
+                latestCheckedAt = .now
+                refreshChapters()
+                return
+            case .partial:
+                break
+            }
+        }
+
+        // Browse or saved partial: restart a validated contiguous feed at the
+        // requested sort edge, never mix old ordinals with a fresh revision.
+        let visible = chaptersAscending && latest.page.offset > 0
+            ? try await session.page(containing: 0) : latest.page
+        let pages = await session.loadedPages()
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+        if let localEntry, !observationPages.contains(visible) {
+            try await LibraryUpdateMerger(container: modelContext.container)
+                .updatePage(id: localEntry.persistentModelID, details: latest.details, page: visible)
+        }
+        guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
+        directory = session
+        directoryPages = pages
+        remoteFeed = ChapterFeedSpan(page: visible)
+        localFeed = nil
+        sourceChapters = []
+        fetchedAt = nil
+        details = latest.details
+        latestCheckedAt = .now
+        refreshChapters()
     }
 
     /// A stored entry has to be re-expressed as a source value to be refetched.
@@ -1286,7 +1483,7 @@ struct EntryDetailView: View {
                 localEntry = added
                 isAddingToLibrary = false
             }
-            if let directory, directoryPage != nil {
+            if let directory, remoteFeed != nil {
                 do {
                     let pages = await directory.loadedPages()
                     for page in pages {
@@ -1323,7 +1520,7 @@ struct EntryDetailView: View {
     }
 
     private func continueReading() {
-        if directoryPage != nil, !hasCompleteDirectory {
+        if remoteFeed != nil, !hasCompleteDirectory {
             if let resumeChapter { openReader(resumeChapter) }
             else if let resumePosition { selectChapterPage(resumePosition, readAfter: true) }
         } else if let resumeChapter {
@@ -1337,7 +1534,7 @@ struct EntryDetailView: View {
     private func scrollToCurrentChapter() {
         hideKeyboard()
         guard let resumeChapter else {
-            if let resumePosition, directoryPage != nil {
+            if let resumePosition, remoteFeed != nil {
                 selectedFilter = .all
                 chapterSearch = ""
                 selectChapterPage(resumePosition, scrollAfter: true)
@@ -1348,14 +1545,14 @@ struct EntryDetailView: View {
             selectedFilter = .all
             chapterSearch = ""
         }
-        if directoryPage == nil {
+        if remoteFeed == nil {
             let oldest = ChapterOrder.oldestFirst(filteredChapters)
-            if let index = oldest.firstIndex(where: { $0.id == resumeChapter.id }) { localWindowPosition = index }
-        } else if let page = directoryPage, !page.contains(resumeChapter.position) {
+            if let index = oldest.firstIndex(where: { $0.id == resumeChapter.id }), !feedSpan.contains(index) { selectChapterPage(index) }
+        } else if let page = remoteFeed, !page.contains(resumeChapter.position) {
             selectChapterPage(resumeChapter.position, scrollAfter: true)
             return
         }
-        scrollRequest = ChapterScrollRequest(id: resumeChapter.id)
+        requestChapterScroll(ChapterScrollRequest(id: resumeChapter.id))
     }
 
     /// Light the row the scroll landed on, then let it fade, so the eye finds it.
@@ -1383,6 +1580,7 @@ enum ChapterFilter: String, CaseIterable, Identifiable {
 struct ChapterScrollRequest: Equatable {
     let id: String
     let token = UUID()
+    var preserveAnchor = false
 }
 
 /// A performance-optimized ScrollView wrapper that isolates scroll offset tracking
@@ -1403,17 +1601,23 @@ struct EntryDetailScrollView<Content: View>: View {
                 transaction.scrollContentOffsetAdjustmentBehavior = .disabled
             }
             .scrollDismissesKeyboard(.immediately)
-            .onChange(of: scrollRequest) { _, request in
-                guard let request else { return }
-                // A cleared filter rebuilds the rows first; scroll once they exist.
-                Task { @MainActor in
+            .task(id: scrollRequest?.token) {
+                guard let request = scrollRequest else { return }
+                // The rows have been installed before scrolling; let SwiftUI
+                // settle their identities. A newer request cancels this task.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                if request.preserveAnchor {
+                    proxy.scrollTo(request.id, anchor: .top)
                     await Task.yield()
+                } else {
                     withAnimation(AppMotion.layoutSettle(reduceMotion: reduceMotion)) {
                         proxy.scrollTo(request.id, anchor: .center)
                     }
                     try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 350))
-                    onArrive(request.id)
                 }
+                guard !Task.isCancelled else { return }
+                onArrive(request.id)
             }
         }
         .ignoresSafeArea(edges: .top)
