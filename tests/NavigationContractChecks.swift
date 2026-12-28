@@ -43,6 +43,22 @@ import Foundation
                                                  total: 1, direction: 1) == .end(position: 0))
         precondition(ChapterDirectoryStep.resolve(path: "missing", pageOffset: 0, paths: [],
                                                  total: 0, direction: 1) == .stale)
+        let ambiguous: [Int: [String]] = [48: ["chapter-48"], 49: ["chapter-49"],
+                                                   50: ["old-chapter-50", "chapter-50"]]
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-49", position: 49,
+            direction: 1, storedPositions: ambiguous) == nil, "Duplicate target ordinals must never choose arbitrarily")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-50", position: 50,
+            direction: -1, storedPositions: ambiguous) == nil, "Ambiguous current ordinal cannot establish adjacency")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-49", position: 49,
+            direction: -1, storedPositions: ambiguous) == "chapter-48")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "chapter-48", position: 48,
+            direction: -1, storedPositions: ambiguous) == nil, "Missing ordinal cannot be skipped")
+        precondition(ChapterDirectoryStep.uniqueSavedNeighbor(path: "stale-chapter-49", position: 49,
+            direction: 1, storedPositions: [49: ["chapter-49"], 50: ["chapter-50"]]) == nil)
+        // The provider's validated page still identifies the correct ordinal,
+        // irrespective of the conflicting offline cache.
+        precondition(ChapterDirectoryStep.resolve(path: "chapter-49", pageOffset: 0, paths: first,
+            total: 4000, direction: 1) == .chapter(50))
         let swipe = LibrarySwipeInteraction()
         precondition(swipe.allowsActivation(at: 0), "A normal tap opens a book")
         swipe.changed(horizontal: 4, vertical: 3)

@@ -62,6 +62,9 @@ struct ReaderView: View {
     @State private var errorMessage: String?
     @State private var isPreparingTTS = false
     @State private var cachedChapters: [Chapter] = []
+    // Include hidden stored rows here: an occupied ordinal is ambiguous even
+    // when one of its old URL variants is omitted from the visible list.
+    @State private var storedPositions: [Int: [String]] = [:]
     // Resolved once per chapter load, not on each scroll/TTS tick or toolbar redraw.
     @State private var chapterIndex: Int?
     @State private var directory: ChapterDirectorySession?
@@ -626,12 +629,40 @@ struct ReaderView: View {
 
     // MARK: - Navigation Helpers
 
-    private func neighbouringChapter(_ offset: Int) -> Chapter? {
+    private func neighbouringChapter(_ offset: Int, refresh: Bool = false) -> Chapter? {
         guard currentChapter != nil, let chapterIndex else { return nil }
+        if partialWithoutSource {
+            return uniqueSavedNeighbor(position: cachedChapters[chapterIndex].sourceOrder,
+                                       direction: offset, refresh: refresh)
+        }
         let neighbour = chapterIndex + offset
         guard cachedChapters.indices.contains(neighbour) else { return nil }
-        let chapter = cachedChapters[neighbour]
-        if partialWithoutSource, chapter.sourceOrder != cachedChapters[chapterIndex].sourceOrder + offset { return nil }
+        return cachedChapters[neighbour]
+    }
+
+    private func uniqueSavedNeighbor(position: Int, direction: Int, refresh: Bool) -> Chapter? {
+        let positions: [Int: [String]]
+        if refresh {
+            guard let entryURL else { return nil }
+            let key = sourceKey
+            let (target, overflow) = position.addingReportingOverflow(direction)
+            guard !overflow, target >= 0 else { return nil }
+            // Check only the two actual ordinals in a fresh read context. A
+            // background library refresh can have changed the saved rows since
+            // the reader's initial snapshot, even while its current HTML stays.
+            let predicate = #Predicate<Chapter> {
+                $0.entry?.url == entryURL && $0.entry?.sourceKey == key
+                    && ($0.sourceOrder == position || $0.sourceOrder == target)
+            }
+            let context = ModelContext(modelContext.container)
+            guard let rows = try? context.fetch(FetchDescriptor(predicate: predicate)) else { return nil }
+            positions = Dictionary(grouping: rows, by: \.sourceOrder).mapValues { $0.map(\.url) }
+        } else {
+            positions = storedPositions
+        }
+        guard let path = ChapterDirectoryStep.uniqueSavedNeighbor(path: currentChapterPath,
+            position: position, direction: direction, storedPositions: positions) else { return nil }
+        guard let chapter = cachedChapters.first(where: { $0.url == path }), !chapter.hidden else { return nil }
         return chapter
     }
 
@@ -642,7 +673,8 @@ struct ReaderView: View {
         guard navigationTask == nil, !isLoading else { return false }
         if directory != nil {
             guard let chapterPosition else { return false }
-            let target = chapterPosition + offset
+            let (target, overflow) = chapterPosition.addingReportingOverflow(offset)
+            guard !overflow else { return false }
             // Unknown total for a partially saved book: allow a deliberate attempt.
             // Only an authoritative page response can say this is the last chapter.
             return target >= 0 && (directoryTotal.map { target < $0 } ?? true)
@@ -656,21 +688,26 @@ struct ReaderView: View {
     private func navigate(_ offset: Int) {
         guard canNavigate(offset) else { return }
         guard let directory, let position = chapterPosition else {
-            if let chapter = neighbouringChapter(offset) {
+            if let chapter = neighbouringChapter(offset, refresh: true) {
                 navigateToChapter(path: chapter.url, name: chapter.name, position: nil)
             }
             return
         }
         let target = position + offset
-        // A partially saved book can navigate exact consecutive, stored ordinals
-        // without requiring the network (important when reading downloads).
-        // Once the directory is open, its validated page positions are authoritative.
-        if directoryTotal == nil, let chapter = cachedChapters.first(where: { $0.sourceOrder == target }) {
-            navigateToChapter(path: chapter.url, name: chapter.name, position: target)
-            return
-        }
         let start = currentChapterPath
         performDirectoryNavigation { token in
+            // Online navigation must follow the validated live directory. A
+            // known offline connection can use a unique adjacent download
+            // immediately without trying to initialise a remote session.
+            if directoryTotal == nil, !NetworkMonitor.shared.isConnected() {
+                await NetworkMonitor.shared.waitForPath()
+                guard isCurrentNavigation(token, path: start) else { return }
+                if !NetworkMonitor.shared.isConnected(),
+                   let saved = uniqueSavedNeighbor(position: position, direction: offset, refresh: true), saved.isDownloaded {
+                    navigateToChapter(path: saved.url, name: saved.name, position: target)
+                    return
+                }
+            }
             do {
                 let current = try await openPage(containing: position, directory: directory)
                 let step = ChapterDirectoryStep.resolve(path: start, pageOffset: current.offset,
@@ -701,8 +738,8 @@ struct ReaderView: View {
                 // consecutive saved chapter. Do not use this recovery for a
                 // changed/reordered directory or for a sparse gap.
                 let unavailable = (error as? HTTPError)?.isRetryable == true || error is URLError
-                if unavailable, currentChapter?.sourceOrder == position,
-                   let saved = cachedChapters.first(where: { $0.sourceOrder == target && $0.isDownloaded }) {
+                if unavailable,
+                   let saved = uniqueSavedNeighbor(position: position, direction: offset, refresh: true), saved.isDownloaded {
                     navigateToChapter(path: saved.url, name: saved.name, position: target)
                 } else {
                     throw error
@@ -805,6 +842,7 @@ struct ReaderView: View {
         // Newly inserted chapters must be resolved in this context before
         // history, progress and bookmarking can refer to them.
         cachedChapters = []
+        storedPositions = [:]
         chapterIndex = nil
         loadStoredChapters(path: currentChapterPath)
     }
@@ -841,6 +879,7 @@ struct ReaderView: View {
             var descriptor = FetchDescriptor<Chapter>(predicate: predicate, sortBy: [SortDescriptor(\.sourceOrder)])
             descriptor.relationshipKeyPathsForPrefetching = []
             if let fetched = try? modelContext.fetch(descriptor) {
+                storedPositions = Dictionary(grouping: fetched, by: \.sourceOrder).mapValues { $0.map(\.url) }
                 // Hidden chapters are excluded from complete/offline navigation.
                 cachedChapters = ChapterOrder.oldestFirst(fetched.filter { !$0.hidden || $0.url == path })
             }

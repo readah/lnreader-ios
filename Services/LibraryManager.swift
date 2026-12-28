@@ -52,25 +52,33 @@ actor LibraryUpdateMerger {
 
     func merge(_ result: UpdateResult) -> Outcome {
         if let details = result.details, result.error == nil {
+            // A completed paged directory must commit atomically against reader
+            // and detail-page saves, not sit uncommitted in a later bulk batch.
+            if result.isPagedDirectory {
+                do {
+                    let sync = try ChapterSourceSync.saveOne(id: result.job.id, details: details,
+                                                            chapters: result.chapters, context: context,
+                                                            isPagedDirectory: true)
+                    saved.commit([.init(id: result.job.id, title: result.job.title, source: result.job.sourceName,
+                                        newChapterCount: sync.newChapterCount)], save: {}, rollback: {})
+                    return Outcome(id: result.job.id, title: result.job.title, sourceName: result.job.sourceName,
+                                   error: nil, merged: true)
+                } catch {
+                    return Outcome(id: result.job.id, title: result.job.title, sourceName: result.job.sourceName,
+                                   error: error.localizedDescription, merged: false)
+                }
+            }
             guard let entry = context.model(for: result.job.id) as? Entry else {
                 return Outcome(id: result.job.id, title: result.job.title,
                                sourceName: result.job.sourceName,
                                error: "Entry no longer in database", merged: false)
-            }
-            if result.isPagedDirectory {
-                do { try ChapterSourceSync.validateComplete(result.chapters) }
-                catch {
-                    return Outcome(id: result.job.id, title: result.job.title, sourceName: result.job.sourceName,
-                                   error: error.localizedDescription, merged: false)
-                }
             }
             // Counts are dropped once, by the caller, when the whole run ends.
             // Invalidating per merged entry cleared the library's entire count
             // cache 300 times during a 300-title update.
             let sync = LibraryManager.applyUpdate(entry, details: details, chapters: result.chapters,
                                                   context: context, saveImmediately: false,
-                                                  invalidatesCounts: false,
-                                                  isPagedDirectory: result.isPagedDirectory)
+                                                  invalidatesCounts: false)
             staged.append(.init(id: result.job.id, title: entry.displayTitle,
                                 source: result.job.sourceName, newChapterCount: sync.newChapterCount))
             if staged.count >= 10 { saveBatch() }
@@ -106,17 +114,25 @@ actor LibraryUpdateMerger {
 
     func add(entry: SourceEntry, chapters: [SourceChapter], isPagedDirectory: Bool) throws -> PersistentIdentifier {
         guard isPagedDirectory else { return add(entry: entry, chapters: chapters) }
-        let added = try LibraryManager.addCompleteDirectory(entry: entry, chapters: chapters, context: context)
-        LibraryChapterCounts.notify([added.persistentModelID])
-        return added.persistentModelID
+        let id = try ChapterSourceSync.withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            return try LibraryManager.addCompleteDirectory(entry: entry, chapters: chapters, context: fresh).persistentModelID
+        }
+        LibraryChapterCounts.notify([id])
+        return id
     }
 
     /// A browse or reader session may have loaded just a few pages. Save those
     /// pages together without implying that the rest of the directory vanished.
     func add(entry: SourceEntry, pages: [SourceChapterPage]) throws -> PersistentIdentifier {
-        let added = try LibraryManager.addToLibrary(entry: entry, pages: pages, context: context)
-        LibraryChapterCounts.notify([added.persistentModelID])
-        return added.persistentModelID
+        let id = try ChapterSourceSync.withDirectoryWrite {
+            let fresh = ModelContext(context.container)
+            fresh.autosaveEnabled = false
+            return try LibraryManager.addToLibrary(entry: entry, pages: pages, context: fresh).persistentModelID
+        }
+        LibraryChapterCounts.notify([id])
+        return id
     }
 
     /// Roll back failed batches so a later save cannot silently retry them.
