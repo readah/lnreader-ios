@@ -123,3 +123,31 @@ Locally a check needs `GH_TOKEN` (any token with `issues: write`) and `GITHUB_RE
 A deletion is not a port update: do not record the deletion commit as `ported_sha`. If LNReader
 retains the native implementation independently, retire its drift entry and record the last real
 baseline and the upstream removal here. Keep the registered source key and persisted URLs intact.
+
+
+### Independent maintenance after a port
+
+A native adapter can be maintained independently without claiming parity with another app's
+implementation. Retire its drift entry, record its last actual baseline and the maintenance
+decision here, and retain its registered key, backup mappings and persisted URLs. Close old
+drift issues as not planned rather than as completed ports. Future compatibility problems
+should be filed against LNReader behavior, not upstream commit hashes.
+
+AllManga and MangaFire are independently maintained (2026-12-29):
+
+| Adapter | Last recorded port baseline | Last reviewed upstream path head |
+| --- | --- | --- |
+| AllManga ([#67](https://github.com/readah/lnreader-ios/issues/67)) | fe4ae58a1b0ae5b145a82a02b09dc28b138b6adb | 3945712f4fc3a61bf17b1879d4f3189d1e99fd37 |
+| MangaFire ([#68](https://github.com/readah/lnreader-ios/issues/68)) | 3a59f85357ad901be3c1ff16bba5c0196a836051 | 68bacf414153aff1e87fb5483985e1ed01298367 |
+
+The catalog metadata fixes are already part of LNReader (#75). Other upstream changes relate
+to chapter delivery and request verification; a provider-supported native integration for
+those changes has not been established. The reviewed heads are historical references, not
+new parity baselines. The existing adapters, saved entries, reading progress and downloads
+remain intact.
+
+The existing offline source fixtures cover catalog mapping, chapter directory and URL
+contracts, registration and identity regressions. Run them with CHECK_FIXTURES=1
+./scripts/try-native.sh. The backup checks also cover the original Mihon IDs. Synthetic
+fixtures do not establish live chapter/image delivery or provider authorization; do not add
+live protected-reader probes to CI. No separate scheduled workflow is needed.

@@ -2,18 +2,6 @@
   "$comment": "Upstream commits the native sources were ported from. `ported_sha` is the last upstream commit that touched the source's `path` and that the Swift file matches; the source-drift workflow files an issue when upstream moves past it. Bump it only when the port is actually up to date (python3 .github/scripts/check_source_drift.py --bump <id> [<sha>], which resolves the path commit for you).",
   "sources": [
     {
-      "id": "allmanga",
-      "name": "AllManga",
-      "repo": "keiyoushi/extensions-source",
-      "branch": "main",
-      "path": "src/en/allanime",
-      "ported_sha": "fe4ae58a1b0ae5b145a82a02b09dc28b138b6adb",
-      "ported_at": "2026-12-12",
-      "files": [
-        "Services/Sources/Native/AllMangaSource.swift"
-      ]
-    },
-    {
       "id": "atsumaru",
       "name": "Atsumaru",
       "repo": "keiyoushi/extensions-source",
@@ -47,19 +35,6 @@
       "ported_at": "2026-12-25",
       "files": [
         "Services/Sources/Native/HeanCmsSource.swift"
-      ]
-    },
-    {
-      "id": "mangafire",
-      "name": "MangaFire",
-      "repo": "keiyoushi/extensions-source",
-      "branch": "main",
-      "path": "src/all/mangafire",
-      "ported_sha": "3a59f85357ad901be3c1ff16bba5c0196a836051",
-      "ported_at": "2026-12-07",
-      "files": [
-        "Services/Sources/Native/MangaFireSource.swift",
-        "Services/Sources/Native/MangaFireVrf.swift"
       ]
     },
     {

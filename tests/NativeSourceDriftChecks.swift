@@ -1,4 +1,4 @@
-// Offline regressions for the native source-drift reconciliation.
+// Offline behavior regressions for native sources, independent of upstream commit hashes.
 // Run via scripts/try-native.sh CHECK_FIXTURES=... (see script header).
 import Foundation
 import SwiftSoup
@@ -7,6 +7,7 @@ import SwiftSoup
 struct NativeSourceDriftChecks {
     static func main() async throws {
         try await NovGoChecks.run()
+        checkIndependentMangaSourceIdentity()
         try await checkAllMangaCatalog()
         try checkMangaFireCatalog()
 
@@ -78,6 +79,40 @@ struct NativeSourceDriftChecks {
         print("PASS native-source-drift fixtures")
     }
 
+    // Leaving upstream hash tracking must not alter the adapter's persisted identity.
+    // Exercise the actual registry, website link routing and backup ID mapping offline.
+    static func checkIndependentMangaSourceIdentity() {
+        let sources = NativeSources.all()
+        let allManga = sources.filter { $0.key == "builtin:allmanga" }
+        let mangaFire = sources.filter { $0.key == "builtin:mangafire" }
+        precondition(allManga.count == 1 && mangaFire.count == 1)
+        guard let all = allManga.first as? AllMangaSource,
+              let fire = mangaFire.first as? MangaFireSource else {
+            preconditionFailure("Independently maintained manga sources must remain registered")
+        }
+
+        precondition(all.kind == .manga && all.name == "AllManga" && all.lang == "en")
+        precondition(fire.kind == .manga && fire.name == "MangaFire" && fire.lang == "en")
+        precondition(all.supportsLatest && fire.supportsLatest)
+        precondition(NativeSourceIDs.mihon[4_709_139_914_729_853_090] == all.key)
+        precondition(NativeSourceIDs.mihon[6_084_907_896_154_116_083] == fire.key)
+        precondition(NativeSourceIDs.sourceID(for: all.key) == 4_709_139_914_729_853_090)
+        precondition(NativeSourceIDs.sourceID(for: fire.key) == 6_084_907_896_154_116_083)
+
+        // Backups may contain the original path or a newer bare AllManga ID.
+        precondition(all.homepage?.absoluteString == "https://mkissa.to")
+        for saved in ["/manga/fixture/original-slug", "fixture"] {
+            precondition(all.webURL(saved)?.absoluteString == "https://mkissa.to/manga/fixture?fromSearch=1")
+        }
+        precondition(all.webURL("") == nil)
+
+        // Both MangaFire entry formats are persisted; website links preserve the path.
+        precondition(fire.homepage?.absoluteString == "https://mangafire.to")
+        for saved in ["/manga/fixture-title.abc", "/title/abc-fixture-title"] {
+            precondition(fire.webURL(saved)?.absoluteString == "https://mangafire.to" + saved)
+        }
+    }
+
     static func checkMangaFireCatalog() throws {
         let source = MangaFireSource()
         let saved = SourceEntry(sourceKey: source.key, kind: .manga, url: "/manga/saved.abc", title: "Old", thumbnailURL: "old-cover")
@@ -92,6 +127,7 @@ struct NativeSourceDriftChecks {
         "alt_titles":["Title"," alt ","ALT"],"links":[{"name":"Site","url":"https://example.org/title"},
         {"name":"Bad","url":"javascript:bad"},{"name":"Missing"}]}}
         """#)
+        precondition(rich.id == saved.id && rich.kind == .manga)
         precondition(rich.url == saved.url && rich.thumbnailURL == saved.thumbnailURL && rich.title == "Title")
         precondition(rich.genres == ["Manhwa", "Action"])
         let summary = rich.description ?? ""
@@ -103,6 +139,11 @@ struct NativeSourceDriftChecks {
 
         let sparse = try details(#"{"data":{"title":"Title","type":"comic","rating":{"average":9,"count":0},"year":0}}"#)
         precondition(sparse.description == nil)
+        let modern = SourceEntry(sourceKey: source.key, kind: .manga, url: "/title/abc-fixture-title", title: "Old")
+        let response = try JSONDecoder().decode(MangaFireDetailsResponse.self,
+                                                from: Data(#"{"data":{"title":"Updated"}}"#.utf8))
+        let refreshed = source.details(from: response, replacing: modern)
+        precondition(refreshed.id == modern.id && refreshed.title == "Updated")
     }
 
     static func checkAllMangaCatalog() async throws {
@@ -132,6 +173,7 @@ struct NativeSourceDriftChecks {
             "countryOfOrigin": " tw ", "airedStart": ["year": 2025], "magazine": " Weekly ", "isAdult": true,
             "pageStatus": ["views": 0, "userScoreCount": 2, "userScoreAverValue": 9.0] as [String: Any],
         ], url: "/manga/fixture/saved-slug")
+        precondition(details.id == "builtin:allmanga::/manga/fixture/saved-slug" && details.kind == .manga)
         precondition(details.url == "/manga/fixture/saved-slug" && details.title == "Catalog Title")
         precondition(details.author == "A. Smith, B. Lee" && details.artist == "A. Smith")
         precondition(details.genres == ["Action", "Male Protagonist", "Plain Tag"])
@@ -164,6 +206,7 @@ struct NativeSourceDriftChecks {
             ["episodeIdNum": "2.0", "notes": "The 7 Days"],
             ["episodeIdNum": 1, "notes": "District 9"],
         ], id: "fixture")
+        precondition(chapters.map(\.chapterNumber) == [3.5, 2, 1])
         precondition(chapters.map(\.name) == ["Chapter 3.5", "Chapter 2: The 7 Days", "Chapter 1: District 9"])
         precondition(chapters.map(\.url) == [
             "/read/fixture/a-series/chapter-3.5-sub", "/read/fixture/a-series/chapter-2-sub",
