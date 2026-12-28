@@ -150,7 +150,7 @@ struct NativeSourceDriftChecks {
         """
         let detail = """
         <div id="single_book"><h1 class="heading">Fictional Title</h1>
-        <div class="cover"><img src="https://mangakatana.com/fixture/new-cover.webp"></div>
+        <div class="cover"><picture><source type="image/webp" srcset="https://mangakatana.com/fixture/new-cover.webp"><img src="https://mangakatana.com/fixture/fallback.jpg"></picture></div>
         <div class="authors"><a class="author">Author A</a><a class="author">Author B</a></div>
         <div class="genres"><a>Fantasy</a><a>Adventure</a></div><div class="status">Completed</div>
         <div class="summary"><p>Fixture synopsis.</p></div><div class="alt_name">Alternative</div>
@@ -177,6 +177,12 @@ struct NativeSourceDriftChecks {
                 <div id="imgs"><div class="wrap_img" data-pages="2"></div></div>
                 <script>var thzq=['https://i1.mangakatana.com/fixture/1.jpg','https://evil.invalid/fixture/2.jpg'];</script>
                 """
+            case "/manga/fictional-title.1/c3":
+                return """
+                <head><meta name="referrer" content="never"></head>
+                <div id="imgs"><div class="wrap_img" data-pages="1"></div></div>
+                <script>var thzq=['https://i1.mangakatana.com/fixture/no-referrer.jpg'];</script>
+                """
             default: throw SourceError.entryNotFound(path)
             }
         }
@@ -194,6 +200,7 @@ struct NativeSourceDriftChecks {
         precondition(catalog.entries.count == 1)
         let entry = try await source.details(latest.entries[0])
         precondition(entry.url == latest.entries[0].url && entry.status == .completed)
+        precondition(entry.thumbnailURL == "https://mangakatana.com/fixture/new-cover.webp")
         precondition(entry.author == "Author A, Author B" && entry.genres == ["Fantasy", "Adventure"])
         precondition(entry.description?.contains("Fixture synopsis.") == true)
         precondition(source.webURL(entry.url)?.absoluteString == "https://mangakatana.com/manga/fictional-title.1")
@@ -203,7 +210,16 @@ struct NativeSourceDriftChecks {
         precondition(pages.map(\.index) == [0, 1] && pages[0].url.hasSuffix("/1.jpg") && pages[1].url.hasSuffix("/2.webp"))
         let request = try await source.imageRequest(pages[1])
         precondition(request.url?.absoluteString == pages[1].url)
-        precondition(request.value(forHTTPHeaderField: "Referer") == "https://mangakatana.com/manga/fictional-title.1/c10.5")
+        precondition(pages[1].headers["Referer"] == "https://mangakatana.com/")
+        precondition(pages[1].headers["Accept"]?.contains("image/webp") == true)
+        precondition(pages[1].headers["User-Agent"]?.contains("LNReaderIOS") == true)
+        precondition(request.value(forHTTPHeaderField: "Referer") == pages[1].headers["Referer"])
+        precondition(request.value(forHTTPHeaderField: "Accept") == pages[1].headers["Accept"])
+        precondition(request.value(forHTTPHeaderField: "User-Agent") == pages[1].headers["User-Agent"])
+        let noReferrer = try await source.pages(SourceChapter(url: "/manga/fictional-title.1/c3", name: "Chapter 3"))
+        precondition(noReferrer.count == 1 && noReferrer[0].headers["Referer"] == nil)
+        let privateRequest = try await source.imageRequest(noReferrer[0])
+        precondition(privateRequest.value(forHTTPHeaderField: "Referer") == nil)
         do {
             _ = try await source.pages(chapters[0])
             preconditionFailure("External image URL must not be requested")
