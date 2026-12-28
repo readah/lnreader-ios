@@ -105,6 +105,14 @@ actor LibraryUpdateMerger {
         if !result.isNoOp { LibraryChapterCounts.notify([id]) }
     }
 
+    func observeLatest(id: PersistentIdentifier, details: SourceEntry, pages: [SourceChapterPage],
+                       expectedLastUpdate: Date?) throws -> LatestChapterObservation {
+        let result = try ChapterSourceSync.observeLatest(id: id, details: details, pages: pages,
+                                                         expectedLastUpdate: expectedLastUpdate, context: context)
+        if result != .needsReconciliation { LibraryChapterCounts.notify([id]) }
+        return result
+    }
+
     /// Add an entry with its chapters on this actor's context. Inserting a few
     /// thousand chapters and saving them is too much for the main thread; the
     /// caller gets the id back and resolves it on its own context.
@@ -342,10 +350,8 @@ final class LibraryManager {
         let container = context.container
         let snapshot = SourceEntry(sourceKey: entry.sourceKey, kind: entry.kind, url: entry.url,
                                    title: entry.title)
-        async let pendingDetails = source.details(snapshot)
-        async let pendingChapters = source.chapters(snapshot)
-        let details = try await pendingDetails
-        let chapters = try await pendingChapters
+        let (details, chapters) = try await source.fetchEntry(snapshot,
+            onDetails: { _ in }, onChapterProgress: { _, _ in })
         try Task.checkCancellation()
         let merger = LibraryUpdateMerger(container: container)
         try await merger.updateOne(id: id, details: details, chapters: chapters, isPagedDirectory: true)
@@ -695,10 +701,8 @@ final class LibraryManager {
                     )
                     do {
                         try Task.checkCancellation()
-                        async let pendingDetails = work.source.details(entry)
-                        async let pendingChapters = work.source.chapters(entry)
-                        let details = try await pendingDetails
-                        let chapters = try await pendingChapters
+                        let (details, chapters) = try await work.source.fetchEntry(entry,
+                            onDetails: { _ in }, onChapterProgress: { _, _ in })
                         try Task.checkCancellation()
                         return UpdateResult(job: work.job, details: details, chapters: chapters, error: nil,
                                             isPagedDirectory: work.source is any PagedChapterSource)
