@@ -14,7 +14,9 @@ SWIFTSOUP=$(ls -d "$HOME"/Library/Developer/Xcode/DerivedData/LNReader-*/SourceP
 MODDIR=${MODDIR:-/tmp/lnr-mac}
 BIN=$MODDIR/native-live-checks-$$
 CHECK=tests/NativeLiveChecks.swift
-if [ "${CHECK_FIXTURES:-0}" = 1 ]; then CHECK=tests/NativeSourceDriftChecks.swift; fi
+if [ "${CHECK_FIXTURES:-0}" = 1 ]; then
+  CHECK="tests/NativeSourceDriftChecks.swift tests/ReadNovelFullChecks.swift tests/NovGoChecks.swift"
+fi
 trap 'rm -f "$BIN"' EXIT
 
 mkdir -p "$MODDIR"
@@ -32,7 +34,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -disable-sandbox \
   Services/Network/HTTPTypes.swift Services/Network/Interceptors.swift Services/Network/HTTPClient.swift \
   Services/Network/CookieJar.swift \
   Utilities/DateParsing.swift \
-  Services/Sources/Native/*.swift ${EXTRA:-} "$CHECK" \
+  Services/Sources/Native/*.swift ${EXTRA:-} $CHECK \
   -I "$MODDIR" -L "$MODDIR" -lSwiftSoup -o "$BIN"
 
 if [ "${CHECK_FIXTURES:-0}" = 1 ]; then
