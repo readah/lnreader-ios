@@ -145,6 +145,7 @@ enum NativeSources {
     /// The sources, in the order Browse lists them within a kind.
     static func all() -> [any CatalogSource] {
         [
+            ReadNovelFullSource(),
             NovelFireSource(), NovelPhoenixSource(), FreeWebNovelSource(),
             MangaFireSource(), AllMangaSource(), Manhwa18Source(), FourKHDSource(), OmegaScansSource(),
             AtsumaruSource(), WeebCentralSource(),

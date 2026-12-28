@@ -14,7 +14,10 @@ SWIFTSOUP=$(ls -d "$HOME"/Library/Developer/Xcode/DerivedData/LNReader-*/SourceP
 MODDIR=${MODDIR:-/tmp/lnr-mac}
 BIN=$MODDIR/native-live-checks-$$
 CHECK=tests/NativeLiveChecks.swift
-if [ "${CHECK_FIXTURES:-0}" = 1 ]; then CHECK=tests/NativeSourceDriftChecks.swift; fi
+if [ "${CHECK_FIXTURES:-0}" = 1 ]; then
+  CHECK=tests/NativeSourceDriftChecks.swift
+  EXTRA="${EXTRA:-} tests/ReadNovelFullChecks.swift"
+fi
 trap 'rm -f "$BIN"' EXIT
 
 mkdir -p "$MODDIR"

@@ -68,6 +68,7 @@ struct NativeSourceDriftChecks {
             preconditionFailure("A corrupt GCM tag must be rejected")
         } catch { }
 
+        try await ReadNovelFullChecks.run()
         print("PASS native-source-drift fixtures")
     }
 

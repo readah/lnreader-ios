@@ -36,6 +36,7 @@
 		3FD8ED1A52F11F14302BEC1C /* WebViewCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D7107F537AFC5915A42C0BC /* WebViewCapture.swift */; };
 		0E81C8622310F65C28D7D9B4 /* OmegaScansSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFC737D4CC39E892D03BD2F /* OmegaScansSource.swift */; };
 		6F29897283D90B2944E3D69B /* NovelPhoenixSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B5697954043B01F054A9A5 /* NovelPhoenixSource.swift */; };
+		A7C445A9007788563A33E107 /* ReadNovelFullSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C445A9007788563A33E108 /* ReadNovelFullSource.swift */; };
 		E9B8AF41EECD1EE578EC3999 /* NovelFireSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC166F87E5D9E67432F6F298 /* NovelFireSource.swift */; };
 		2CCC2E8F659A77319E155DFD /* NovelFireEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7FF6B9B2CA605DFE02D599C /* NovelFireEngine.swift */; };
 		1ACF56ECF8FD6283F6A7EB30 /* NativeSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8768AEB692896E206BAD1A0D /* NativeSupport.swift */; };
@@ -261,6 +262,7 @@
 		8D7107F537AFC5915A42C0BC /* WebViewCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewCapture.swift; sourceTree = "<group>"; };
 		FCFC737D4CC39E892D03BD2F /* OmegaScansSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmegaScansSource.swift; sourceTree = "<group>"; };
 		E2B5697954043B01F054A9A5 /* NovelPhoenixSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelPhoenixSource.swift; sourceTree = "<group>"; };
+		A7C445A9007788563A33E108 /* ReadNovelFullSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadNovelFullSource.swift; sourceTree = "<group>"; };
 		BC166F87E5D9E67432F6F298 /* NovelFireSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelFireSource.swift; sourceTree = "<group>"; };
 		A7FF6B9B2CA605DFE02D599C /* NovelFireEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelFireEngine.swift; sourceTree = "<group>"; };
 		8768AEB692896E206BAD1A0D /* NativeSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSupport.swift; sourceTree = "<group>"; };
@@ -896,6 +898,7 @@
 				B5CEC803D2D54F63F2623B1E /* NativeSourceIDs.swift */,
 				8768AEB692896E206BAD1A0D /* NativeSupport.swift */,
 				A7FF6B9B2CA605DFE02D599C /* NovelFireEngine.swift */,
+				A7C445A9007788563A33E108 /* ReadNovelFullSource.swift */,
 				BC166F87E5D9E67432F6F298 /* NovelFireSource.swift */,
 				E2B5697954043B01F054A9A5 /* NovelPhoenixSource.swift */,
 				FCFC737D4CC39E892D03BD2F /* OmegaScansSource.swift */,
@@ -987,6 +990,7 @@
 				3FD8ED1A52F11F14302BEC1C /* WebViewCapture.swift in Sources */,
 				0E81C8622310F65C28D7D9B4 /* OmegaScansSource.swift in Sources */,
 				6F29897283D90B2944E3D69B /* NovelPhoenixSource.swift in Sources */,
+				A7C445A9007788563A33E107 /* ReadNovelFullSource.swift in Sources */,
 				E9B8AF41EECD1EE578EC3999 /* NovelFireSource.swift in Sources */,
 				2CCC2E8F659A77319E155DFD /* NovelFireEngine.swift in Sources */,
 				1ACF56ECF8FD6283F6A7EB30 /* NativeSupport.swift in Sources */,
