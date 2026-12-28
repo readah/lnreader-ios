@@ -57,6 +57,7 @@ import SwiftData
         precondition(merged.count == 1 && merged[0].title == "Keep my title")
         precondition(merged[0].chapters.count == 1 && merged[0].chapters[0].progress == 90)
         precondition(merged[0].tracks[0].lastChapterRead == 20)
+        try checkNewNativeSourceRoundTrip(schema: schema)
         try checkOfflineFiles()
         checkQueuePlanning()
         checkTransferPresentation()
@@ -73,6 +74,38 @@ import SwiftData
             hasUnread: true, skipUnread: true, skipCompleted: false))
         print("PASS: backup encryption/authentication, wrong-key/tamper rejection, traversal rejection, full-state restore, idempotent non-destructive merge, offline manifests and missing files")
     }
+    static func checkNewNativeSourceRoundTrip(schema: Schema) throws {
+        let fixtures: [(key: String, kind: ContentKind, url: String)] = [
+            ("builtin:mangapill", .manga, "/manga/12/example"),
+            ("builtin:mangakatana", .manga, "/manga/example.12"),
+            ("builtin:readnovelfull", .novel, "/example.html"),
+            ("builtin:novgo", .novel, "/example.html"),
+        ]
+        let source = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let context = ModelContext(source)
+        for item in fixtures {
+            let entry = Entry(kind: item.kind, sourceKey: item.key, url: item.url, title: item.key)
+            entry.inLibrary = true
+            context.insert(entry)
+        }
+        try context.save()
+        let snapshot = try LibraryBackup.snapshot(context: context)
+        let data = try LibraryBackup.packUnencrypted(JSONEncoder().encode(snapshot))
+        let decoded = try LibraryBackup.open(data)
+        let target = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        _ = try LibraryBackup.restore(decoded, container: target)
+        let restored = try ModelContext(target).fetch(FetchDescriptor<Entry>())
+        precondition(restored.count == fixtures.count)
+        for item in fixtures {
+            precondition(restored.contains { $0.sourceKey == item.key && $0.kind == item.kind && $0.url == item.url && $0.inLibrary })
+        }
+        // The same path on two novel sources identifies two distinct books.
+        _ = try LibraryBackup.restore(decoded, container: target)
+        let merged = try ModelContext(target).fetch(FetchDescriptor<Entry>())
+        precondition(merged.count == fixtures.count)
+        print("PASS: native backup preserves all four new source identities without cached chapters")
+    }
+
     static func checkTransferPresentation() {
         // The row and queue feed the same stable phase. Only a real page fraction
         // is measurable; unknown progress must never animate a fabricated sweep.

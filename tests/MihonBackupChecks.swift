@@ -84,6 +84,7 @@ struct MihonBackupChecks {
         try checkEncodeRoundTrip()
         try checkRestoreAndMerge()
         try checkExportFromStore()
+        try checkNewNativeMangaSourceRoundTrip()
         try checkExportRejectsNoManga()
         try checkGzipSafety()
         try checkRejectsGarbage()
@@ -152,6 +153,7 @@ struct MihonBackupChecks {
                 "builtin:mangafire", "builtin:allmanga", "builtin:manhwa18", "builtin:fourkhd",
                 "builtin:omegascans", "builtin:metarthunter",
                 "builtin:atsumaru", "builtin:weebcentral",
+                "builtin:mangapill", "builtin:mangakatana",
             ],
             "every native manga source carries a Mihon id")
 
@@ -330,6 +332,45 @@ struct MihonBackupChecks {
         let restoreContainer = try makeContainer()
         let summary = try MihonBackup.restore(decoded, into: restoreContainer)
         expect(summary.added == 1 && summary.chapters == 2, "restored into fresh store")
+    }
+
+    private static func checkNewNativeMangaSourceRoundTrip() throws {
+        let fixtures: [(key: String, title: String, url: String, id: Int64)] = [
+            ("builtin:mangapill", "MangaPill", "/manga/12/example",
+             8_448_310_129_093_543_312),
+            ("builtin:mangakatana", "MangaKatana", "/manga/example.12",
+             3_170_561_626_848_540_385),
+        ]
+        let source = try makeContainer()
+        let context = ModelContext(source)
+        for item in fixtures {
+            let entry = Entry(kind: .manga, sourceKey: item.key, url: item.url, title: item.title)
+            entry.inLibrary = true
+            context.insert(entry)
+        }
+        try context.save()
+
+        // No cached chapters or pre-existing destination entries may be needed to identify a source.
+        let decoded = try MihonBackup.decode(MihonBackup.export(context: context))
+        for item in fixtures {
+            expect(decoded.sourceNames[item.id] == item.title, "canonical source ID and name")
+            expect(decoded.manga.contains { $0.source == item.id && $0.url == item.url }, "source identity exported")
+            expect(MihonBackup.sourceKey(forSource: item.id) == item.key, "canonical source ID restored")
+        }
+        let preview = MihonBackup.preview(decoded)
+        expect(preview.matched == 2 && preview.unmatched.isEmpty, "both new manga sources matched")
+
+        let restored = try makeContainer()
+        let summary = try MihonBackup.restore(decoded, into: restored)
+        expect(summary.added == 2 && summary.unmatchedSources.isEmpty, "new sources restored without orphans")
+        let entries = try ModelContext(restored).fetch(FetchDescriptor<Entry>())
+        expect(entries.count == 2, "both source-backed titles present")
+        for item in fixtures {
+            expect(entries.contains { $0.sourceKey == item.key && $0.kind == .manga && $0.url == item.url },
+                   "restored native key, kind and relative URL agree")
+        }
+        let repeatRestore = try MihonBackup.restore(decoded, into: restored)
+        expect(repeatRestore.added == 0 && repeatRestore.merged == 2, "restore merges matching native sources")
     }
 
     private static func checkExportRejectsNoManga() throws {
