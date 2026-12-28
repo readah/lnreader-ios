@@ -18,9 +18,27 @@ struct V2FoundationChecks {
         checkDateParsing()
         checkCloudflareDetection()
         checkHeaderHandling()
+        checkCoverRequests()
         checkRetryPolicy()
         print("PASS: v2 foundation — status mapping, source identity, filter defaults, "
             + "date parsing, Cloudflare detection, header handling, retry policy")
+    }
+
+    private static func checkCoverRequests() {
+        let cover = URL(string: "https://cdn.readdetectiveconan.com/file/mangapill/i/123.webp?h=fixture")!
+        let request = HTTPRequest.cover(cover)
+        precondition(request.url == cover && request.method == "GET")
+        precondition(request.header("Referer") == "https://mangapill.com/")
+        for unrelated in [
+            "https://cdn.readdetectiveconan.com/file/mangap/2026/53/123/1.jpeg",
+            "https://cdn.readdetectiveconan.com/file/other/i/123.jpeg",
+            "https://cdn.readdetectiveconan.com.evil.invalid/file/mangapill/i/123.jpeg",
+            "https://cdn.readdetectiveconan.com:8443/file/mangapill/i/123.jpeg",
+            "https://example.invalid/file/mangapill/i/123.jpeg",
+            "file:///tmp/cover.png"
+        ] {
+            precondition(HTTPRequest.cover(URL(string: unrelated)!).header("Referer") == nil)
+        }
     }
 
     // MARK: Status
