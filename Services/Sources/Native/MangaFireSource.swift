@@ -126,7 +126,11 @@ final class MangaFireSource: MangaSource {
     func webURL(_ entryURL: String) -> URL? { URL(string: site.absolute(entryURL)) }
 
     func details(_ entry: SourceEntry) async throws -> SourceEntry {
-        let response: DetailsResponse = try await api("/titles/\(Self.hid(of: entry.url))")
+        let response: MangaFireDetailsResponse = try await api("/titles/\(Self.hid(of: entry.url))")
+        return details(from: response, replacing: entry)
+    }
+
+    func details(from response: MangaFireDetailsResponse, replacing entry: SourceEntry) -> SourceEntry {
         let data = response.data
         var genres: [String] = []
         if let type = data.type, !type.isEmpty { genres.append(type.prefix(1).uppercased() + type.dropFirst()) }
@@ -139,7 +143,30 @@ final class MangaFireSource: MangaSource {
         if let synopsis = data.synopsisHtml.map(Self.plainText), !synopsis.isEmpty {
             blocks.append(synopsis)
         }
-        let alternatives = (data.altTitles ?? []).filter { !$0.isEmpty && $0 != data.title }
+        var facts: [String] = []
+        switch data.type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "manga", "mangá", "манга", "مانجا", "مانغا", "มังงะ": facts.append("Original language: Japanese")
+        case "manhwa", "manwha", "манхва", "مانهوا", "มังฮวา": facts.append("Original language: Korean")
+        case "manhua", "маньхуа", "مانها", "มังฮัว": facts.append("Original language: Chinese")
+        default: break
+        }
+        let ratings = ["safe": "Everyone", "suggestive": "Teen", "erotica": "Mature", "pornographic": "Adults"]
+        if let value = data.contentRating, let rating = ratings[value] { facts.append("Content rating: \(rating)") }
+        if let year = data.year, year > 0 { facts.append("Year: \(year)") }
+        if let rating = catalogRatingLine(average: data.rating?.average, votes: data.rating?.count) { facts.append(rating) }
+        if let follows = data.follows, follows >= 0 { facts.append("Followers: \(follows.formatted())") }
+        if !facts.isEmpty { blocks.append(facts.joined(separator: "\n")) }
+
+        let links = (data.links ?? []).compactMap { link -> String? in
+            guard let url = link.url.flatMap(URL.init(string:)),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+            let label = link.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return label.isEmpty ? url.absoluteString : "\(label): \(url.absoluteString)"
+        }
+        if !links.isEmpty { blocks.append(links.joined(separator: "\n")) }
+        var seen = Set([data.title.lowercased()])
+        let alternatives = (data.altTitles ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
         if !alternatives.isEmpty {
             blocks.append("Alternative titles:\n" + alternatives.map { "- \($0)" }.joined(separator: "\n"))
         }
@@ -389,10 +416,17 @@ private struct TitleDTO: Decodable {
     let poster: PosterDTO?
 }
 
-private struct DetailsResponse: Decodable {
-    let data: Details
+struct MangaFireDetailsResponse: Decodable {
+    fileprivate let data: Details
 
-    struct Details: Decodable {
+    fileprivate struct Details: Decodable {
+        struct Rating: Decodable { let average: Double?, count: Int? }
+        struct Link: Decodable { let name: String?, url: String? }
+        let contentRating: String?
+        let year: Int?
+        let follows: Int?
+        let rating: Rating?
+        let links: [Link]?
         let title: String
         let type: String?
         let status: String?
@@ -406,7 +440,8 @@ private struct DetailsResponse: Decodable {
         let demographics: [EntityDTO]?
         let themes: [EntityDTO]?
         enum CodingKeys: String, CodingKey {
-            case title, type, status, poster, authors, artists, formats, genres, demographics, themes
+            case title, type, status, poster, authors, artists, formats, genres, demographics, themes, year, follows, rating, links
+            case contentRating = "content_rating"
             case altTitles = "alt_titles"
             case synopsisHtml = "synopsis_html"
         }

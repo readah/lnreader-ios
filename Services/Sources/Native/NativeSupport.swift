@@ -120,6 +120,14 @@ extension String {
     }
 }
 
+// MARK: - Catalog metadata
+
+/// An absent or unrated score isn't a zero-star review.
+func catalogRatingLine(average: Double?, votes: Int?) -> String? {
+    guard let average, (0...10).contains(average), let votes, votes > 0 else { return nil }
+    return "Rating: \(average.formatted(.number.precision(.fractionLength(0...2))))/10 (\(votes.formatted()) \(votes == 1 ? "vote" : "votes"))"
+}
+
 // MARK: - SwiftSoup conveniences
 
 extension Element {
