@@ -110,6 +110,7 @@ struct MangaPageView: View {
             )
             guard !Task.isCancelled else { return }
             guard let decoded else {
+                await loader.discardInvalidImage(data, for: page)
                 throw HTTPError.transport("Page \(page.index + 1) is not a valid image")
             }
             PageImageCache.store(decoded, forKey: requestedURL)

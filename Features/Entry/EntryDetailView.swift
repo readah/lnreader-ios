@@ -34,6 +34,14 @@ struct EntryDetailView: View {
     @State private var details: SourceEntry?
     @State private var sourceChapters: [SourceChapter] = []
     @State private var isLoading = true
+    /// Both initial load and refresh belong to the view's task.
+    /// An identity check keeps a cancelled request from publishing into a newer one.
+    private struct FetchRequest: Hashable, Sendable {
+        let id = UUID()
+        let force: Bool
+    }
+    @State private var fetchRequest: FetchRequest? = FetchRequest(force: false)
+    @State private var chapterProgress: (loaded: Int, total: Int)?
     @State private var showFullDescription = false
     @State private var selectedFilter: ChapterFilter = .all
     @State private var errorMessage: String?
@@ -173,40 +181,50 @@ struct EntryDetailView: View {
                 .background { BookHeroAnchor() }
                 .padding(.bottom, 16)
 
-                if isLoading && localEntry == nil {
+                if isLoading && localEntry == nil && details == nil {
                     ProgressView("Loading entry details…")
                         .frame(maxWidth: .infinity)
                         .frame(height: 200)
-                } else if let error = errorMessage {
-                    ContentUnavailableView(
-                        "Error",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(error)
-                    )
                 } else {
-                    EntryInfoSection(
-                        summary: localEntry?.displaySummary ?? details?.description,
-                        genres: displayGenres,
-                        showFullDescription: $showFullDescription
-                    )
+                    if localEntry != nil || details != nil {
+                        EntryInfoSection(
+                            summary: localEntry?.displaySummary ?? details?.description,
+                            genres: displayGenres,
+                            showFullDescription: $showFullDescription
+                        )
+                    }
 
-                    ChapterListView(
-                        entry: localEntry,
-                        allChapters: allChapters,
-                        chapters: displayed,
-                        totalCount: orderedChapters.count,
-                        filteredCount: filtered.count,
-                        showsChapterNumbers: !isManga,
-                        highlightedChapterID: highlightedChapterID,
-                        scanlatorSettings: scanlatorSettings,
-                        precomputedScanlators: availableScanlators,
-                        sourceKey: sourceKey,
-                        isLoading: isLoading,
-                        selection: localEntry == nil ? nil : chapterSelection,
-                        selectedFilter: $selectedFilter,
-                        searchText: $chapterSearch,
-                        fetchStatus: fetchStatus
-                    )
+                    if let error = errorMessage {
+                        ContentUnavailableView {
+                            Label("Couldn't finish loading", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            if canRefetch {
+                                Button("Retry", action: requestRefresh)
+                                    .disabled(fetchRequest != nil)
+                            }
+                        }
+                    }
+                    if errorMessage == nil || !allChapters.isEmpty {
+                        ChapterListView(
+                            entry: localEntry,
+                            allChapters: allChapters,
+                            chapters: displayed,
+                            totalCount: orderedChapters.count,
+                            filteredCount: filtered.count,
+                            showsChapterNumbers: !isManga,
+                            highlightedChapterID: highlightedChapterID,
+                            scanlatorSettings: scanlatorSettings,
+                            precomputedScanlators: availableScanlators,
+                            sourceKey: sourceKey,
+                            isLoading: isLoading,
+                            selection: localEntry == nil ? nil : chapterSelection,
+                            selectedFilter: $selectedFilter,
+                            searchText: $chapterSearch,
+                            fetchStatus: fetchStatus
+                        )
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -332,7 +350,10 @@ struct EntryDetailView: View {
         // Scanlator priority changes the merge/hide result, so the ordered list
         // has to be rebuilt — it is no longer a computed property.
         .onChange(of: scanlatorSettings.value) { rebuildOrderedChapters() }
-        .task { await fetchDetails() }
+        .task(id: fetchRequest) { [fetchRequest] in
+            guard let request = fetchRequest else { return }
+            await fetchDetails(request)
+        }
         .appAlert("Couldn't refresh", isPresented: Binding(
             get: { refetchError != nil },
             set: { if !$0 { refetchError = nil } }
@@ -368,7 +389,11 @@ struct EntryDetailView: View {
 
     /// When the list was last fetched, shown under the chapter count.
     private var fetchStatus: String? {
+        if let progress = chapterProgress {
+            return "Loading \(progress.loaded) of \(progress.total) chapters…"
+        }
         if isRefetching { return "Refreshing…" }
+        if isLoading { return "Loading chapters…" }
         guard canRefetch else { return nil }
         guard let lastFetched else { return "Not fetched yet" }
         return "Updated \(lastFetched.formatted(.relative(presentation: .named)))"
@@ -404,23 +429,34 @@ struct EntryDetailView: View {
         .menuOrder(.fixed)
     }
 
-    /// Refetches details and chapters. There is no pull to refresh: pulling down
-    /// dismisses this screen. It sits on the bar rather than inside `…` because
-    /// it is the one action you come back to this screen to repeat; the status
-    /// under the chapter count says "Refreshing…" and the icon becomes a
-    /// spinner while it runs.
+    /// Refresh and cancel share one slot. The view task is cancelled on departure,
+    /// and a late result cannot replace the screen's current request.
     private var refreshButton: some View {
         Button {
-            Task { await fetchDetails(force: true) }
+            if fetchRequest != nil { cancelFetch() }
+            else { requestRefresh() }
         } label: {
-            if isRefetching {
-                ProgressView().controlSize(.small)
-            } else {
-                AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body)
-            }
+            AppIcon(systemName: fetchRequest != nil ? "xmark.circle" : "arrow.clockwise", size: 17, relativeTo: .body)
         }
-        .disabled(isRefetching)
-        .accessibilityLabel(isRefetching ? "Refreshing…" : "Refresh")
+        .accessibilityLabel(fetchRequest != nil ? "Cancel loading" : "Refresh")
+    }
+
+    private func requestRefresh() {
+        guard fetchRequest == nil else { return }
+        errorMessage = nil
+        isRefetching = true
+        if lastFetched == nil { isLoading = true }
+        fetchRequest = FetchRequest(force: true)
+    }
+
+    private func cancelFetch() {
+        fetchRequest = nil
+        chapterProgress = nil
+        isLoading = false
+        isRefetching = false
+        if lastFetched == nil {
+            errorMessage = "Loading cancelled. Tap Retry to try again."
+        }
     }
 
     private var coverButton: some View {
@@ -823,73 +859,77 @@ struct EntryDetailView: View {
     /// the user decides, with Refresh. A fetch happens on its own only when
     /// there is nothing to show yet (a browse result, or a library entry that
     /// was never fetched). `force` is the Refresh button.
-    private func fetchDetails(force: Bool = false) async {
+    private func fetchDetails(_ request: FetchRequest) async {
+        guard fetchRequest == request, !Task.isCancelled else { return }
+        let force = request.force
+        defer {
+            if fetchRequest == request {
+                isLoading = false
+                isRefetching = false
+                chapterProgress = nil
+                // A cancelled view task may be restarted on appearance. An
+                // explicit cancel or retry already replaced the request.
+                if !Task.isCancelled { fetchRequest = nil }
+            }
+        }
+
         syncLocalEntry()
         refreshChapters()
 
-        if !force, let stored = localEntry, stored.lastUpdate != nil {
-            isLoading = false
-            return
-        }
+        if !force, let stored = localEntry, stored.lastUpdate != nil { return }
+        // Metadata can now be visible before the complete index. Only a full
+        // fetch (or saved entry) is grounds for skipping this request.
+        guard force || fetchedAt == nil else { return }
 
-        // `CatalogSource` covers both kinds: details and the chapter list are
-        // shared, only the reader differs.
-        guard force || details == nil else {
-            isLoading = false
-            return
-        }
-        // No source is normal: a local import has none and still opens from the
-        // store. Only a bare link has nothing to show, so only it gets an error.
         guard let source = sourceManager.source(forKey: sourceKey) else {
-            isLoading = false
             if localEntry == nil, details == nil {
                 errorMessage = "This link is for a source this version doesn't have."
             }
             return
         }
-        if force {
-            guard !isRefetching else { return }
-            isRefetching = true
-        }
-        defer { isRefetching = false }
 
         let url = localEntry?.url ?? sourceEntry?.url ?? ""
-        guard !url.isEmpty else {
-            isLoading = false
-            return
-        }
+        guard !url.isEmpty else { return }
+        let hadCompleteFetch = lastFetched != nil
+        isLoading = !hadCompleteFetch
+        isRefetching = force
+        errorMessage = nil
+        chapterProgress = nil
 
         do {
             let entry = localEntry.map(Self.sourceEntry(from:))
                 ?? sourceEntry
                 ?? SourceEntry(sourceKey: sourceKey, kind: .novel, url: url, title: "")
-            // Two independent requests: run them together so the screen is not
-            // waiting on two round trips in series.
-            async let pendingDetails = source.details(entry)
-            async let pendingChapters = source.chapters(entry)
-            let fetchedDetails = try await pendingDetails
-            let chapters = try await pendingChapters
+            let result = try await source.fetchEntry(entry, onDetails: { metadata in
+                guard !Task.isCancelled, self.fetchRequest == request else { return }
+                // Browse can immediately show title, author, cover and synopsis;
+                // a saved book still commits metadata + TOC atomically.
+                if self.localEntry == nil { self.details = metadata }
+            }, onChapterProgress: { loaded, total in
+                guard !Task.isCancelled, self.fetchRequest == request else { return }
+                self.chapterProgress = (loaded, total)
+            })
+            guard !Task.isCancelled, fetchRequest == request else { return }
 
             if let localEntry {
-                // This is a single-book commit, not a batched library update.
-                // Publish fresh UI data only after the off-main save succeeds;
-                // the existing catch below keeps failed refreshes retryable.
                 let merger = LibraryUpdateMerger(container: modelContext.container)
-                try await merger.updateOne(id: localEntry.persistentModelID, details: fetchedDetails, chapters: chapters)
+                try await merger.updateOne(id: localEntry.persistentModelID,
+                                           details: result.details, chapters: result.chapters)
             }
-            details = fetchedDetails
-            // The boundary: a source may list newest-first, sourceOrder may not.
-            sourceChapters = ChapterOrder.normalized(chapters)
+            guard !Task.isCancelled, fetchRequest == request else { return }
+
+            details = result.details
+            // Only complete chapter lists reach this boundary or the store.
+            sourceChapters = ChapterOrder.normalized(result.chapters)
             fetchedAt = .now
-            isLoading = false
             refreshChapters()
         } catch {
-            if force {
+            guard !Task.isCancelled, fetchRequest == request else { return }
+            if force && hadCompleteFetch {
                 refetchError = error.localizedDescription
             } else {
                 errorMessage = error.localizedDescription
             }
-            isLoading = false
         }
     }
 
@@ -933,6 +973,7 @@ struct EntryDetailView: View {
         isAddingToLibrary = true
         let container = modelContext.container
         let chapters = sourceChapters
+        let previousFetch = fetchedAt
         Task { @MainActor in
             // Inserting every chapter is off the main actor; only the id comes back.
             let id = await LibraryUpdateMerger(container: container).add(entry: seed, chapters: chapters)
@@ -951,6 +992,19 @@ struct EntryDetailView: View {
             withAnimation(morph) {
                 localEntry = added
                 isAddingToLibrary = false
+            }
+            if let fresh = details, let fetchedAt, fetchedAt != previousFetch,
+               fresh != seed || sourceChapters != chapters {
+                // The fetch may have finished while the browse entry was being
+                // added. Reconcile only the complete snapshot; never seed an
+                // interrupted index as a library's authoritative chapter list.
+                do {
+                    try await LibraryUpdateMerger(container: container).updateOne(
+                        id: added.persistentModelID, details: fresh, chapters: sourceChapters)
+                    refreshChapters()
+                } catch {
+                    refetchError = error.localizedDescription
+                }
             }
         }
     }

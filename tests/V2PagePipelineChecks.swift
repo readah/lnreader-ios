@@ -20,6 +20,7 @@ struct V2PagePipelineChecks {
         checkStripWindow()
         try await checkLoaderDeduplicates()
         try await checkLoaderServesFromCache()
+        try await checkRetryAfterInvalidImage()
         try await checkLoaderReadsFileURLs()
         try await checkDownloadBytesAndCancellation()
         try await checkCancelledRequestDoesNotEnterPipeline()
@@ -261,6 +262,29 @@ struct V2PagePipelineChecks {
         precondition(counter.count == 1, "second load must come from the cache")
         let cached = await cache.contains(page.url)
         precondition(cached)
+    }
+
+    private static func checkRetryAfterInvalidImage() async throws {
+        let (cache, directory) = try makeCache()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bad = Data("<html>Temporary error</html>".utf8)
+        // Tiny synthetic PNG, not remote artwork.
+        let good = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6g0AAAAASUVORK5CYII=")!
+        let calls = FetchCounter()
+        let page = SourcePage(index: 0, url: "https://fixture.invalid/decoded")
+        let loader = PageLoader(cache: cache, fetcher: { _, _ in
+            calls.increment()
+            return calls.count == 1 ? bad : good
+        })
+
+        let first = try await loader.image(for: page, sourceKey: "fixture")
+        precondition(first == bad)
+        await loader.discardInvalidImage(first, for: page) // decoder returned nil
+        let retry = try await loader.image(for: page, sourceKey: "fixture")
+        precondition(retry == good && calls.count == 2, "Retry must fetch fresh bytes")
+        await loader.discardInvalidImage(first, for: page) // late stale decoder
+        let visible = try await loader.image(for: page, sourceKey: "fixture")
+        precondition(visible == good && calls.count == 2, "Late error must not evict a valid replacement")
     }
 
     private static func checkLoaderReadsFileURLs() async throws {

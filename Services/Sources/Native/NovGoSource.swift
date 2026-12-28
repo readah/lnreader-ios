@@ -8,6 +8,7 @@ actor NovGoSource: NovelSource {
     nonisolated let kind = ContentKind.novel
     nonisolated let name = "NovGo"
     nonisolated let lang = "English"
+    nonisolated let iconAsset: String? = "NovGoIcon"
     nonisolated let supportsLatest = true
     nonisolated var homepage: URL? { Self.site }
 
@@ -94,7 +95,10 @@ actor NovGoSource: NovelSource {
 
     func details(_ entry: SourceEntry) async throws -> SourceEntry {
         guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
-        let doc = try await document(url)
+        return try parseDetails(await document(url), entry: entry, url: url)
+    }
+
+    private func parseDetails(_ doc: Document, entry: SourceEntry, url: URL) throws -> SourceEntry {
         guard let title = doc.firstText("h1.tit"), let info = try doc.select(".m-book1").first() else {
             throw SourceError.parseFailed("NovGo novel details")
         }
@@ -112,10 +116,31 @@ actor NovGoSource: NovelSource {
         let code: Int, html: String, page: Int, pageSize: Int, totalPage: Int, totalChapters: Int
     }
 
-    func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
-        guard let path = Self.path(entry.url, depth: 1), let url = webURL(path) else { throw SourceError.entryNotFound(entry.url) }
-        if let cache, cache.path == path, cache.until > Date() { return cache.chapters }
+    func fetchEntry(_ entry: SourceEntry,
+                    onDetails: @MainActor @Sendable (SourceEntry) -> Void,
+                    onChapterProgress: @escaping @MainActor @Sendable (Int, Int) -> Void)
+        async throws -> (details: SourceEntry, chapters: [SourceChapter]) {
+        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
+        // Both metadata and the initial index live on the same public page.
         let doc = try await document(url)
+        let metadata = try parseDetails(doc, entry: entry, url: url)
+        try Task.checkCancellation()
+        await onDetails(metadata)
+        let complete = try await chapterIndex(path: url.path, document: doc, onProgress: onChapterProgress)
+        try Task.checkCancellation()
+        return (metadata, complete)
+    }
+
+    func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
+        guard let url = webURL(entry.url) else { throw SourceError.entryNotFound(entry.url) }
+        if let cache, cache.path == url.path, cache.until > Date() { return cache.chapters }
+        let doc = try await document(url)
+        return try await chapterIndex(path: url.path, document: doc)
+    }
+
+    private func chapterIndex(path: String, document doc: Document,
+                              onProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil) async throws -> [SourceChapter] {
+        try Task.checkCancellation()
         guard let list = try doc.select("#list-chapter").first(),
               try list.attr("data-current-page") == "1", try list.attr("data-list-url") == "/ajax-chapter-list",
               let novelID = Int(try list.attr("data-novel-id")), novelID > 0,
@@ -140,6 +165,14 @@ actor NovGoSource: NovelSource {
             }
         }
         try append(list.select("#idData li a.con[href]"), page: 1)
+        // A detail reload saw a fresh index header. Reuse a completed snapshot
+        // only if both its reported size and first page still match.
+        if let cache, cache.path == path, cache.until > Date(), cache.chapters.count == total,
+           cache.chapters.prefix(result.count).elementsEqual(result) {
+            await onProgress?(total, total)
+            return cache.chapters
+        }
+        await onProgress?(result.count, total)
         if pages > 1 {
             for page in 2...pages {
                 try Task.checkCancellation()
@@ -154,9 +187,11 @@ actor NovGoSource: NovelSource {
                 }
                 let fragment = try SwiftSoup.parseBodyFragment(response.html)
                 try append(fragment.select("li a.con[href]"), page: page)
+                await onProgress?(result.count, total)
             }
         }
         guard result.count == total else { throw SourceError.parseFailed("NovGo incomplete chapter index") }
+        try Task.checkCancellation()
         cache = (path, Date().addingTimeInterval(300), result)
         return result
     }

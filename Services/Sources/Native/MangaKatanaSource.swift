@@ -8,10 +8,12 @@ final class MangaKatanaSource: MangaSource {
     )
     private static let client = HTTPClient(interceptors: [RateLimitInterceptor(), RetryInterceptor()])
     private static let userAgent = "LNReaderIOS (+https://github.com/readah/lnreader-ios)"
+    private static let imageAccept = "image/avif,image/webp,image/*,*/*;q=0.8"
     let key = SourceKey.makeBuiltin(id: "mangakatana")
     let kind = ContentKind.manga
     let name = "MangaKatana"
     let lang = "en"
+    let iconAsset: String? = "MangaKatanaIcon"
     let supportsLatest = true
     var homepage: URL? { URL(string: Self.site.baseURL) }
 
@@ -138,8 +140,17 @@ final class MangaKatanaSource: MangaSource {
                 }
                 return url.absoluteString
             }
+            // The reader consumes SourcePage.headers directly, whereas offline
+            // downloads call imageRequest. Keep both paths on the same headers.
+            var headers = ["Accept": Self.imageAccept, "User-Agent": Self.userAgent]
+            // Chapter documents normally use the browser's default cross-origin
+            // referrer policy. Never manufacture a referrer when explicitly suppressed.
+            let policy = doc.firstAttr("meta[name=referrer]", "content")?.lowercased()
+            if policy != "no-referrer" && policy != "never" && policy != "same-origin" {
+                headers["Referer"] = Self.site.baseURL + "/"
+            }
             return urls.enumerated().map {
-                SourcePage(index: $0.offset, url: $0.element, headers: ["Referer": Self.site.absolute(path)])
+                SourcePage(index: $0.offset, url: $0.element, headers: headers)
             }
         }
         throw SourceError.parseFailed("MangaKatana public page list unavailable")
@@ -148,15 +159,23 @@ final class MangaKatanaSource: MangaSource {
     func imageRequest(_ page: SourcePage) async throws -> URLRequest {
         guard let url = Self.image(page.url) else { throw HTTPError.invalidURL(page.url) }
         var request = URLRequest(url: url)
-        request.setValue("image/avif,image/webp,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        if let referer = page.headers["Referer"], let path = Self.path(referer, chapter: true) {
-            request.setValue(Self.site.absolute(path), forHTTPHeaderField: "Referer")
+        request.setValue(page.headers["Accept"] ?? Self.imageAccept, forHTTPHeaderField: "Accept")
+        request.setValue(page.headers["User-Agent"] ?? Self.userAgent, forHTTPHeaderField: "User-Agent")
+        if page.headers["Referer"] == Self.site.baseURL + "/" {
+            request.setValue(Self.site.baseURL + "/", forHTTPHeaderField: "Referer")
         }
         return request
     }
 
     private static func cover(_ element: Element) -> String? {
+        // Like the published picture element, choose an advertised image format
+        // instead of a static JPEG fallback or a lazy-loading placeholder.
+        for format in ["webp", "avif"] {
+            for container in [".cover", ".wrap_img"] {
+                if let value = element.firstAttr("\(container) picture source[type=\"image/\(format)\"]", "srcset"),
+                   let url = image(value) { return url.absoluteString }
+            }
+        }
         for selector in [".cover img", ".wrap_img img"] {
             for attr in ["lazy-src", "data-src", "src"] {
                 if let value = element.firstAttr(selector, attr), let url = image(value) { return url.absoluteString }

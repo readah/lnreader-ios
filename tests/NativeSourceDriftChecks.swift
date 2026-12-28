@@ -150,7 +150,7 @@ struct NativeSourceDriftChecks {
         """
         let detail = """
         <div id="single_book"><h1 class="heading">Fictional Title</h1>
-        <div class="cover"><img src="https://mangakatana.com/fixture/new-cover.webp"></div>
+        <div class="cover"><picture><source type="image/webp" srcset="https://mangakatana.com/fixture/new-cover.webp"><img src="https://mangakatana.com/fixture/fallback.jpg"></picture></div>
         <div class="authors"><a class="author">Author A</a><a class="author">Author B</a></div>
         <div class="genres"><a>Fantasy</a><a>Adventure</a></div><div class="status">Completed</div>
         <div class="summary"><p>Fixture synopsis.</p></div><div class="alt_name">Alternative</div>
@@ -177,6 +177,12 @@ struct NativeSourceDriftChecks {
                 <div id="imgs"><div class="wrap_img" data-pages="2"></div></div>
                 <script>var thzq=['https://i1.mangakatana.com/fixture/1.jpg','https://evil.invalid/fixture/2.jpg'];</script>
                 """
+            case "/manga/fictional-title.1/c3":
+                return """
+                <head><meta name="referrer" content="never"></head>
+                <div id="imgs"><div class="wrap_img" data-pages="1"></div></div>
+                <script>var thzq=['https://i1.mangakatana.com/fixture/no-referrer.jpg'];</script>
+                """
             default: throw SourceError.entryNotFound(path)
             }
         }
@@ -194,6 +200,7 @@ struct NativeSourceDriftChecks {
         precondition(catalog.entries.count == 1)
         let entry = try await source.details(latest.entries[0])
         precondition(entry.url == latest.entries[0].url && entry.status == .completed)
+        precondition(entry.thumbnailURL == "https://mangakatana.com/fixture/new-cover.webp")
         precondition(entry.author == "Author A, Author B" && entry.genres == ["Fantasy", "Adventure"])
         precondition(entry.description?.contains("Fixture synopsis.") == true)
         precondition(source.webURL(entry.url)?.absoluteString == "https://mangakatana.com/manga/fictional-title.1")
@@ -203,7 +210,16 @@ struct NativeSourceDriftChecks {
         precondition(pages.map(\.index) == [0, 1] && pages[0].url.hasSuffix("/1.jpg") && pages[1].url.hasSuffix("/2.webp"))
         let request = try await source.imageRequest(pages[1])
         precondition(request.url?.absoluteString == pages[1].url)
-        precondition(request.value(forHTTPHeaderField: "Referer") == "https://mangakatana.com/manga/fictional-title.1/c10.5")
+        precondition(pages[1].headers["Referer"] == "https://mangakatana.com/")
+        precondition(pages[1].headers["Accept"]?.contains("image/webp") == true)
+        precondition(pages[1].headers["User-Agent"]?.contains("LNReaderIOS") == true)
+        precondition(request.value(forHTTPHeaderField: "Referer") == pages[1].headers["Referer"])
+        precondition(request.value(forHTTPHeaderField: "Accept") == pages[1].headers["Accept"])
+        precondition(request.value(forHTTPHeaderField: "User-Agent") == pages[1].headers["User-Agent"])
+        let noReferrer = try await source.pages(SourceChapter(url: "/manga/fictional-title.1/c3", name: "Chapter 3"))
+        precondition(noReferrer.count == 1 && noReferrer[0].headers["Referer"] == nil)
+        let privateRequest = try await source.imageRequest(noReferrer[0])
+        precondition(privateRequest.value(forHTTPHeaderField: "Referer") == nil)
         do {
             _ = try await source.pages(chapters[0])
             preconditionFailure("External image URL must not be requested")
@@ -219,7 +235,7 @@ struct NativeSourceDriftChecks {
 extension NativeSourceDriftChecks {
     static func checkMangaPill() async throws {
         let card = """
-        <div><a class="relative block" href="/manga/12/example"><figure><img data-src="https://example.invalid/cover.jpg"></figure></a>
+        <div><a class="relative block" href="/manga/12/example"><figure><img data-src="https://cdn.readdetectiveconan.com/file/mangapill/i/fixture.jpg?h=fixture"></figure></a>
         <div><a href="/manga/12/example"><div class="font-black">Example</div></a>
         <div class="flex flex-wrap gap-1"><div>manga</div><div>2025</div><div>publishing</div></div>
         <div class="flex flex-wrap gap-1"><div>Comedy</div></div></div></div>
@@ -227,17 +243,15 @@ extension NativeSourceDriftChecks {
         let source: any MangaSource = MangaPillSource(load: { path in
             let html: String
             switch path {
-            case "/":
-                html = "<div><div><h4>Trending Mangas</h4></div><div>\(card)</div></div>"
             case "/chapters":
                 let recent = """
-                <div><a href="/chapters/12-456/example"><figure><img data-src="https://example.invalid/cover.jpg"></figure></a>
+                <div><a href="/chapters/12-456/example"><figure><img data-src="https://cdn.readdetectiveconan.com/file/mangapill/i/fixture.jpg?h=fixture"></figure></a>
                 <div><a href="/manga/12/example"><div class="font-bold">Example</div></a></div></div>
                 """
                 html = recent + recent
             case "/manga/12/example":
                 html = """
-                <h1>Example</h1><img class="lazy absolute" data-src="https://example.invalid/cover.jpg">
+                <h1>Example</h1><img class="lazy absolute" data-src="https://cdn.readdetectiveconan.com/file/mangapill/i/fixture.jpg?h=fixture">
                 <div><label>Type</label><div>manga</div></div><div><label>Status</label><div>finished</div></div>
                 <div><label>Year</label><div>2025</div></div><p class="text--secondary">Summary</p>
                 <a href="/search?genre=Comedy">Comedy</a><div id="chapters">
@@ -252,20 +266,36 @@ extension NativeSourceDriftChecks {
                 """
             default:
                 let query = URLComponents(string: path)?.queryItems ?? []
-                precondition(query.contains(.init(name:"q", value:"A+B & C")))
-                precondition(query.contains(.init(name:"status", value:"finished")))
                 precondition(query.contains(.init(name:"type", value:"manga")))
-                precondition(query.contains(.init(name:"page", value:"2")))
-                let novel = card.replacingOccurrences(of: "/manga/12/example", with: "/manga/11/novel")
-                    .replacingOccurrences(of: ">manga<", with: ">novel<")
-                html = "<form action='/search'></form>\(card)\(novel)\(card)<a href='/search?q=test&amp;page=3'>Next</a>"
+                if query.contains(.init(name:"q", value:"")) {
+                    // The real public catalog returns no results without the type parameter.
+                    precondition(query.contains(.init(name:"status", value:"")))
+                    if query.contains(.init(name:"page", value:"1")) {
+                        html = "<form action='/search'></form>\(card)<a href='/search?q=&amp;status=&amp;type=manga&amp;page=2'>Next</a>"
+                    } else {
+                        precondition(query.contains(.init(name:"page", value:"2")))
+                        let second = card.replacingOccurrences(of: "/manga/12/example", with: "/manga/34/another")
+                        html = "<form action='/search'></form>\(second)"
+                    }
+                } else {
+                    precondition(query.contains(.init(name:"q", value:"A+B & C")))
+                    precondition(query.contains(.init(name:"status", value:"finished")))
+                    precondition(query.contains(.init(name:"page", value:"2")))
+                    let novel = card.replacingOccurrences(of: "/manga/12/example", with: "/manga/11/novel")
+                        .replacingOccurrences(of: ">manga<", with: ">novel<")
+                    html = "<form action='/search'></form>\(card)\(novel)\(card)<a href='/search?q=test&amp;page=3'>Next</a>"
+                }
             }
             return try SwiftSoup.parse(html, "https://mangapill.com")
         })
         let popular = try await source.popular(page: 1, filters: FilterState())
-        let noMore = try await source.popular(page: 2, filters: FilterState())
+        let second = try await source.popular(page: 2, filters: FilterState())
         let recent = try await source.latest(page: 1, filters: FilterState())
-        precondition(popular.entries.count == 1 && !popular.hasNextPage && noMore.entries.isEmpty)
+        precondition(popular.entries.count == 1 && popular.hasNextPage && source.filtersApplyToPopular)
+        let cover = URL(string: popular.entries[0].thumbnailURL!)!
+        let requestForCover = HTTPRequest.cover(cover)
+        precondition(requestForCover.url == cover && requestForCover.header("Referer") == "https://mangapill.com/")
+        precondition(second.entries.count == 1 && !second.hasNextPage && second.entries[0].url != popular.entries[0].url)
         precondition(recent.entries.count == 1 && !recent.hasNextPage)
         let search = try await source.search(query: " A+B & C ", page: 2,
                                              filters: FilterState(values: ["type": .option("manga"), "status": .option("finished")]))

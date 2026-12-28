@@ -119,7 +119,8 @@ struct ChapterListView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Chapters").font(Typography.title)
-                    Text(isFiltered ? "\(filteredCount) matching chapters" : "\(totalCount) chapters")
+                    Text(isLoading && totalCount == 0 ? "Loading chapter list…"
+                        : (isFiltered ? "\(filteredCount) matching chapters" : "\(totalCount) chapters"))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     if let fetchStatus {
                         Text(fetchStatus)

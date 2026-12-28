@@ -120,6 +120,13 @@ actor ChapterCache {
         if let cachedSize { self.cachedSize = max(0, cachedSize - size) }
     }
 
+    /// A late decode failure must not remove a newer usable response.
+    func remove(_ url: String, ifMatching data: Data) {
+        guard let current = try? Data(contentsOf: fileURL(for: url), options: .mappedIfSafe),
+              current == data else { return }
+        remove(url)
+    }
+
     func removeAll() {
         guard (try? fileManager.removeItem(at: directory)) != nil else { cachedSize = nil; return }
         touched.removeAll()

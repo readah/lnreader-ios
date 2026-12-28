@@ -8,6 +8,7 @@ final class ReadNovelFullSource: NovelSource {
     let kind = ContentKind.novel
     let name = "ReadNovelFull"
     let lang = "English"
+    let iconAsset: String? = "ReadNovelFullIcon"
     let supportsLatest = true
     let filtersApplyToPopular = true
     var homepage: URL? { URL(string: Self.origin) }

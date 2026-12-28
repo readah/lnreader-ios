@@ -26,8 +26,12 @@ enum PagePrerender {
                 guard let data = try? await loader.image(for: page, sourceKey: sourceKey),
                       !Task.isCancelled else { return }
                 PageImageCache.noteRatio(from: data, forKey: url)
-                guard let decoded = await PageDecode.decode(data, targetWidth: targetWidth, screenScale: screenScale),
-                      !Task.isCancelled else { return }
+                let decoded = await PageDecode.decode(data, targetWidth: targetWidth, screenScale: screenScale)
+                guard !Task.isCancelled else { return }
+                guard let decoded else {
+                    await loader.discardInvalidImage(data, for: page)
+                    return
+                }
                 PageImageCache.store(decoded, forKey: url)
             }
         }

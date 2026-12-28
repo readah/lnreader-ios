@@ -60,6 +60,120 @@ enum NovGoChecks {
         }
     }
 
+    /// An actual 3,956-row shape with page two deliberately parked until
+    /// the test observes the metadata. No timing assumptions about view speed.
+    private actor LargeIndex {
+        let total = 3_956
+        let pageSize = 50
+        var requests: [Int] = []
+        var detailRequests = 0
+        var blocked = false
+        var released = false
+
+        func fetch(_ url: URL) async throws -> String {
+            precondition(url.host == "novgo.net")
+            let pages = (total + pageSize - 1) / pageSize
+            func rows(_ page: Int) -> String {
+                let start = (page - 1) * pageSize + 1
+                let end = min(total, page * pageSize)
+                return (start...end).map {
+                    "<li><a class='con' href='/test-novel/chapter-\($0).html'><span class='chapter-text'>Chapter \($0)</span></a></li>"
+                }.joined()
+            }
+            if url.path == "/test-novel.html" {
+                detailRequests += 1
+                return """
+                  <h1 class='tit'>Large Novel</h1>
+                  <div class='m-book1'><div class='pic'><img src='/full.jpg'></div><a href='/author/Writer'>Writer</a></div>
+                  <div id='novel-summary-inner'>Details available immediately.</div>
+                  <div id='list-chapter' data-current-page='1' data-list-url='/ajax-chapter-list' data-novel-id='77'
+                    data-page-size='\(pageSize)' data-total-page='\(pages)' data-total-chapters='\(total)'>
+                  <ul id='idData'>\(rows(1))</ul></div>
+                  """
+            }
+            guard url.path == "/ajax-chapter-list",
+                  let page = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first(where: { $0.name == "page" })?.value.flatMap(Int.init),
+                  (2...pages).contains(page) else { throw SourceError.entryNotFound(url.path) }
+            requests.append(page)
+            if page == 2 {
+                blocked = true
+                while !released { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            try Task.checkCancellation()
+            return """
+                {"code":200,"page":\(page),"pageSize":\(pageSize),"totalPage":\(pages),"totalChapters":\(total),"html":"\(rows(page))"}
+                """
+        }
+
+        func waitForSecondPage() async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !blocked {
+                guard ContinuousClock.now < deadline else { throw SourceError.parseFailed("Test pager never started") }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        func unblock() { released = true }
+    }
+
+    @MainActor
+    private final class Probe {
+        var details: SourceEntry?
+        var progress: [Int] = []
+        var total: Int?
+        var complete = false
+    }
+
+    private static func checkProgressiveLoad(_ entry: SourceEntry) async throws {
+        let fixture = LargeIndex()
+        let source: any CatalogSource = NovGoSource(fetch: { try await fixture.fetch($0) })
+        let probe = await MainActor.run { Probe() }
+        let load = Task {
+            let result = try await source.fetchEntry(entry, onDetails: { probe.details = $0 },
+                onChapterProgress: { loaded, total in
+                    probe.progress.append(loaded)
+                    probe.total = total
+                })
+            await MainActor.run { probe.complete = true }
+            return result
+        }
+        try await fixture.waitForSecondPage()
+        await MainActor.run {
+            precondition(probe.details?.title == "Large Novel" && probe.details?.thumbnailURL == "https://novgo.net/full.jpg")
+            precondition(probe.progress == [50] && probe.total == 3_956 && !probe.complete,
+                         "Details and first-page progress must arrive while chapter fetch is blocked")
+        }
+        let firstDetailRequests = await fixture.detailRequests
+        precondition(firstDetailRequests == 1, "Metadata and index must share one detail request")
+        load.cancel()
+        do { _ = try await load.value; preconditionFailure("Cancelled load published a complete TOC") }
+        catch is CancellationError { }
+        let cancelledPages = await fixture.requests
+        precondition(cancelledPages == [2], "Cancellation must stop subsequent page requests")
+        await fixture.unblock()
+        await MainActor.run {
+            probe.progress = []
+        }
+        let completed = try await source.fetchEntry(entry, onDetails: { probe.details = $0 },
+            onChapterProgress: { loaded, total in
+                probe.progress.append(loaded)
+                probe.total = total
+            })
+        precondition(completed.chapters.count == 3_956 && completed.chapters.last?.chapterNumber == 3_956)
+        await MainActor.run {
+            precondition(probe.progress == Array(stride(from: 50, through: 3_950, by: 50)) + [3_956])
+        }
+        let retriedPages = await fixture.requests
+        precondition(retriedPages == [2] + Array(2...80), "Retry must fetch full index, not cache cancelled data")
+        let beforeCache = await fixture.requests
+        let cached = try await source.fetchEntry(entry, onDetails: { _ in },
+                                                onChapterProgress: { _, _ in })
+        let afterCache = await fixture.requests
+        precondition(cached.chapters == completed.chapters && beforeCache == afterCache)
+        print("PASS NovGo detail-first load, 3,956 chapters, progress, cancellation, retry and complete cache")
+    }
+
     static func run() async throws {
         let fixture = Fixture()
         let source: any NovelSource = NovGoSource(fetch: { try await fixture.fetch($0) })
@@ -74,6 +188,7 @@ enum NovGoChecks {
         let entry = try await source.details(popular.entries[0])
         precondition(entry.title == "Test Novel" && entry.author == "Writer" && entry.status == .completed && entry.genres == ["Fantasy"])
         precondition(entry.thumbnailURL == "https://novgo.net/full.jpg" && entry.description?.contains("Synthetic summary.") == true)
+        try await checkProgressiveLoad(entry)
         let chapters = try await source.chapters(entry)
         precondition(chapters.map(\.name) == ["Prelude", "First", "Bonus"] && chapters.map(\.chapterNumber) == [1, 2, 3])
         let cached = try await source.chapters(entry)

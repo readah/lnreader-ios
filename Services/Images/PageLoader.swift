@@ -75,6 +75,13 @@ actor PageLoader {
         return try await task.value
     }
 
+    /// Decoders report unusable HTTP 200 payloads here so Retry fetches again.
+    /// Local files and a newer replacement response are never removed.
+    func discardInvalidImage(_ data: Data, for page: SourcePage) async {
+        if URL(string: page.url)?.isFileURL == true { return }
+        await cache.remove(page.url, ifMatching: data)
+    }
+
     /// The download worker owns a durable destination and has at most three page
     /// tasks. Use an existing reader cache hit, but don't write a second copy of a
     /// new page. Run the fetch in the caller's task so Pause/expiration propagates

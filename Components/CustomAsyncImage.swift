@@ -265,7 +265,7 @@ final class CoverPipeline: Sendable {
     private let fetch: Fetch
 
     init(disk: CoverDiskCache = .shared, fetch: @escaping Fetch = { url in
-        try await HTTPClient.covers.send(HTTPRequest(url: url)).data
+        try await HTTPClient.covers.send(HTTPRequest.cover(url)).data
     }) {
         self.disk = disk
         self.fetch = fetch

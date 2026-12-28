@@ -53,6 +53,14 @@ protocol CatalogSource: Identifiable, Sendable {
     /// that lists newest-first before the order is stored, so a source may hand
     /// back either direction; see `Services/ChapterOrder.swift`.
     func chapters(_ entry: SourceEntry) async throws -> [SourceChapter]
+
+    /// Detail-screen load. Publish metadata as soon as it resolves; the returned
+    /// chapters are still a complete snapshot, never a partial list to merge.
+    /// Sources with a paged index may report its progress and share their detail request.
+    func fetchEntry(_ entry: SourceEntry,
+                    onDetails: @MainActor @Sendable (SourceEntry) -> Void,
+                    onChapterProgress: @escaping @MainActor @Sendable (Int, Int) -> Void)
+        async throws -> (details: SourceEntry, chapters: [SourceChapter])
     /// The entry's page on the site, for "Open in web view". `entryURL` is the
     /// stored `url`, in whatever shape this source persists it. Nil when the
     /// source has no page to show.
@@ -73,6 +81,20 @@ extension CatalogSource {
     func filtersAreComplete(_ filters: [SourceFilter]) -> Bool { true }
 
     func filters() async throws -> [SourceFilter] { [] }
+
+    func fetchEntry(_ entry: SourceEntry,
+                    onDetails: @MainActor @Sendable (SourceEntry) -> Void,
+                    onChapterProgress: @escaping @MainActor @Sendable (Int, Int) -> Void)
+        async throws -> (details: SourceEntry, chapters: [SourceChapter]) {
+        async let pendingDetails = details(entry)
+        async let pendingChapters = chapters(entry)
+        let metadata = try await pendingDetails
+        try Task.checkCancellation()
+        await onDetails(metadata)
+        let complete = try await pendingChapters
+        try Task.checkCancellation()
+        return (metadata, complete)
+    }
 
     func latest(page: Int, filters: FilterState) async throws -> EntriesPage {
         throw SourceError.notSupported("latest listing")

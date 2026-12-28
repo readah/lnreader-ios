@@ -8,7 +8,9 @@ struct MangaPillSource: MangaSource {
     let kind = ContentKind.manga
     let name = "MangaPill"
     let lang = "en"
+    let iconAsset: String? = "MangaPillIcon"
     let supportsLatest = true
+    let filtersApplyToPopular = true
     let homepage = URL(string: "https://mangapill.com")
     private let load: @Sendable (String) async throws -> Document
 
@@ -17,17 +19,11 @@ struct MangaPillSource: MangaSource {
         self.load = load ?? { try await site.html($0) }
     }
 
+    // The site's Trending shelf only contains ten titles. Browse the full
+    // manga catalog instead, using the search form's blank title + manga type.
+    // Leaving both title and type blank returns only the search form.
     func popular(page: Int, filters: FilterState) async throws -> EntriesPage {
-        // The homepage publishes a finite "Trending Mangas" shelf.
-        guard page == 1 else { return EntriesPage(entries: []) }
-        let document = try await load("/")
-        guard let shelf = try document.select("h4").array().first(where: { try $0.text() == "Trending Mangas" }),
-              let container = shelf.parent()?.parent() else {
-            throw SourceError.parseFailed("MangaPill trending shelf")
-        }
-        let entries = try cards(container)
-        guard !entries.isEmpty else { throw SourceError.emptyResponse("MangaPill trending titles") }
-        return EntriesPage(entries: entries)
+        try await search(query: "", page: page, filters: filters)
     }
 
     func latest(page: Int, filters: FilterState) async throws -> EntriesPage {
@@ -49,10 +45,10 @@ struct MangaPillSource: MangaSource {
     func filters() async throws -> [SourceFilter] {
         [
             .select(id: "type", name: "Type", options: [
-                FilterOption(id: "", name: "All comics"), FilterOption(id: "manga", name: "Manga"), FilterOption(id: "one-shot", name: "One-shot"),
+                FilterOption(id: "", name: "All comics (title search)"), FilterOption(id: "manga", name: "Manga"), FilterOption(id: "one-shot", name: "One-shot"),
                 FilterOption(id: "manhua", name: "Manhua"), FilterOption(id: "oel", name: "Original English"),
                 FilterOption(id: "doujinshi", name: "Doujinshi")
-            ], defaultOption: ""),
+            ], defaultOption: "manga"),
             .select(id: "status", name: "Status", options: [
                 FilterOption(id: "", name: "All"), FilterOption(id: "publishing", name: "Publishing"),
                 FilterOption(id: "finished", name: "Finished"), FilterOption(id: "on hiatus", name: "On hiatus"),
@@ -63,17 +59,18 @@ struct MangaPillSource: MangaSource {
 
     func search(query: String, page: Int, filters: FilterState) async throws -> EntriesPage {
         guard page > 0 else { return EntriesPage(entries: []) }
+        let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let type: String
         if case .option(let selected) = filters["type"],
            ["manga", "one-shot", "manhua", "oel", "doujinshi"].contains(selected) { type = selected }
         else {
-            // Ordinary text search must preserve one-shots and other comic types, excluding novels.
-            type = ""
+            // A blank search requires a type, but a title search can cover all comic types.
+            type = title.isEmpty ? "manga" : ""
         }
         let status: String
         if case .option(let selected) = filters["status"] { status = selected }
         else { status = "" }
-        let path = "/search?q=\(query.trimmingCharacters(in: .whitespacesAndNewlines).queryEscaped)&type=\(type.queryEscaped)&status=\(status.queryEscaped)&page=\(page)"
+        let path = "/search?q=\(title.queryEscaped)&type=\(type.queryEscaped)&status=\(status.queryEscaped)&page=\(page)"
         let document = try await load(path)
         guard try document.select("form[action=/search]").first() != nil else {
             throw SourceError.parseFailed("MangaPill search form")
