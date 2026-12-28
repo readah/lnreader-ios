@@ -17,6 +17,8 @@ struct ReaderRequest: Identifiable, Hashable {
     let chapterName: String
     /// A paragraph to open at, used by Bookmarks.
     var paragraphIndex: Int? = nil
+    var directory: ChapterDirectorySession? = nil
+    var chapterPosition: Int? = nil
 }
 
 @Observable
@@ -31,7 +33,9 @@ final class ReaderRouter {
         kind: ContentKind,
         chapterURL: String,
         chapterName: String,
-        paragraphIndex: Int? = nil
+        paragraphIndex: Int? = nil,
+        directory: ChapterDirectorySession? = nil,
+        chapterPosition: Int? = nil
     ) {
         request = ReaderRequest(
             sourceKey: sourceKey,
@@ -39,17 +43,22 @@ final class ReaderRouter {
             kind: kind,
             chapterURL: chapterURL,
             chapterName: chapterName,
-            paragraphIndex: paragraphIndex
+            paragraphIndex: paragraphIndex,
+            directory: directory,
+            chapterPosition: chapterPosition
         )
     }
 
-    func open(_ chapter: ChapterDisplay, sourceKey: String, entryURL: String?, kind: ContentKind) {
+    func open(_ chapter: ChapterDisplay, sourceKey: String, entryURL: String?, kind: ContentKind,
+              directory: ChapterDirectorySession? = nil, chapterPosition: Int? = nil) {
         open(
             sourceKey: sourceKey,
             entryURL: entryURL,
             kind: kind,
             chapterURL: chapter.path,
-            chapterName: chapter.name
+            chapterName: chapter.name,
+            directory: directory,
+            chapterPosition: chapterPosition ?? (directory != nil ? chapter.position : nil)
         )
     }
 
@@ -67,7 +76,8 @@ extension ReaderRouter {
             entryURL: chapter.entry?.url,
             kind: chapter.entry?.kind ?? .novel,
             chapterURL: chapter.url,
-            chapterName: chapter.name
+            chapterName: chapter.name,
+            chapterPosition: chapter.sourceOrder
         )
     }
 }

@@ -66,6 +66,7 @@ enum NovGoChecks {
         let total = 3_956
         let pageSize = 50
         var requests: [Int] = []
+        var requestBooks: [Int] = []
         var detailRequests = 0
         var blocked = false
         var released = false
@@ -73,20 +74,24 @@ enum NovGoChecks {
         func fetch(_ url: URL) async throws -> String {
             precondition(url.host == "novgo.net")
             let pages = (total + pageSize - 1) / pageSize
+            let novelID = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first(where: { $0.name == "novelId" })?.value.flatMap(Int.init)
+                ?? (url.path == "/other-novel.html" ? 78 : 77)
+            let slug = novelID == 78 ? "other-novel" : "test-novel"
             func rows(_ page: Int) -> String {
                 let start = (page - 1) * pageSize + 1
                 let end = min(total, page * pageSize)
                 return (start...end).map {
-                    "<li><a class='con' href='/test-novel/chapter-\($0).html'><span class='chapter-text'>Chapter \($0)</span></a></li>"
+                    "<li><a class='con' href='/\(slug)/chapter-\($0).html'><span class='chapter-text'>Chapter \($0)</span></a></li>"
                 }.joined()
             }
-            if url.path == "/test-novel.html" {
+            if url.path == "/test-novel.html" || url.path == "/other-novel.html" {
                 detailRequests += 1
                 return """
                   <h1 class='tit'>Large Novel</h1>
                   <div class='m-book1'><div class='pic'><img src='/full.jpg'></div><a href='/author/Writer'>Writer</a></div>
                   <div id='novel-summary-inner'>Details available immediately.</div>
-                  <div id='list-chapter' data-current-page='1' data-list-url='/ajax-chapter-list' data-novel-id='77'
+                  <div id='list-chapter' data-current-page='1' data-list-url='/ajax-chapter-list' data-novel-id='\(novelID)'
                     data-page-size='\(pageSize)' data-total-page='\(pages)' data-total-chapters='\(total)'>
                   <ul id='idData'>\(rows(1))</ul></div>
                   """
@@ -96,6 +101,7 @@ enum NovGoChecks {
                     .first(where: { $0.name == "page" })?.value.flatMap(Int.init),
                   (2...pages).contains(page) else { throw SourceError.entryNotFound(url.path) }
             requests.append(page)
+            requestBooks.append(novelID)
             if page == 2 {
                 blocked = true
                 while !released { try await Task.sleep(for: .milliseconds(10)) }
@@ -174,6 +180,153 @@ enum NovGoChecks {
         print("PASS NovGo detail-first load, 3,956 chapters, progress, cancellation, retry and complete cache")
     }
 
+    private actor LegacySource: CatalogSource {
+        nonisolated let key = "fixture"
+        nonisolated let kind = ContentKind.novel
+        nonisolated let name = "Legacy"
+        nonisolated let lang = "English"
+        let count: Int
+        var fetches = 0
+        init(count: Int) { self.count = count }
+        func details(_ entry: SourceEntry) async throws -> SourceEntry { entry }
+        func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
+            fetches += 1
+            return (1...count).map { SourceChapter(url: "/legacy/\($0)", name: "Chapter \($0)", chapterNumber: Double($0)) }
+        }
+    }
+
+    private struct ScanlatorDirectory: CatalogSource {
+        let key = "groups"
+        let kind = ContentKind.manga
+        let name = "Group fixture"
+        let lang = "English"
+        func details(_ entry: SourceEntry) async throws -> SourceEntry { entry }
+        func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
+            [
+                SourceChapter(url: "/groups/one", name: "Chapter 1", chapterNumber: 1, scanlator: "Group A"),
+                SourceChapter(url: "/groups/two", name: "Chapter 1", chapterNumber: 1, scanlator: "Group B"),
+                SourceChapter(url: "/groups/one", name: "Repeated URL", chapterNumber: 1, scanlator: "Group C"),
+                SourceChapter(url: "/groups/three", name: "Chapter 2", chapterNumber: 2, scanlator: "Group A"),
+            ]
+        }
+    }
+
+    private struct PagedScanlatorDirectory: PagedChapterSource {
+        let key = "paged-groups"
+        let kind = ContentKind.manga
+        let name = "Paged group fixture"
+        let lang = "English"
+        let conflict: Bool
+        func details(_ entry: SourceEntry) async throws -> SourceEntry { entry }
+        func chapters(_ entry: SourceEntry) async throws -> [SourceChapter] {
+            [
+                SourceChapter(url: "/scan-a", name: "Chapter 25", chapterNumber: 25, scanlator: "Group A"),
+                SourceChapter(url: conflict ? "/scan-a" : "/scan-b", name: "Chapter 25", chapterNumber: 25, scanlator: "Group B")
+            ]
+        }
+        func openChapterDirectory(_ entry: SourceEntry, newestFirst: Bool,
+                                  onDetails: @MainActor @Sendable (SourceEntry) -> Void)
+            async throws -> (details: SourceEntry, page: SourceChapterPage) {
+            await onDetails(entry)
+            return (entry, try await chapterPage(entry, containing: newestFirst ? 1 : 0))
+        }
+        func chapterPage(_ entry: SourceEntry, containing position: Int) async throws -> SourceChapterPage {
+            let rows = try await chapters(entry)
+            return try SourceChapterPage(offset: position, total: rows.count, chapters: [rows[position]], revision: "groups")
+        }
+    }
+
+    private static func checkDirectoryPaging(_ entry: SourceEntry) async throws {
+        let fixture = LargeIndex()
+        await fixture.unblock()
+        let source: any CatalogSource = NovGoSource(fetch: { try await fixture.fetch($0) })
+        let firstSession = ChapterDirectorySession(source: source, entry: entry)
+        let first = try await firstSession.open(newestFirst: false, onDetails: { _ in })
+        precondition(first.page.offset == 0 && first.page.chapters.count == 50 && first.page.total == 3_956)
+        let initialRequests = await fixture.requests
+        precondition(initialRequests.isEmpty, "The initial oldest page must not request the rest of the index")
+
+        // Newest goes directly to the last native page, not through pages 2–79.
+        let latestSession = ChapterDirectorySession(source: source, entry: entry)
+        let latest = try await latestSession.open(newestFirst: true, onDetails: { _ in })
+        precondition(latest.page.offset == 3_950 && latest.page.chapters.count == 6)
+        let latestRequests = await fixture.requests
+        precondition(latestRequests == [80])
+        let oldest = try await latestSession.page(containing: 0)
+        precondition(oldest.offset == 0)
+        async let boundaryA = latestSession.page(containing: 50)
+        async let boundaryB = latestSession.page(containing: 70)
+        let (next, same) = try await (boundaryA, boundaryB)
+        precondition(next == same && next.offset == 50 && next.chapters.first?.chapterNumber == 51)
+        let requests = await fixture.requests
+        precondition(requests == [80, 2], "Overlapping requests should share the page")
+
+        // Another title must not replace the index identity of the first session.
+        let other = SourceEntry(sourceKey: source.key, kind: .novel, url: "/other-novel.html", title: "Other")
+        let otherSession = ChapterDirectorySession(source: source, entry: other)
+        _ = try await otherSession.open(newestFirst: false, onDetails: { _ in })
+        let page3 = try await latestSession.page(containing: 100)
+        let otherPage3 = try await otherSession.page(containing: 100)
+        precondition(page3.chapters.first?.url == "/test-novel/chapter-101.html")
+        precondition(otherPage3.chapters.first?.url == "/other-novel/chapter-101.html")
+        let books = await fixture.requestBooks
+        precondition(books == [77, 77, 77, 78])
+        let incomplete = await latestSession.completeSnapshot()
+        precondition(incomplete == nil, "A last page and disjoint windows are not a complete snapshot")
+
+        // A failed next page retains the validated first page; it cannot turn
+        // into a complete snapshot or create a false 'all chapters' boundary.
+        let brokenFixture = Fixture(failPage: true)
+        let broken = ChapterDirectorySession(source: NovGoSource(fetch: { try await brokenFixture.fetch($0) }), entry: entry)
+        _ = try await broken.open(newestFirst: false, onDetails: { _ in })
+        do { _ = try await broken.page(containing: 2); preconditionFailure("Overlapping index accepted") }
+        catch SourceError.parseFailed { }
+        let remaining = await broken.loadedPages()
+        let brokenComplete = await broken.completeSnapshot()
+        precondition(remaining.count == 1 && remaining[0].chapters.count == 2 && brokenComplete == nil)
+
+        for count in [501, 1_001] {
+            for newest in [false, true] {
+                let legacy = LegacySource(count: count)
+                let session = ChapterDirectorySession(source: legacy, entry: entry)
+                let opened = try await session.open(newestFirst: newest, onDetails: { _ in })
+                precondition(opened.page.chapters.count == 500 && opened.page.offset == (newest ? count - 500 : 0))
+                let first = try await session.page(containing: 0)
+                let last = try await session.page(containing: count - 1)
+                precondition(first.contains(0) && last.contains(count - 1) && last.chapters.count <= 500)
+                let full = await session.completeSnapshot()
+                let fetches = await legacy.fetches
+                precondition(full?.count == count && fetches == 1, "Legacy source should fetch exactly once")
+            }
+        }
+        let groupSession = ChapterDirectorySession(source: ScanlatorDirectory(), entry: entry)
+        let groups = try await groupSession.open(newestFirst: false, onDetails: { _ in })
+        precondition(groups.page.chapters.map(\.url) == ["/groups/one", "/groups/two", "/groups/three"])
+        precondition(groups.page.chapters.prefix(2).map(\.scanlator) == ["Group A", "Group B"])
+        precondition(groups.page.chapters.prefix(2).map(\.name) == ["Chapter 1", "Chapter 1"])
+        let nativeGroups = ChapterDirectorySession(source: PagedScanlatorDirectory(conflict: false), entry: entry)
+        _ = try await nativeGroups.open(newestFirst: false, onDetails: { _ in })
+        _ = try await nativeGroups.page(containing: 1)
+        let nativeFull = await nativeGroups.completeSnapshot()
+        precondition(nativeFull?.map(\.url) == ["/scan-a", "/scan-b"])
+        precondition(nativeFull?.map(\.scanlator) == ["Group A", "Group B"])
+        precondition(nativeFull?.map(\.chapterNumber) == [25, 25])
+
+        let overlap = ChapterDirectorySession(source: PagedScanlatorDirectory(conflict: true), entry: entry)
+        _ = try await overlap.open(newestFirst: false, onDetails: { _ in })
+        do { _ = try await overlap.page(containing: 1); preconditionFailure("Duplicate URL at another ordinal accepted") }
+        catch SourceError.parseFailed {}
+        let overlapPages = await overlap.loadedPages()
+        let overlapFull = await overlap.completeSnapshot()
+        precondition(overlapPages.count == 1 && overlapPages[0].chapters.first?.scanlator == "Group A" && overlapFull == nil)
+
+        let seeded = ChapterDirectorySession(source: ScanlatorDirectory(), entry: entry, details: entry,
+                                             chapters: groups.page.chapters, newestFirst: false)
+        let seedPage = try await seeded.page(containing: 1)
+        precondition(seedPage.chapters == groups.page.chapters)
+        print("PASS native direct page and latest jump, adjacent boundary, coalescing, A/B/A, failure retention, legacy 500-row caps and URL-only dedup")
+    }
+
     static func run() async throws {
         let fixture = Fixture()
         let source: any NovelSource = NovGoSource(fetch: { try await fixture.fetch($0) })
@@ -188,6 +341,7 @@ enum NovGoChecks {
         let entry = try await source.details(popular.entries[0])
         precondition(entry.title == "Test Novel" && entry.author == "Writer" && entry.status == .completed && entry.genres == ["Fantasy"])
         precondition(entry.thumbnailURL == "https://novgo.net/full.jpg" && entry.description?.contains("Synthetic summary.") == true)
+        try await checkDirectoryPaging(entry)
         try await checkProgressiveLoad(entry)
         let chapters = try await source.chapters(entry)
         precondition(chapters.map(\.name) == ["Prelude", "First", "Bonus"] && chapters.map(\.chapterNumber) == [1, 2, 3])

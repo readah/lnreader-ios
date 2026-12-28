@@ -20,6 +20,7 @@ struct MangaReaderView: View {
 
     let sourceKey: String
     let entryURL: String?
+    let directory: ChapterDirectorySession?
 
     /// Layout settings for this series: its own overrides over the global defaults.
     @State private var seriesSettings: MangaSeriesSettings
@@ -94,9 +95,10 @@ struct MangaReaderView: View {
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     @State private var coverTint: Color?
 
-    init(sourceKey: String, entryURL: String?, chapterURL: String, chapterName: String) {
+    init(sourceKey: String, entryURL: String?, chapterURL: String, chapterName: String, directory: ChapterDirectorySession? = nil) {
         self.sourceKey = sourceKey
         self.entryURL = entryURL
+        self.directory = directory
         self._chapterURL = State(initialValue: chapterURL)
         self._chapterName = State(initialValue: chapterName)
         self._scanlatorSettings = State(initialValue: ScanlatorSettings(key: "\(sourceKey)::\(entryURL ?? "")"))
@@ -644,6 +646,20 @@ struct MangaReaderView: View {
         defer { isLoadingChapters = false }
         do {
             let entry = SourceEntry(sourceKey: sourceKey, kind: .manga, url: entryURL, title: "")
+            if let directory, let chapters = await directory.completeSnapshot() {
+                // The non-paged manga detail already loaded the complete index.
+                // Reuse its authoritative reading order rather than refetching it.
+                guard !Task.isCancelled else { return }
+                sourceChapters = chapters
+                chapterSourceEntry = await directory.detailSnapshot() ?? directory.entry
+                rebuildNavigable()
+                return
+            }
+            // Native manga paging is not supported by this reader. Never turn
+            // a partial directory into a speculative full fetch.
+            if directory != nil, source is any PagedChapterSource {
+                throw SourceError.notSupported("native manga chapter pagination in the reader")
+            }
             sourceChapters = try await source.chapters(entry).sorted { lhs, rhs in
                 if lhs.chapterNumber != rhs.chapterNumber {
                     return lhs.chapterNumber < rhs.chapterNumber

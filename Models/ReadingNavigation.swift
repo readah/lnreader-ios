@@ -171,3 +171,21 @@ enum AppTab: String, CaseIterable, Identifiable {
         }
     }
 }
+
+
+/// Resolve a reader step from the authoritative page containing the active
+/// chapter, not from an array that may concatenate distant loaded ranges.
+/// A changed directory must not silently open a different chapter.
+enum ChapterDirectoryStep: Equatable {
+    case chapter(Int)
+    case end(position: Int)
+    case stale
+
+    static func resolve(path: String, pageOffset: Int, paths: [String],
+                        total: Int, direction: Int) -> Self {
+        guard let index = paths.firstIndex(of: path) else { return .stale }
+        let position = pageOffset + index
+        let target = position + direction
+        return target >= 0 && target < total ? .chapter(target) : .end(position: position)
+    }
+}

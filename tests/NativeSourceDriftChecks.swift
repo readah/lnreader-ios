@@ -10,6 +10,7 @@ struct NativeSourceDriftChecks {
         try await checkAllMangaCatalog()
 
         try await checkMangaKatana()
+        try await checkMangaRead()
 
         // A season marker anywhere in the list numbers every valid chapter.
         precondition(WeebCentralSource.chapterNumbers(["Chapter 2", "Season 2 Chapter 1", "Chapter 99"]) == [3, 2, 1])
@@ -315,5 +316,117 @@ extension NativeSourceDriftChecks {
         do { _ = try await bad.pages(chapters[1]); preconditionFailure("Invalid reader manifest should fail instead of dropping pages") }
         catch SourceError.parseFailed { }
         print("PASS MangaPill public-HTML fixtures")
+    }
+}
+
+extension NativeSourceDriftChecks {
+    static func checkMangaRead() async throws {
+        let base = "https://www.mangaread.org"
+        let cover = base + "/wp-content/uploads/fixture-cover.jpg"
+        let catalog = """
+        <div class="page-item-detail manga">
+          <div class="item-thumb"><a><img src="\(cover)"></a></div>
+          <div class="post-title"><h3><a href="/manga/sample/">Sample</a></h3></div>
+        </div>
+        <div class="page-item-detail manga"><div class="post-title"><a href="\(base)/manga/sample/">Duplicate</a></div></div>
+        <div class="page-item-detail manga"><div class="post-title"><a href="https://evil.invalid/manga/sample/">External</a></div></div>
+        <nav class="navigation-ajax"><a id="navigation-ajax">Load more</a></nav>
+        """
+        let lastCatalog = """
+        <div class="page-item-detail manga">
+          <div class="post-title"><a href="/manga/another/">Another</a></div>
+        </div>
+        """
+        let search = """
+        <div class="c-tabs-item__content"><div class="tab-thumb"><img src="\(cover)"></div>
+        <div class="tab-summary"><div class="post-title"><a href="/manga/sample/">Sample</a></div></div></div>
+        <nav class="navigation-ajax"><a id="navigation-ajax">Load more</a></nav>
+        """
+        let details = """
+        <div class="post-title"><h1>Sample</h1></div>
+        <div class="summary_image"><img src="/wp-content/uploads/full-cover.webp"></div>
+        <div class="post-content_item"><div class="summary-heading">Author(s)</div><div class="summary-content">Author A</div></div>
+        <div class="post-content_item"><div class="summary-heading">Artist(s)</div><div class="summary-content">Artist A</div></div>
+        <div class="post-content_item"><div class="summary-heading">Genre(s)</div><div class="summary-content"><a>Action</a>, <a>Fantasy</a></div></div>
+        <div class="post-content_item"><div class="summary-heading">Status</div><div class="summary-content">Completed</div></div>
+        <div class="summary__content"><p>First paragraph.</p><p>Second paragraph.</p></div>
+        <div class="listing-chapters_wrap"><ul>
+          <li class="wp-manga-chapter"><a href="/manga/sample/chapter-10-5/">Chapter 10.5: Extra</a><span class="chapter-release-date">28.12.2026</span></li>
+          <li class="wp-manga-chapter"><a href="/manga/sample/chapter-1/">Chapter 1</a></li>
+          <li class="wp-manga-chapter"><a href="\(base)/manga/sample/chapter-1/">Chapter 1 duplicate</a></li>
+          <li class="wp-manga-chapter"><a href="#">Locked</a></li>
+        </ul></div>
+        """
+        let reader = """
+        <div class="reading-content">
+          <img src="/wp-content/uploads/ad.jpg">
+          <img class="wp-manga-chapter-img" id="image-0" src="  \(base)/wp-content/uploads/fixture-0.png  ">
+          <img class="wp-manga-chapter-img" id="image-1" src="/wp-content/uploads/fixture-1.webp">
+        </div>
+        """
+        let source = MangaReadSource { path in
+            let fixture: String
+            switch path {
+            case "/manga/?m_orderby=views", "/manga/?m_orderby=latest": fixture = catalog
+            case "/manga/page/2/?m_orderby=views", "/manga/page/2/?m_orderby=latest": fixture = lastCatalog
+            case "/?s=A%2BB%20%26%20C&post_type=wp-manga": fixture = search
+            case "/page/2/?s=A%2BB%20%26%20C&post_type=wp-manga": fixture = search.replacingOccurrences(of: "sample", with: "another").replacingOccurrences(of: "<nav class=\"navigation-ajax\"><a id=\"navigation-ajax\">Load more</a></nav>", with: "")
+            case "/?s=no-match&post_type=wp-manga": fixture = "<div class='no-results'>No results</div>"
+            case "/manga/sample/": fixture = details
+            case "/manga/sample/chapter-10-5/": fixture = reader
+            case "/manga/sample/chapter-1/": fixture = "<div class='reading-content'><img class='wp-manga-chapter-img' src='https://evil.invalid/page.jpg'></div>"
+            default: throw SourceError.entryNotFound(path)
+            }
+            return try SwiftSoup.parse(fixture, base + path)
+        }
+        let popular = try await source.popular(page: 1, filters: FilterState())
+        precondition(popular.entries.count == 1 && popular.hasNextPage)
+        precondition(popular.entries[0].thumbnailURL == cover && popular.entries[0].url == "/manga/sample/")
+        let next = try await source.popular(page: 2, filters: FilterState())
+        precondition(next.entries.map(\.url) == ["/manga/another/"] && !next.hasNextPage)
+        let latest = try await source.latest(page: 2, filters: FilterState())
+        precondition(latest.entries.map(\.url) == next.entries.map(\.url))
+        let results = try await source.search(query: " A+B & C ", page: 1, filters: FilterState())
+        precondition(results.entries[0].thumbnailURL == cover && results.hasNextPage)
+        let more = try await source.search(query: "A+B & C", page: 2, filters: FilterState())
+        precondition(more.entries.map(\.url) == ["/manga/another/"] && !more.hasNextPage)
+        let empty = try await source.search(query: "no-match", page: 1, filters: FilterState())
+        precondition(empty.entries.isEmpty && !empty.hasNextPage)
+        let blank = try await source.search(query: " ", page: 2, filters: FilterState())
+        precondition(blank.entries.map(\.url) == next.entries.map(\.url))
+
+        let entry = popular.entries[0]
+        let fetched = try await source.fetchEntry(entry, onDetails: { published in
+            precondition(published.title == "Sample" && published.author == "Author A")
+        }, onChapterProgress: { _, _ in })
+        let metadata = fetched.details
+        precondition(metadata.url == entry.url && metadata.status == .completed)
+        precondition(metadata.thumbnailURL == base + "/wp-content/uploads/full-cover.webp")
+        precondition(metadata.artist == "Artist A" && metadata.genres == ["Action", "Fantasy"])
+        precondition(metadata.description?.contains("First paragraph.\n\nSecond paragraph.") == true)
+        precondition(source.webURL(metadata.url)?.absoluteString == base + "/manga/sample/")
+        precondition(source.webURL("https://evil.invalid/manga/sample/") == nil)
+        precondition(source.webURL("/manga/sample/chapter-1/") == nil)
+
+        let chapters = fetched.chapters
+        precondition(chapters.map(\.chapterNumber) == [1, 10.5] && chapters.last?.dateUpload != nil)
+        let standaloneChapters = try await source.chapters(entry)
+        precondition(standaloneChapters == chapters)
+        let standaloneDetails = try await source.details(entry)
+        precondition(standaloneDetails == metadata)
+        let pages = try await source.pages(chapters[1])
+        precondition(pages.map(\.index) == [0, 1])
+        precondition(pages.map(\.url) == [base + "/wp-content/uploads/fixture-0.png", base + "/wp-content/uploads/fixture-1.webp"])
+        let request = try await source.imageRequest(pages[0])
+        precondition(request.url?.absoluteString == pages[0].url && pages[0].headers.isEmpty)
+        precondition(request.value(forHTTPHeaderField: "Referer") == nil)
+        do {
+            _ = try await source.pages(chapters[0])
+            preconditionFailure("External reader assets must not be requested")
+        } catch SourceError.parseFailed { }
+        do {
+            _ = try await source.imageRequest(SourcePage(index: 0, url: "https://evil.invalid/page.jpg"))
+            preconditionFailure("External image request must not be constructed")
+        } catch HTTPError.invalidURL { }
     }
 }

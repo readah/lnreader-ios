@@ -62,11 +62,13 @@ final class SourceManager {
         sources[entry.sourceKey]
     }
 
-    /// All sources, novels first, then alphabetically inside each kind.
+    /// Discoverable sources, novels first, then alphabetically inside each kind.
     var allSources: [any CatalogSource] {
-        let visible = hidesAdultSources
-            ? sources.values.filter { !$0.isAdult }
-            : Array(sources.values)
+        // MangaKatana is no longer offered for discovery; its native implementation
+        // remains registered so saved entries, downloads and backup imports still resolve.
+        let visible = sources.values.filter {
+            $0.key != SourceKey.makeBuiltin(id: "mangakatana") && (!hidesAdultSources || !$0.isAdult)
+        }
 
         return visible.sorted { lhs, rhs in
             if lhs.kind != rhs.kind { return lhs.kind == .novel }

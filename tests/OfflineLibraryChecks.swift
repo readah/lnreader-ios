@@ -87,6 +87,16 @@ import SwiftData
             let entry = Entry(kind: item.kind, sourceKey: item.key, url: item.url, title: item.key)
             entry.inLibrary = true
             context.insert(entry)
+            if item.key == "builtin:novgo" {
+                // A paged directory can persist sparse absolute positions
+                // while lastUpdate remains nil until an authoritative refresh.
+                for position in [100, 101, 3955] {
+                    let chapter = Chapter(url: "/example/part-\(position).html", name: "Part \(position)",
+                                          chapterNumber: Double(position + 1), sourceOrder: position)
+                    context.insert(chapter)
+                    chapter.entry = entry
+                }
+            }
         }
         try context.save()
         let snapshot = try LibraryBackup.snapshot(context: context)
@@ -99,11 +109,15 @@ import SwiftData
         for item in fixtures {
             precondition(restored.contains { $0.sourceKey == item.key && $0.kind == item.kind && $0.url == item.url && $0.inLibrary })
         }
+        let sparse = restored.first { $0.sourceKey == "builtin:novgo" }
+        precondition(sparse?.lastUpdate == nil)
+        precondition(sparse?.chapters.map(\.sourceOrder).sorted() == [100, 101, 3955])
         // The same path on two novel sources identifies two distinct books.
         _ = try LibraryBackup.restore(decoded, container: target)
         let merged = try ModelContext(target).fetch(FetchDescriptor<Entry>())
         precondition(merged.count == fixtures.count)
-        print("PASS: native backup preserves all four new source identities without cached chapters")
+        precondition(merged.first { $0.sourceKey == "builtin:novgo" }?.chapters.count == 3)
+        print("PASS: native backup preserves source identity and sparse absolute chapter positions")
     }
 
     static func checkTransferPresentation() {

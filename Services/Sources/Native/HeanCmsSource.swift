@@ -36,7 +36,7 @@ struct HeanCmsEngine: Sendable {
 
     private static let acceptJSON = "application/json, text/plain, */*"
     private static let acceptImage = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
-    private static let chaptersPerPage = 1000
+    private static let chaptersPerPage = 500
 
     init(_ config: HeanCmsConfig) {
         self.config = config

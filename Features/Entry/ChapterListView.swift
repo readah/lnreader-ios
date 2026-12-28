@@ -30,6 +30,15 @@ struct ChapterListView: View {
     @Binding var searchText: String
     /// When the list was last fetched, or that it is being fetched now.
     var fetchStatus: String? = nil
+    var directory: ChapterDirectorySession? = nil
+    /// Absolute bounds for a remote window, or local bounds in the filtered list.
+    var pageBounds: (offset: Int, end: Int, total: Int)?
+    var isPaging = false
+    var pageControlsDisabled = false
+    var searchLimitedToPage = false
+    var pageError: String?
+    var onSelectPage: ((Int) -> Void)?
+    var onRetryPage: (() -> Void)?
     @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
     /// Colour from the open book's cover, when Settings › Appearance turns it on.
     @Environment(\.coverTint) private var coverTint
@@ -120,7 +129,7 @@ struct ChapterListView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Chapters").font(Typography.title)
                     Text(isLoading && totalCount == 0 ? "Loading chapter list…"
-                        : (isFiltered ? "\(filteredCount) matching chapters" : "\(totalCount) chapters"))
+                        : (isFiltered ? "\(filteredCount) matching chapters" + (searchLimitedToPage ? " on this page" : "") : "\(totalCount) chapters"))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     if let fetchStatus {
                         Text(fetchStatus)
@@ -132,8 +141,19 @@ struct ChapterListView: View {
             }
             .padding(.top, 8)
 
+            pageControls
+            if isPaging {
+                ProgressView("Loading chapter page…")
+                    .frame(maxWidth: .infinity)
+            }
+            if let pageError {
+                VStack(alignment: .leading) {
+                    Text(pageError).font(Typography.small).foregroundStyle(.secondary)
+                    if let onRetryPage { Button("Retry page", action: onRetryPage) }
+                }
+            }
             if showSearchField {
-                GlassSearchField(prompt: "Chapter name or number", text: $searchText, focus: $searchFocused)
+                GlassSearchField(prompt: searchLimitedToPage ? "Search this chapter page" : "Chapter name or number", text: $searchText, focus: $searchFocused)
                     .transition(.blurReplace.combined(with: .offset(y: -6)))
             }
 
@@ -152,6 +172,7 @@ struct ChapterListView: View {
                     chapterRows(audioCounts: audioCounts)
                 }
             }
+            pageControls
         }
         .padding(.horizontal)
         .animation(searchAnimation, value: showSearchField)
@@ -166,6 +187,23 @@ struct ChapterListView: View {
         }
     }
 
+    @ViewBuilder private var pageControls: some View {
+        if let bounds = pageBounds, bounds.total > 0, let onSelectPage,
+           bounds.offset > 0 || bounds.end < bounds.total {
+            HStack {
+                Button("Older") { onSelectPage(bounds.offset - 1) }
+                    .disabled(bounds.offset == 0 || isPaging || pageControlsDisabled)
+                Spacer()
+                Text("\(bounds.offset + 1)–\(bounds.end) of \(bounds.total)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                Button("Newer") { onSelectPage(bounds.end) }
+                    .disabled(bounds.end == bounds.total || isPaging || pageControlsDisabled)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
     private func chapterRows(audioCounts: [String: Int]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
@@ -175,7 +213,8 @@ struct ChapterListView: View {
                            selection: selection,
                            joinsAbove: joins.above, joinsBelow: joins.below,
                            showsNumber: showsChapterNumbers,
-                           audioCount: audioCounts[chapter.path] ?? 0)
+                           audioCount: audioCounts[chapter.path] ?? 0,
+                           directory: directory)
                     .overlay {
                         if chapter.id == highlightedChapterID {
                             Rectangle()
