@@ -61,6 +61,16 @@ struct EntryDetailView: View {
     @State private var pageError: String?
     @State private var localFeed: ChapterFeedSpan?
     @State private var localFeedFilterKey: String?
+    // Scroll tracking is deliberately not observable: visibility callbacks
+    // should not invalidate the entire detail view during every swipe.
+    private final class VisibleRows {
+        var ids = Set<String>()
+
+        func setVisible(_ id: String, _ visible: Bool) {
+            if visible { ids.insert(id) } else { ids.remove(id) }
+        }
+    }
+    @State private var visibleRows = VisibleRows()
     @State private var chapterRefreshID = UUID()
     @State private var isRefreshingChapterRows = false
     @State private var pendingChapterScroll: ChapterScrollRequest?
@@ -474,6 +484,7 @@ struct EntryDetailView: View {
             searchLimitedToLoaded: remoteFeed != nil,
             pageError: pageError,
             onLoadMore: extendChapterFeed,
+            onVisibleRow: visibleRows.setVisible,
             onRetryPage: retryChapterPage
         )
     }
@@ -902,12 +913,8 @@ struct EntryDetailView: View {
         if let remoteFeed { return remoteFeed }
         let total = filteredChapters.count
         guard total > 0 else { return ChapterFeedSpan(range: 0..<0, total: 0) }
-        if let localFeed, localFeedFilterKey == feedFilterKey {
-            if localFeed.total == total { return localFeed }
-            let count = min(total, localFeed.range.count)
-            let lower = localFeed.range.upperBound == localFeed.total && !chaptersAscending
-                ? total - count : min(localFeed.range.lowerBound, total - count)
-            return ChapterFeedSpan(range: lower..<lower + count, total: total)
+        if let localFeed, localFeedFilterKey == feedFilterKey, !localFeed.range.isEmpty {
+            return localFeed.resizedForLocalTotal(total)
         }
         let count = min(total, SourceChapterPage.maximumCount)
         return ChapterFeedSpan(range: chaptersAscending ? 0..<count : total - count..<total, total: total)
@@ -1357,6 +1364,14 @@ struct EntryDetailView: View {
         guard !Task.isCancelled, fetchRequest == request else { throw CancellationError() }
 
         if let localEntry {
+            let previousSpan = remoteFeed == nil ? feedSpan : nil
+            let previousFilter = feedFilterKey
+            let previousAscending = chaptersAscending
+            let displayed = pagedChapters
+            // At the very top (or with the hero still visible), expose new
+            // arrivals naturally. Deeper in the feed, retain the visible row.
+            let firstVisible = displayed.first(where: { visibleRows.ids.contains($0.id) })?.id
+            let anchor = firstVisible == displayed.first?.id ? nil : firstVisible
             let merger = LibraryUpdateMerger(container: modelContext.container)
             let observed = try await merger.observeLatest(id: localEntry.persistentModelID,
                 details: latest.details, pages: observationPages, expectedLastUpdate: baseline)
@@ -1372,9 +1387,17 @@ struct EntryDetailView: View {
                 directoryPages = []
                 remoteFeed = nil
                 details = latest.details
-                if !chaptersAscending { localFeed = nil }
+                let presentationUnchanged = previousFilter == feedFilterKey && previousAscending == chaptersAscending
+                if presentationUnchanged, let previousSpan, !previousSpan.range.isEmpty {
+                    localFeed = previousSpan
+                    localFeedFilterKey = previousFilter
+                }
                 latestCheckedAt = .now
                 refreshChapters()
+                if case .appended = observed, presentationUnchanged, !chaptersAscending,
+                   let anchor, previousSpan != nil {
+                    requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true))
+                }
                 return
             case .partial:
                 break

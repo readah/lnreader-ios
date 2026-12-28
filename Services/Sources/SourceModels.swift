@@ -191,6 +191,17 @@ struct ChapterFeedSpan: Equatable, Sendable {
         return true
     }
 
+    /// A complete local list can grow after a verified suffix is appended.
+    /// Keep the exposed lower bound and extend an already exposed latest edge
+    /// instead of shifting the same-size window and dropping older rows.
+    func resizedForLocalTotal(_ newTotal: Int) -> ChapterFeedSpan {
+        precondition(newTotal >= 0)
+        if newTotal == total { return self }
+        let upper = range.upperBound == total ? newTotal : min(range.upperBound, newTotal)
+        let lower = min(range.lowerBound, max(0, upper - min(range.count, upper)))
+        return ChapterFeedSpan(range: lower..<upper, total: newTotal)
+    }
+
     /// The position contiguous with the visible trailing or leading edge.
     func nextPosition(ascending: Bool) -> Int? {
         let position = ascending ? range.upperBound : range.lowerBound - 1

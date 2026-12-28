@@ -280,6 +280,19 @@ enum NovGoChecks {
         var local = ChapterFeedSpan(range: 501..<1_001, total: 1_001)
         precondition(local.include(1..<501) && local.include(0..<1))
         precondition(local.range == 0..<1_001 && local.nextPosition(ascending: false) == nil)
+        // A newest-first list with 1,000 exposed rows must keep every old
+        // displayed identity when an ordinary refresh appends new chapters.
+        let exposed = ChapterFeedSpan(range: 1_000..<2_000, total: 2_000)
+        let refreshed = exposed.resizedForLocalTotal(2_003)
+        precondition(refreshed.range == 1_000..<2_003)
+        precondition(refreshed.contains(1_200) && refreshed.contains(1_000))
+        precondition(exposed.resizedForLocalTotal(2_000) == exposed)
+        let middle = ChapterFeedSpan(range: 500..<1_500, total: 2_000)
+        precondition(middle.resizedForLocalTotal(2_003).range == 500..<1_500)
+        let oldest = ChapterFeedSpan(range: 0..<1_000, total: 2_000)
+        precondition(oldest.resizedForLocalTotal(2_003).range == 0..<1_000)
+        let shrunk = exposed.resizedForLocalTotal(700)
+        precondition(shrunk.range == 0..<700)
         print("PASS contiguous feed newest/oldest, adjacent append/prepend, disjoint/stale rejection, local 500 batches")
     }
 

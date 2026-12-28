@@ -40,6 +40,7 @@ struct ChapterListView: View {
     var searchLimitedToLoaded = false
     var pageError: String?
     var onLoadMore: ((Bool) -> Void)?
+    var onVisibleRow: ((String, Bool) -> Void)?
     var onRetryPage: (() -> Void)?
     @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
     /// Colour from the open book's cover, when Settings › Appearance turns it on.
@@ -249,8 +250,10 @@ struct ChapterListView: View {
                            audioCount: audioCounts[chapter.path] ?? 0,
                            directory: directory)
                     .onScrollVisibilityChange(threshold: 0.5) { visible in
+                        onVisibleRow?(chapter.id, visible)
                         rowVisible(index, id: chapter.id, visible: visible)
                     }
+                    .onDisappear { onVisibleRow?(chapter.id, false) }
                     .overlay {
                         if chapter.id == highlightedChapterID {
                             Rectangle()
