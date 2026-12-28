@@ -14,6 +14,8 @@ struct ChapterReader: View {
     let chapterURL: String
     let chapterName: String
     var highlightParagraph: Int? = nil
+    var directory: ChapterDirectorySession? = nil
+    var chapterPosition: Int? = nil
 
     var body: some View {
         switch kind {
@@ -22,7 +24,8 @@ struct ChapterReader: View {
                 sourceKey: sourceKey,
                 entryURL: entryURL,
                 chapterURL: chapterURL,
-                chapterName: chapterName
+                chapterName: chapterName,
+                directory: directory
             )
         case .novel:
             ReaderView(
@@ -30,7 +33,9 @@ struct ChapterReader: View {
                 chapterName: chapterName,
                 sourceKey: sourceKey,
                 entryURL: entryURL,
-                highlightParagraph: highlightParagraph
+                highlightParagraph: highlightParagraph,
+                directory: directory,
+                chapterPosition: chapterPosition
             )
         }
     }

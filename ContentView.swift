@@ -121,7 +121,9 @@ struct ContentView: View {
                 kind: request.kind,
                 chapterURL: request.chapterURL,
                 chapterName: request.chapterName,
-                highlightParagraph: request.paragraphIndex
+                highlightParagraph: request.paragraphIndex,
+                directory: request.directory,
+                chapterPosition: request.chapterPosition
             )
             .environment(readerRouter)
         }

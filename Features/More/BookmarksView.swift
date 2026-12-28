@@ -217,7 +217,8 @@ private struct BookmarkedBookView: View {
             kind: .novel,
             chapterURL: highlight.chapterURL,
             chapterName: highlight.chapterName,
-            paragraphIndex: highlight.paragraphIndex
+            paragraphIndex: highlight.paragraphIndex,
+            chapterPosition: highlight.sourceOrder
         )
     }
 }
