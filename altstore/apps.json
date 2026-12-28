@@ -42,6 +42,15 @@
       },
       "versions": [
         {
+          "version": "2.6.0",
+          "buildVersion": "38",
+          "date": "2026-12-28",
+          "localizedDescription": "- Add MangaPill, MangaRead, ReadNovelFull and NovGo with source icons and cover fixes.\n- Infinite scrolling for chapter lists, with responsive latest-chapter refresh and an explicit Refetch All action.\n- Show initial chapter loading progress; preserve scroll position, reading history and distinct scanlator releases.\n- Fix entry opening from covers and improve source catalog navigation.",
+          "downloadURL": "https://github.com/readah/lnreader-ios/releases/download/v2.6.0/LNReader-2.6.0.ipa",
+          "size": 21558950,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "2.5.5",
           "buildVersion": "37",
           "date": "2026-12-28",
