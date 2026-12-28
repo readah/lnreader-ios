@@ -154,7 +154,10 @@ struct ChapterListView: View {
             }
 
             if chapters.isEmpty && isLoading {
-                ProgressView("Loading chapters…")
+                // Initial fetch progress is shown in the pinned refresh
+                // button. Preserve the loading card's size below the fold.
+                Text("Waiting for chapters…")
+                    .font(Typography.small).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .background(chapterCard)
             } else if chapters.isEmpty {

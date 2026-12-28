@@ -385,7 +385,10 @@ struct EntryDetailView: View {
             entryHeader
 
             if isLoading && localEntry == nil && details == nil {
-                ProgressView("Loading entry details…")
+                // The directory request's progress is pinned in the refresh
+                // slot; keep the placeholder stable without a second spinner.
+                Text("Loading entry details…")
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .frame(height: 200)
             } else {
@@ -508,7 +511,11 @@ struct EntryDetailView: View {
             return "Loading \(progress.loaded) of \(progress.total) chapters…"
         }
         if isRefetching { return "Refreshing…" }
-        if isLoading { return "Loading chapters…" }
+        // Partial saved rows keep the screen readable, so isLoading can be
+        // false even though the initial directory fetch is still in flight.
+        if fetchRequest?.mode == .initial || isLoading {
+            return isLoading && allChapters.isEmpty ? nil : "Loading chapters…"
+        }
         if let latestCheckedAt { return "Latest checked \(latestCheckedAt.formatted(.relative(presentation: .named)))" }
         if remoteFeed != nil { return "More chapters load as you scroll" }
         guard canRefetch else { return nil }
@@ -555,7 +562,10 @@ struct EntryDetailView: View {
     /// Refresh and cancel share one slot. The view task is cancelled on departure,
     /// and a late result cannot replace the screen's current request.
     private var refreshButton: some View {
-        Button {
+        // The actual request (not isLoading) tracks the directory's lifetime.
+        // Metadata or saved rows may be visible before the first batch arrives.
+        let fetchingDirectory = fetchRequest != nil
+        return Button {
             if fetchRequest != nil { cancelFetch() }
             else if let request = pageRequest {
                 failedPageRequest = request
@@ -564,9 +574,24 @@ struct EntryDetailView: View {
             }
             else { requestRefresh() }
         } label: {
-            AppIcon(systemName: fetchRequest != nil || pageRequest != nil ? "xmark.circle" : "arrow.clockwise", size: 17, relativeTo: .body)
+            AppIcon(systemName: fetchingDirectory || pageRequest != nil ? "xmark.circle" : "arrow.clockwise", size: 17, relativeTo: .body)
+                // Keep the existing toolbar symbol's layout in both states.
+                // The small cross preserves the tap-to-cancel affordance.
+                .opacity(fetchingDirectory ? 0 : 1)
+                .overlay {
+                    if fetchingDirectory {
+                        ZStack {
+                            ProgressView().controlSize(.small)
+                            AppIcon(systemName: "xmark", size: 6, relativeTo: .caption2)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
         }
-        .accessibilityLabel(fetchRequest != nil || pageRequest != nil ? "Cancel loading" : "Refresh")
+        .accessibilityLabel(fetchingDirectory || pageRequest != nil ? "Cancel loading" : "Refresh")
+        .accessibilityValue(fetchingDirectory ? "Loading chapters" : "")
     }
 
     private func requestRefresh(mode: FetchMode = .latest) {
