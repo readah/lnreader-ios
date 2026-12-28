@@ -39,6 +39,20 @@ actor MangaFireVrf {
         }
     }
 
+    // Advance the HTTP Date using elapsed time so device clock changes cannot shift periods.
+    private var serverClock: (epoch: TimeInterval, uptime: TimeInterval)?
+
+    private func updateClock(_ response: HTTPResponse) {
+        guard let header = response.header("Date") else { return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: header) {
+            serverClock = (date.timeIntervalSince1970, ProcessInfo.processInfo.systemUptime)
+        }
+    }
+
     private var keys: Keys?
     private var pending: Task<Keys, Error>?
 
@@ -60,7 +74,7 @@ actor MangaFireVrf {
     private func configuration(site: SiteClient) async throws -> Keys {
         if let keys { return keys }
         if let pending { return try await pending.value }
-        let task = Task { try await Self.readConfiguration(site: site) }
+        let task = Task { try await self.readConfiguration(site: site) }
         pending = task
         defer { pending = nil }
         let loaded = try await task.value
@@ -69,11 +83,14 @@ actor MangaFireVrf {
     }
 
     private func send(site: SiteClient, target: String, keys: Keys) async throws -> Data {
-        let vrf = Self.signature(target: target, keys: keys)
+        let now = serverClock.map { $0.epoch + (ProcessInfo.processInfo.systemUptime - $0.uptime) }
+            ?? Date().timeIntervalSince1970
+        let vrf = Self.signature(target: target, keys: keys, epochSeconds: Int64(now))
         let separator = target.contains("?") ? "&" : "?"
         let response = try await site.send(target + separator + "vrf=" + vrf, headers: [
             "X-Requested-With": "XMLHttpRequest"
         ])
+        updateClock(response)
         guard response.header("x-enc") == "1" else { return response.data }
         return try Self.decodeEncrypted(response.data, keys: keys)
     }
@@ -126,9 +143,11 @@ actor MangaFireVrf {
         }
     }
 
-    private static func readConfiguration(site: SiteClient) async throws -> Keys {
+    private func readConfiguration(site: SiteClient) async throws -> Keys {
         // Read only the module URL selected by the public website, never an arbitrary caller URL.
-        let home = try await site.text("/", headers: ["Accept": "text/html"])
+        let response = try await site.send("/", headers: ["Accept": "text/html"])
+        updateClock(response)
+        let home = response.text
         let pattern = try NSRegularExpression(pattern: #"https:[^"\s<>]+/polyfill-[^"\s<>]+\.js"#)
         guard let match = pattern.firstMatch(in: home, range: NSRange(home.startIndex..., in: home)),
               let range = Range(match.range, in: home) else {

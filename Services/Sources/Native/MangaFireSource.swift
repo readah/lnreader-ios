@@ -130,15 +130,24 @@ final class MangaFireSource: MangaSource {
         let data = response.data
         var genres: [String] = []
         if let type = data.type, !type.isEmpty { genres.append(type.prefix(1).uppercased() + type.dropFirst()) }
+        genres += (data.formats ?? []).map(\.name)
         genres += (data.genres ?? []).map(\.name)
             + (data.demographics ?? []).map(\.name)
             + (data.themes ?? []).map(\.name)
 
+        var blocks: [String] = []
+        if let synopsis = data.synopsisHtml.map(Self.plainText), !synopsis.isEmpty {
+            blocks.append(synopsis)
+        }
+        let alternatives = (data.altTitles ?? []).filter { !$0.isEmpty && $0 != data.title }
+        if !alternatives.isEmpty {
+            blocks.append("Alternative titles:\n" + alternatives.map { "- \($0)" }.joined(separator: "\n"))
+        }
         return SourceEntry(
             sourceKey: key, kind: kind, url: entry.url, title: data.title,
             thumbnailURL: data.poster?.best ?? entry.thumbnailURL,
             author: Self.names(data.authors), artist: Self.names(data.artists),
-            description: data.synopsisHtml.map(Self.plainText),
+            description: blocks.isEmpty ? nil : blocks.joined(separator: "\n\n"),
             genres: genres, status: Self.status(data.status)
         )
     }
@@ -388,14 +397,17 @@ private struct DetailsResponse: Decodable {
         let type: String?
         let status: String?
         let poster: PosterDTO?
+        let altTitles: [String]?
         let synopsisHtml: String?
         let authors: [EntityDTO]?
         let artists: [EntityDTO]?
+        let formats: [EntityDTO]?
         let genres: [EntityDTO]?
         let demographics: [EntityDTO]?
         let themes: [EntityDTO]?
         enum CodingKeys: String, CodingKey {
-            case title, type, status, poster, authors, artists, genres, demographics, themes
+            case title, type, status, poster, authors, artists, formats, genres, demographics, themes
+            case altTitles = "alt_titles"
             case synopsisHtml = "synopsis_html"
         }
     }

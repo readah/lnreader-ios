@@ -90,7 +90,12 @@ final class AllMangaSource: MangaSource {
     }
 
     func search(query: String, page: Int, filters: FilterState) async throws -> EntriesPage {
-        try await searchPage(page: page, query: query.trimmingCharacters(in: .whitespacesAndNewlines), filters: filters)
+        try await searchPage(page: page, query: Self.searchText(query), filters: filters)
+    }
+
+    static func searchText(_ query: String) -> String {
+        query.replacingOccurrences(of: #"(?:['’]s\b|['’"&\s])+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func searchPage(page: Int, query: String, filters: FilterState) async throws -> EntriesPage {
@@ -172,25 +177,27 @@ final class AllMangaSource: MangaSource {
 
     static func chapters(from manga: [String: Any], episodeInfos: [[String: Any]], id: String) -> [SourceChapter] {
         let slug = Self.slug(of: manga["name"] as? String ?? "")
-        var infos: [String: [String: Any]] = [:]
+        var infos: [Double: [String: Any]] = [:]
         for info in episodeInfos {
-            if let number = Self.string(info["episodeIdNum"]) { infos[number] = info }
+            guard let number = Self.string(info["episodeIdNum"]).flatMap(Double.init), number.isFinite else { continue }
+            infos[number] = info
         }
         let available = (((manga["availableChaptersDetail"] as? [String: Any])?["sub"]) as? [Any]) ?? []
 
         return available.compactMap { raw in
-            guard let number = Self.string(raw), let info = infos[number] else { return nil }
+            guard let number = Self.string(raw), let value = Double(number), value.isFinite else { return nil }
+            let info = infos[value] ?? [:]
             var name = "Chapter \(number)"
             if let notes = (info["notes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                 let trailingNumber = notes.range(of: #"[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression)
                     .flatMap { Double(notes[$0]) }
-                if trailingNumber == nil || trailingNumber != Double(number) { name += ": \(notes)" }
+                if trailingNumber == nil || trailingNumber != value { name += ": \(notes)" }
             }
             let uploaded = (info["uploadDates"] as? [String: Any])?["sub"] as? String
             return SourceChapter(
                 url: "/read/\(id)/\(slug)/chapter-\(number)-sub",
                 name: name,
-                chapterNumber: Double(number) ?? -1,
+                chapterNumber: value,
                 dateUpload: DateParsing.parse(uploaded)
             )
         }
@@ -237,14 +244,14 @@ final class AllMangaSource: MangaSource {
         }
         let root = payload["chapterPages"] != nil ? payload : ((payload["data"] as? [String: Any]) ?? [:])
         let edges = ((root["chapterPages"] as? [String: Any])?["edges"] as? [[String: Any]]) ?? []
-        guard !edges.isEmpty else { return [] }
+        return Self.pages(from: edges)
+    }
 
-        // Prefer a server whose urls are usable as they are or that names a host.
-        let chosen = edges.first { edge in
-            let urls = (edge["pictureUrls"] as? [[String: Any]]) ?? []
-            let sample = urls.randomElement()?["url"] as? String
-            return (sample?.hasPrefix("http") ?? false) || (edge["pictureUrlHead"] as? String)?.isEmpty == false
-        } ?? edges[0]
+    static func pages(from edges: [[String: Any]]) -> [SourcePage] {
+        guard let chosen = edges.first(where: { edge in
+            let items = edge["pictureUrls"] as? [[String: Any]]
+            return items?.contains { ($0["url"] as? String)?.isEmpty == false } == true
+        }) else { return [] }
 
         var head = Self.imageHost
         if let server = chosen["pictureUrlHead"] as? String, !server.isEmpty {

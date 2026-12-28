@@ -557,9 +557,9 @@ private struct MangaDTO: Decodable {
         if let avgRating, avgRating > 0 {
             info.append("Rating: " + String(format: "%.2f", avgRating) + "/10")
         }
-        if let released, released > 0 {
+        if let released, released > 0, released.isFinite {
             let date = Date(timeIntervalSince1970: released / 1000)
-            let year = Calendar.current.component(.year, from: date)
+            let year = date.formatted(.iso8601.year())
             info.append("Year: \(year)")
         }
         if let views, !views.isEmpty { info.append("Views: \(views)") }

@@ -19,8 +19,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/atsumaru",
-      "ported_sha": "755aba3059995425eeab7353ea83990c944e5032",
-      "ported_at": "2026-12-12",
+      "ported_sha": "644306a9673491c00e69eddc6f30100570ea5e77",
+      "ported_at": "2026-12-26",
       "files": [
         "Services/Sources/Native/AtsumaruSource.swift"
       ]
@@ -43,8 +43,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "lib-multisrc/heancms",
-      "ported_sha": "755aba3059995425eeab7353ea83990c944e5032",
-      "ported_at": "2026-12-12",
+      "ported_sha": "1abca7e313fa3113ddf78f82ef079e804662d921",
+      "ported_at": "2026-12-25",
       "files": [
         "Services/Sources/Native/HeanCmsSource.swift"
       ]
@@ -104,8 +104,8 @@
       "repo": "keiyoushi/extensions-source",
       "branch": "main",
       "path": "src/en/weebcentral",
-      "ported_sha": "755aba3059995425eeab7353ea83990c944e5032",
-      "ported_at": "2026-12-12",
+      "ported_sha": "644306a9673491c00e69eddc6f30100570ea5e77",
+      "ported_at": "2026-12-26",
       "files": [
         "Services/Sources/Native/WeebCentralSource.swift"
       ]

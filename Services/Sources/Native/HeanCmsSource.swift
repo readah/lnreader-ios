@@ -345,7 +345,7 @@ struct HeanCmsEngine: Sendable {
                 out += info.joined(separator: "\n")
             }
 
-            let alts = (alternativeNames ?? "").components(separatedBy: "|")
+            let alts = (alternativeNames ?? "").components(separatedBy: CharacterSet(charactersIn: "|\n\r"))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty && $0 != title }
             if !alts.isEmpty {

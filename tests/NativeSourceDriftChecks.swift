@@ -72,6 +72,8 @@ struct NativeSourceDriftChecks {
     }
 
     static func checkAllMangaCatalog() async throws {
+        precondition(AllMangaSource.searchText("  King's  “A” & B’s  ") == "King “A” B")
+        precondition(AllMangaSource.searchText(" ' & \" ") == "")
         let source = AllMangaSource()
         let filters = try await source.filters()
         guard let sort = filters.first(where: { $0.id == "sort" }),
@@ -103,11 +105,22 @@ struct NativeSourceDriftChecks {
         let sparse = source.details(from: ["name": "Original Title", "status": "Not Yet Released"], url: "fixture")
         precondition(sparse.author == nil && sparse.genres.isEmpty && sparse.status == .unknown)
 
+        let pages = AllMangaSource.pages(from: [
+            ["pictureUrlHead": "empty.example", "pictureUrls": []],
+            ["pictureUrlHead": "cdn.example/images/", "pictureUrls": [["url": "/1.jpg"], ["url": "2.jpg"]]],
+        ])
+        precondition(pages.map(\.url) == ["https://cdn.example/images/1.jpg", "https://cdn.example/images/2.jpg"])
+
+        let sparseChapters = AllMangaSource.chapters(from: [
+            "availableChaptersDetail": ["sub": ["1.5"]],
+        ], episodeInfos: [], id: "fixture")
+        precondition(sparseChapters.first?.name == "Chapter 1.5")
+
         let chapters = AllMangaSource.chapters(from: [
             "name": "A Series", "availableChaptersDetail": ["sub": ["3.5", 2, 1]],
         ], episodeInfos: [
             ["episodeIdNum": "3.5", "notes": "Chapter 3.50"],
-            ["episodeIdNum": 2, "notes": "The 7 Days"],
+            ["episodeIdNum": "2.0", "notes": "The 7 Days"],
             ["episodeIdNum": 1, "notes": "District 9"],
         ], id: "fixture")
         precondition(chapters.map(\.name) == ["Chapter 3.5", "Chapter 2: The 7 Days", "Chapter 1: District 9"])
