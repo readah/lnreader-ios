@@ -1,0 +1,26 @@
+namespace lnreader.persistence
+
+/// Read-only counts for a decoded v2 JSON payload, not a portable SwiftData store.
+@repr(C) @derive(Copy, Eq)
+pub struct ArchiveCounts { entries: u64, chapters: u64, categories: u64, files: u64 }
+
+/// Accept only already-decrypted, already-decompressed JSON. An Apple host still owns its
+/// envelope, property-list validation, security-scoped file access, and restore transaction.
+/// 0 = inspected, 1 = invalid, 4 = unsupported version, 5 = size limit. Never writes
+/// 'out' on failure and never opens a user's store, reads a file, or changes a schema.
+@export("lnr_blood_inspect_snapshot_json")
+pub fn inspect_snapshot_json(plaintext: [u8], mut out: ArchiveCounts) -> u32 {
+    let snapshot = try { decode_snapshot_json(plaintext)? } catch {
+        ArchiveError.UnsupportedVersion => return 4,
+        ArchiveError.TooLarge => return 5,
+        std.json.Bad { .. } => return 1,
+        ArchiveError.DuplicateIdentity | ArchiveError.InvalidField | ArchiveError.InvalidFilePath | ArchiveError.NeedsHostIdentity => return 1,
+    }
+    let chapters: u64 = 0
+    for entry in snapshot.entries { chapters += entry.chapters.len() }
+    out = ArchiveCounts {
+        entries: snapshot.entries.len(), chapters,
+        categories: snapshot.categories.len(), files: snapshot.local_files.len(),
+    }
+    0
+}

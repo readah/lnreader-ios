@@ -1,0 +1,8 @@
+// Test program only. Its manifest grants stdio; the app/library has no such grant.
+namespace lnr_parity
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, lnreader.persistence.ArchiveError } {
+    let input = std.sys.Stdio.read_all_bytes(1_048_576)?
+    let snapshot = lnreader.persistence.decode_snapshot_json(input)?
+    std.sys.Stdio.write_out(lnreader.persistence.encode_snapshot_json(snapshot)?)?
+}

@@ -1,0 +1,103 @@
+namespace lnreader.persistence
+
+// No personal data or provider traffic. Values use Foundation's reference-date
+// seconds, Data/base64, Swift Codable field names and exact integer JSON tokens.
+priv const V2: str = r#"{
+  "version":2,"createdAt":812345678.125,
+  "categories":[{"name":"Favorites","order":2,"flags":0}],
+  "preferences":"YnBsaXN0MDDRAQJdcmVhZGVyLnNhbXBsZQkICxkAAAAAAAABAQAAAAAAAAADAAAAAAAAAAAAAAAAAAAAGg==",
+  "localFiles":{"fiction/ch1.txt":"Y2hhcHRlcg=="},
+  "entries":[{
+    "sourceKey":"builtin:novgo","url":"/example.html","kind":"novel","title":"星の本",
+    "genres":["Mystery"],"status":1,"inLibrary":true,"dateAdded":-120.75,
+    "lastReadAt":802.25,"viewerFlags":3,"strategy":0,"memo":"book memo",
+    "customTitle":"My title","categories":["Favorites"],
+    "chapters":[{
+      "url":"/example/ch101-A","name":"101","number":101.5,"order":100,
+      "scanlator":"A","read":false,"bookmark":true,"progress":62.5,"page":0,
+      "pagesLeft":0,"paragraph":13,"memo":"chapter note","lastRead":802.25,"timeRead":5.5
+    },{
+      "url":"/example/ch101-B","name":"101","number":101.5,"order":3955,
+      "scanlator":"B","read":true,"bookmark":false,"progress":0,"page":0,
+      "pagesLeft":15,"paragraph":0,"memo":"{}"
+    }],
+    "tracks":[{"syncId":2,"remoteId":9223372036854775806,"libraryId":9007199254740993,
+      "title":"Tracker","lastChapter":12.75,"total":1000,"status":2,"score":9.5,"url":"/track"}]
+  }]
+}"#
+
+priv fn expects_json_bad(src: str) -> bool fails { ArchiveError } {
+    try { decode_snapshot_json(src)?; false } catch { std.json.Bad { .. } => true, _ => ? }
+}
+
+priv fn expects_archive_error(src: str, expected: ArchiveError) -> bool fails { std.json.Bad } {
+    try { decode_snapshot_json(src)?; false } catch {
+        ArchiveError.UnsupportedVersion => expected == .UnsupportedVersion,
+        ArchiveError.TooLarge => expected == .TooLarge,
+        ArchiveError.DuplicateIdentity => expected == .DuplicateIdentity,
+        ArchiveError.InvalidField => expected == .InvalidField,
+        ArchiveError.InvalidFilePath => expected == .InvalidFilePath,
+        ArchiveError.NeedsHostIdentity => expected == .NeedsHostIdentity,
+        _ => ?
+    }
+}
+
+test "Foundation-shaped v2 JSON round-trips full-width IDs, sparse orders and binary payloads" {
+    let backup = decode_snapshot_json(V2)?
+    assert backup.created_at == 812345678.125
+    assert backup.entries[0].last_update is .None
+    assert backup.entries[0].source_key == "builtin:novgo"
+    assert backup.entries[0].tracks[0].remote_id == 9_223_372_036_854_775_806i64
+    assert backup.entries[0].tracks[0].library_id is .Some(n) && n == 9_007_199_254_740_993i64
+    let out = encode_snapshot_json(backup)?
+    assert !std.text.contains(out, r#""lastUpdate":null"#)
+    let restored = decode_snapshot_json(out)?
+    assert restored.entries[0].title == "星の本"
+    assert restored.entries[0].custom_title is .Some(title) && title == "My title"
+    assert restored.entries[0].in_library && restored.entries[0].chapters[0].bookmark
+    assert restored.entries[0].chapters[0].progress == 62.5
+    assert restored.entries[0].chapters[1].order == 3955
+    assert restored.entries[0].chapters[1].paragraph is .Some(idx) && idx == 0
+    assert restored.entries[0].tracks[0].remote_id == backup.entries[0].tracks[0].remote_id
+    assert restored.entries[0].tracks[0].library_id == backup.entries[0].tracks[0].library_id
+    assert restored.local_files.get_str("fiction/ch1.txt")? == "Y2hhcHRlcg=="
+    assert restored.preferences == backup.preferences
+    assert encode_snapshot_json(restored)? == out
+}
+
+test "unknown fields and future versions defer instead of rewriting data lossily" {
+    assert expects_archive_error(std.text.replace(V2, r#""version":2"#, r#""version":3"#), .UnsupportedVersion)?
+    assert expects_json_bad(std.text.replace(V2, r#""flags":0"#, r#""flags":0,"futureField":"keep me""#))?
+    assert expects_json_bad(std.text.replace(V2, r#""total":1000"#, r#""total":1000,"futureField":3"#))?
+    assert expects_json_bad("LNRB")?
+}
+
+test "duplicate wire members including escaped aliases are refused" {
+    assert expects_archive_error(std.text.replace(V2, r#""version":2"#, r#""version":2,"ver\u0073ion":2"#), .DuplicateIdentity)?
+    assert expects_archive_error(std.text.replace(V2, r#""fiction/ch1.txt":"Y2hhcHRlcg==""#,
+        r#""fiction/ch1.txt":"Y2hhcHRlcg==","fiction/ch1.txt":"ZXhhbXBsZQ==""#), .DuplicateIdentity)?
+}
+
+test "invalid chapter state, repeated identity and missing required fields are refused" {
+    assert expects_archive_error(std.text.replace(V2, r#""progress":62.5"#, r#""progress":101"#), .InvalidField)?
+    assert expects_archive_error(std.text.replace(V2, r#""page":0"#, r#""page":-1"#), .InvalidField)?
+    assert expects_archive_error(std.text.replace(V2, "/example/ch101-B", "/example/ch101-A"), .DuplicateIdentity)?
+    assert expects_json_bad(std.text.replace(V2, r#""viewerFlags":3,"#, ""))?
+}
+
+test "unsafe binary file paths or invalid payloads cannot produce a plan" {
+    for path in ["../escape", "/absolute", "folder/../x", "folder//book", r#"folder\\book"#, "folder/", r#"a/b\u0000c"#] {
+        assert expects_archive_error(std.text.replace(V2, "fiction/ch1.txt", path), .InvalidFilePath)?
+    }
+    assert expects_archive_error(std.text.replace(V2, "Y2hhcHRlcg==", "not base64!?"), .InvalidField)?
+}
+
+test "fractional Foundation dates and ordinary decimal reading positions survive a JSON reencode" {
+    let src = std.text.replace(std.text.replace(V2, "812345678.125", "812345678.1234567"),
+        "62.5", "62.3712345678901")
+    let before = decode_snapshot_json(src)?
+    let after = decode_snapshot_json(encode_snapshot_json(before)?)?
+    assert before.created_at == 812345678.1234567 && before.created_at == after.created_at
+    assert before.entries[0].chapters[0].progress == 62.3712345678901
+    assert before.entries[0].chapters[0].progress == after.entries[0].chapters[0].progress
+}

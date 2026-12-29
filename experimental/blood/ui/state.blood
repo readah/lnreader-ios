@@ -1,0 +1,231 @@
+namespace lnreader.ui
+
+/// Handles are nonzero, stable for this Model's lifetime, and assigned by the host to canonical
+/// (source, entry[, chapter]) identities. Never persist a handle, or derive one from display text.
+pub struct Row { handle: u64, title: str, subtitle: str = "", cover: Option<Artwork> = .None }
+
+@derive(Copy, Eq)
+pub enum Screen { Library, Sources, Catalog, Chapters, Reader }
+
+@derive(Copy, Eq)
+pub enum Operation { First, Append, Refresh, RefetchAll, Read }
+
+/// The cursor is an opaque token owned by the provider/host. limit bounds new rows in a window;
+/// it is not a promise that a provider offering only a whole index can be fetched in chunks.
+@derive(Copy, Eq)
+pub struct Request {
+    ticket: u64, screen: Screen, operation: Operation
+    source: u64, entry: u64, chapter: u64, cursor: Option<u64>, limit: u64 = 500, page: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Load { Unloaded, Busy(Request), Ready, Failed(Request) }
+
+pub struct Feed {
+    rows: Vec<Row> = []
+    priv known: Set<u64> = []
+    next: Option<u64> = .None
+    load: Load = .Unloaded
+    offset: f32 = 0.0
+    viewport: f32 = 800.0
+}
+
+/// The existing image pipeline retains the decoded image/texture, scoped to this reader session.
+/// Only a successfully decoded, registered image is accepted. This UI never downloads image URLs.
+pub struct Artwork { image: ui.ImageId, width: u32, height: u32 }
+fn Artwork.valid(a: Artwork) -> bool { a.image.raw != 0 && a.width > 0 && a.height > 0 }
+/// A manga frame holds only its current page, not every decoded image in a chapter.
+pub enum Body { Text(Vec<str>), Manga { total: u64, image: Option<Artwork> } }
+
+pub struct Model {
+    screen: Screen = .Library
+    origin: Screen = .Library
+    feeds: [Feed; 4] = [Feed {}, Feed {}, Feed {}, Feed {}]
+    source: Option<Row> = .None
+    entry: Option<Row> = .None
+    chapter: Option<Row> = .None
+    body: Option<Body> = .None
+    reader: Load = .Unloaded
+    priv desired_page: u64 = 0
+    shown_page: u64 = 0
+    priv serial: u64 = 0
+    priv requests: Vec<Request> = []
+}
+
+@derive(Copy, Eq)
+pub enum Message { Library, Sources, Back, Open(Screen, u64), Retry, Refresh, RefetchAll, Page(bool) }
+
+/// Only call on a feed screen; Reader has a distinct document and no row feed.
+fn Screen.slot(s: Screen) -> u64 requires s != .Reader {
+    match s { .Library => 0, .Catalog => 1, .Chapters => 2, .Sources => 3, .Reader => 2 }
+}
+
+fn current_load(s: Model) -> Load {
+    if s.screen == .Reader { s.reader } else { s.feeds[s.screen.slot()].load }
+}
+
+fn selected(row: Option<Row>) -> u64 {
+    match row { .Some(r) => r.handle, .None => 0 }
+}
+
+fn request(mut s: Model, op: Operation) {
+    if current_load(s) is .Busy(_) { return }
+    let cursor: Option<u64> = if op == .Append { s.feeds[s.screen.slot()].next } else { .None }
+    if op == .Append && cursor is .None { return }
+    s.serial += 1
+    let entry = if s.screen == .Chapters || s.screen == .Reader { selected(s.entry) } else { 0u64 }
+    let chapter = if s.screen == .Reader { selected(s.chapter) } else { 0u64 }
+    let source = if s.screen == .Catalog || ((s.screen == .Chapters || s.screen == .Reader) && s.origin == .Catalog) {
+        selected(s.source)
+    } else { 0u64 }
+    let r = Request { ticket: s.serial, screen: s.screen, operation: op, source, entry, chapter, cursor, page: if s.screen == .Reader { s.desired_page } else { 0 } }
+    if s.screen == .Reader { s.reader = .Busy(r) } else { s.feeds[s.screen.slot()].load = .Busy(r) }
+    s.requests.push(r)
+}
+
+pub fn Model.start(mut s: Model) {
+    if current_load(s) == .Unloaded {
+        let op: Operation = if s.screen == .Reader { .Read } else { .First }
+        request(mut s, op)
+    }
+}
+
+/// Drain once on the host event loop, then perform I/O outside the UI thread. Each completion
+/// carries the original request. It cannot update a different entry, chapter or retry attempt.
+pub fn Model.take_requests(mut s: Model) -> Vec<Request> {
+    let queued = std.mem.replace(mut s.requests, Vec.new<Request>())
+    let active: Vec<Request> = []
+    for r in queued { if s.pending(r) { active.push(r) } }
+    active
+}
+
+pub fn Model.pending(s: Model, r: Request) -> bool {
+    if r.screen == .Reader { s.reader == .Busy(r) } else { s.feeds[r.screen.slot()].load == .Busy(r) }
+}
+
+fn home(mut s: Model, screen: Screen) {
+    s.screen = screen
+    s.origin = screen
+    if screen == .Sources { s.source = .None; s.feeds[1] = Feed {} }
+    s.entry = .None
+    s.chapter = .None
+    s.body = .None
+    s.reader = .Unloaded
+    s.feeds[2] = Feed {}
+    s.start()
+}
+
+pub fn Model.act(mut s: Model, msg: Message) {
+    match msg {
+        .Library => home(mut s, .Library)
+        .Sources => home(mut s, .Sources)
+        .Back => match s.screen {
+            .Reader => { s.screen = .Chapters; s.chapter = .None; s.body = .None; s.reader = .Unloaded }
+            .Catalog => home(mut s, .Sources)
+            .Chapters => { let origin = s.origin; home(mut s, origin) }
+            _ => ()
+        }
+        .Open(scope, id) => {
+            if scope != s.screen || scope == .Reader { return }
+            for i in 0..s.feeds[scope.slot()].rows.len() {
+                if s.feeds[scope.slot()].rows[i].handle == id {
+                    let row = s.feeds[scope.slot()].rows[i].clone()
+                    if scope == .Sources {
+                        s.source = .Some(move row); s.feeds[1] = Feed {}; s.screen = .Catalog
+                    } else if scope == .Chapters {
+                        s.chapter = .Some(move row); s.body = .None; s.reader = .Unloaded
+                        s.desired_page = 0; s.shown_page = 0
+                        s.screen = .Reader
+                    } else {
+                        s.origin = scope; s.entry = .Some(move row); s.feeds[2] = Feed {}
+                        s.screen = .Chapters
+                    }
+                    s.start()
+                    return
+                }
+            }
+        }
+        .Page(forward) => {
+            if s.screen != .Reader || s.reader != .Ready { return }
+            let .Some(.Manga { total, .. }) = s.body else { return }
+            if total == 0 { return }
+            if forward {
+                if s.shown_page >= total - 1 { return }
+                s.desired_page = s.shown_page + 1
+            } else {
+                if s.shown_page == 0 { return }
+                s.desired_page = s.shown_page - 1
+            }
+            request(mut s, .Read)
+        }
+        .Retry => { if current_load(s) is .Failed(r) { request(mut s, r.operation) } }
+        .Refresh => { if s.screen != .Reader { request(mut s, .Refresh) } }
+        .RefetchAll => { if s.screen == .Chapters { request(mut s, .RefetchAll) } }
+    }
+}
+
+pub fn Model.fail(mut s: Model, r: Request) {
+    if r.screen == .Reader {
+        if s.reader == .Busy(r) { s.reader = .Failed(r) }
+    } else if s.feeds[r.screen.slot()].load == .Busy(r) {
+        s.feeds[r.screen.slot()].load = .Failed(r)
+    }
+}
+
+/// First/Append accept one bounded window in the core's display order. Refresh and RefetchAll
+/// accept its *reconciled display projection*, not an unverified latest page nor every raw result.
+/// A refresh does not blank cached rows. No method here mutates the library or marks it complete.
+pub fn Model.finish_rows(mut s: Model, r: Request, move rows: Vec<Row>, next: Option<u64>) -> bool {
+    if r.screen == .Reader || s.feeds[r.screen.slot()].load != .Busy(r) { return false }
+    let slot = r.screen.slot()
+    if (r.operation == .First || r.operation == .Append) && rows.len() > r.limit {
+        s.fail(r); return false
+    }
+    if next is .Some(_) && (rows.is_empty() || (r.operation == .Append && next == r.cursor)) {
+        s.fail(r); return false
+    }
+    let fresh: Set<u64> = []
+    for row in rows {
+        if row.handle == 0 || row.title.is_empty() { s.fail(r); return false }
+        if r.operation != .Append || !s.feeds[slot].known.contains(row.handle) {
+            fresh.insert(row.handle)
+        }
+    }
+    if r.operation == .Append && next is .Some(_) && fresh.len() == 0 {
+        s.fail(r); return false
+    }
+
+    if r.operation != .Append {
+        s.feeds[slot].rows.clear()
+        s.feeds[slot].known.clear()
+    }
+    for row in move rows {
+        // Artwork is optional; an unavailable thumbnail must never hide an otherwise usable entry.
+        if row.cover is .Some(a) && !a.valid() { row.cover = .None }
+        if !s.feeds[slot].known.contains(row.handle) {
+            s.feeds[slot].known.insert(row.handle)
+            s.feeds[slot].rows.push(move row)
+        }
+    }
+    s.feeds[slot].next = next
+    s.feeds[slot].load = .Ready
+    true
+}
+
+pub fn Model.finish_reader(mut s: Model, r: Request, move body: Body) -> bool {
+    if r.screen != .Reader || s.reader != .Busy(r) { return false }
+    if body is .Manga { total, image } {
+        if total == 0 {
+            if image is .Some(_) || r.page != 0 { s.fail(r); return false }
+        } else {
+            let .Some(page) = image else { s.fail(r); return false }
+            if r.page >= total || !page.valid() {
+                s.fail(r); return false
+            }
+        }
+    } else if r.page != 0 { s.fail(r); return false }
+    s.shown_page = r.page
+    s.body = .Some(move body)
+    s.reader = .Ready
+    true
+}

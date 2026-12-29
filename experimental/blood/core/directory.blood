@@ -1,0 +1,141 @@
+namespace lnreader.core
+
+/// One already oldest-first provider page for a single title, not a full snapshot.
+pub struct DirectoryPage {
+    entry: EntryKey
+    total: u64
+    offset: u64
+    revision: Option<str> = .None
+    paths: Vec<str>
+}
+
+pub fn DirectoryPage.valid(page: DirectoryPage) -> bool {
+    if page.offset > page.total { return false }
+    let count = page.paths.len()
+    if count > 500 || count > page.total - page.offset || (count == 0 && page.total != 0) { return false }
+    let seen: Set<str> = []
+    for path in page.paths {
+        if path == "" || !seen.insert(path.clone()) { return false }
+    }
+    true
+}
+
+/// This output is a decision, never a mutation. Only a separate authoritative full
+/// reconciliation may prune unseen rows or advance the library's full-update timestamp.
+@derive(Copy, Eq)
+pub enum TailObservation { Unchanged, Appended(u64), Partial, Reconcile }
+
+pub struct StoredSlot { position: u64, path: str }
+
+/// Observe one latest page or the latest plus its immediately preceding page. The
+/// persistence owner must compare the captured base revision inside its writer transaction.
+/// The stored slots are that entry's current snapshot, including sparse/offline rows.
+pub fn observe_latest(entry: EntryKey, stored: [StoredSlot], complete: bool, pages: [DirectoryPage]) -> TailObservation {
+    if pages.len() < 1 || pages.len() > 2 { return .Reconcile }
+    let last_index: u64 = if pages.len() == 2 && pages[0].offset < pages[1].offset { 1 } else { 0 }
+    let first_index: u64 = if pages.len() == 2 { 1 - last_index } else { 0 }
+    let first = pages[first_index]
+    let last = pages[last_index]
+    for page in pages {
+        if page.entry != entry || !page.valid() || page.total != last.total || page.revision != last.revision { return .Reconcile }
+    }
+    if last.paths.len() != last.total - last.offset { return .Reconcile }
+    if pages.len() == 2 && (first.paths.len() == 0 || first.offset + first.paths.len() != last.offset) { return .Reconcile }
+
+    let by_path: Map<str, u64> = []
+    let by_position: Map<u64, str> = []
+    for row in stored {
+        if row.path == "" || row.position >= last.total || by_path.contains(row.path) || by_position.contains(row.position) { return .Reconcile }
+        by_path.insert(row.path.clone(), row.position)
+        by_position.insert(row.position, row.path.clone())
+    }
+    let observed: Set<str> = []
+    for page in pages {
+        for i in 0..page.paths.len() {
+            let path = page.paths[i]
+            let position = page.offset + i
+            if !observed.insert(path.clone()) { return .Reconcile }
+            if by_path.get_cloned(path) is .Some(old) { if old != position { return .Reconcile } }
+            if by_position.get_view(position) is .Some(old) { if old != path { return .Reconcile } }
+        }
+    }
+    if !complete { return .Partial }
+    let count = stored.len()
+    if count > last.total { return .Reconcile }
+    // A valid saved baseline can be empty, but a nonempty unanchored result is not
+    // proof that every item belongs after the old data. Refetch in that case.
+    if count == 0 && last.total == 0 { return .Unchanged }
+    if first.offset >= count { return .Reconcile }
+    for i in 0..count { if !by_position.contains(i) { return .Reconcile } }
+    if count == last.total { return .Unchanged }
+    .Appended(last.total - count)
+}
+
+/// Never follow adjacent array elements across a hole in the stored directory.
+@derive(Copy, Eq)
+pub enum ReaderStep { Position(u64), End(u64), Stale }
+
+pub fn reader_step(page: DirectoryPage, path: str, direction: i8) -> ReaderStep {
+    if (direction != 1 && direction != -1) || !page.valid() { return .Stale }
+    for i in 0..page.paths.len() {
+        if page.paths[i] == path {
+            let current = page.offset + i
+            if direction == 1 {
+                if current == page.total - 1 { return .End(current) }
+                return .Position(current + 1)
+            }
+            if current == 0 { return .End(0) }
+            return .Position(current - 1)
+        }
+    }
+    .Stale
+}
+
+pub fn saved_neighbor(stored: [StoredSlot], path: str, position: u64, direction: i8) -> Option<str> {
+    if path == "" || (direction != -1 && direction != 1) { return .None }
+    if (direction == -1 && position == 0) || (direction == 1 && position == std.u64.MAX) { return .None }
+    let target = if direction == 1 { position + 1 } else { position - 1 }
+    let found_current = false
+    let neighbor: Option<str> = .None
+    for slot in stored {
+        if slot.position == position {
+            if found_current || slot.path != path { return .None }
+            found_current = true
+        } else if slot.position == target {
+            if neighbor is .Some(_) || slot.path == "" || slot.path == path { return .None }
+            neighbor = .Some(slot.path.clone())
+        }
+    }
+    if found_current { return neighbor }
+    .None
+}
+
+pub struct ResumeRow { path: str, unread: bool }
+
+/// Rows must already be visible and arranged oldest first. Never skip an unread last-opened chapter.
+pub fn resume_position(rows: [ResumeRow], last_opened: Option<str>) -> Option<u64> {
+    if rows.len() == 0 { return .None }
+    let first_unread: Option<u64> = .None
+    let after_latest_read: Option<u64> = .None
+    for i in 0..rows.len() {
+        if rows[i].unread {
+            if last_opened is .Some(path) { if rows[i].path == path { return .Some(i) } }
+            if first_unread is .None { first_unread = .Some(i) }
+            if after_latest_read is .None { after_latest_read = .Some(i) }
+        } else { after_latest_read = .None }
+    }
+    if after_latest_read is .Some(i) { return .Some(i) }
+    if first_unread is .Some(i) { return .Some(i) }
+    .Some(rows.len() - 1)
+}
+
+/// Display saved rows by source ordinal; reader order is ascending even when the UI
+/// presents newest first. A tie always orders by comparison key ascending, never by
+/// chapter number or the input order of a SwiftData query.
+pub fn order_saved_slots(mut rows: Vec<StoredSlot>, ascending: bool) {
+    rows.sort_by { (a: StoredSlot, b: StoredSlot) -> std.Ordering =>
+        if a.position == b.position { a.path.cmp(b.path) }
+        else if ascending { a.position.cmp(b.position) }
+        else { b.position.cmp(a.position) }
+    }
+}

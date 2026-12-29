@@ -1,0 +1,210 @@
+namespace lnreader.jobs
+
+priv fn download_key(source: str, book: str, path: str) -> lnreader.core.ChapterKey {
+    lnreader.core.ChapterKey { entry: lnreader.core.EntryKey { source: source.clone(), path: book.clone() },
+                               path: path.clone() }
+}
+
+test "download raw values round trip and unknown queue rows are never rewritten" {
+    for raw in ["queued", "downloading", "paused", "completed", "failed"] {
+        assert DownloadPhase.from_raw(raw).get()?.raw() == raw
+    }
+    let key = download_key("source", "entry", "/ch?a=B#one")
+    let invalid = StoredDownload { key: key.clone(), raw_phase: "future", manifest_missing: false }
+    assert DownloadQueue.from_stored(1, [invalid]) is .Err(.UnknownPhase)
+    let row = StoredDownload { key: key.clone(), raw_phase: "completed", manifest_missing: false }
+    assert DownloadQueue.from_stored(1, [row.clone(), row.clone()]) is .Err(.DuplicateChapter)
+}
+
+test "startup recovery requeues interrupted transfers preserves pause and checks completed manifests" {
+    let a = download_key("S", "b", "a")
+    let b = download_key("S", "b", "b")
+    let c = download_key("S", "b", "c")
+    let d = download_key("S", "b", "d")
+    let q = DownloadQueue.from_stored(42, [
+        StoredDownload { key: a.clone(), raw_phase: "downloading", manifest_missing: false },
+        StoredDownload { key: b.clone(), raw_phase: "paused", manifest_missing: true },
+        StoredDownload { key: c.clone(), raw_phase: "completed", manifest_missing: false },
+        StoredDownload { key: d.clone(), raw_phase: "completed", manifest_missing: true },
+    ]).ok().get()?
+    assert q.phase(a) is .Some(.Queued)
+    assert q.phase(b) is .Some(.Paused)
+    assert q.phase(c) is .Some(.Completed)
+    assert q.phase(d) is .Some(.Failed)
+    assert q.terminal_count() == 2
+}
+
+test "dedup uses full opaque source entry and chapter identity not scanlator chapter number or title" {
+    let q = DownloadQueue.new(1)
+    let a = download_key("s", "/book", "/chapter?scan=A")
+    assert q.enqueue(a, local: true) == EnqueueResult.Ineligible
+    assert q.enqueue(a, hidden: true) == EnqueueResult.Ineligible
+    assert q.enqueue(a, .{}) == EnqueueResult.Inserted
+    assert q.enqueue(a, .{}) == EnqueueResult.Existing
+    assert q.enqueue(download_key("s", "/book", "/chapter?scan=a"), .{}) == EnqueueResult.Inserted
+    assert q.enqueue(download_key("S", "/book", "/chapter?scan=A"), .{}) == EnqueueResult.Inserted
+    assert q.enqueue(download_key("s", "/Book", "/chapter?scan=A"), .{}) == EnqueueResult.Inserted
+    assert q.enqueue(download_key("s", "/book", "/chapter?scan=A#part"), .{}) == EnqueueResult.Inserted
+    assert q.progress(0).queued == 5
+}
+
+test "network and wifi policy gates the serial worker even when two chapters are queued" {
+    let q = DownloadQueue.new(7)
+    let a = download_key("s", "book", "a")
+    let b = download_key("s", "book", "b")
+    let _ = q.enqueue(a, .{})
+    let _ = q.enqueue(b, .{})
+    assert connection(.Offline, false) == Connection.WaitForNetwork
+    assert connection(.Other, true) == Connection.WaitForWiFi
+    assert q.claim(a, connection(.Offline, false)) is .None
+    assert q.claim(a, connection(.Other, true)) is .None
+    let lease = q.claim(b, connection(.Other, false)).get()?
+    assert q.claim(a, connection(.WiFi, true)) is .None
+    assert q.enqueue(b, .{}) == EnqueueResult.Existing
+    assert q.phase(b) is .Some(.Downloading)
+    assert q.settle(lease, .Installed)
+    assert q.phase(b) is .Some(.Completed)
+    assert !q.cancel(b)
+    assert !q.retry(b, true)
+    assert q.enqueue(b, .{}) == EnqueueResult.Existing
+    assert q.claim(a, .Allowed) is .Some(_)
+}
+
+test "progress is measured monotonic and scoped to the live worker" {
+    let q = DownloadQueue.new(4)
+    let a = download_key("s", "book", "a")
+    let _ = q.enqueue(a, .{})
+    let id = q.claim(a, .Allowed).get()?
+    assert q.progress(0).measured is .None
+    assert !q.measure(id, Units { done: 0, total: 4 }) && q.progress(0).measured is .None
+    assert !q.measure(id, Units { done: 1, total: 0 })
+    assert !q.measure(id, Units { done: 5, total: 4 })
+    assert q.measure(id, Units { done: 2, total: 4 })
+    assert !q.measure(id, Units { done: 1, total: 4 })
+    assert !q.measure(id, Units { done: 3, total: 7 })
+    assert !q.measure(TransferID { epoch: 3, attempt: id.attempt }, Units { done: 4, total: 4 })
+    let p = q.progress(0)
+    assert p.finished == 0 && p.queued == 0 && p.running
+    assert p.measured == Option.Some(Units { done: 2, total: 4 })
+    assert q.settle(id, .Installed)
+    let done = q.progress(0)
+    assert done.finished == 1 && !done.running && done.measured is .None
+    assert !q.measure(id, Units { done: 4, total: 4 })
+}
+
+test "pause then instant retry waits for drain and ignores the old worker's reported success" {
+    let q = DownloadQueue.new(2)
+    let a = download_key("s", "book", "a")
+    let _ = q.enqueue(a, .{})
+    let old = q.claim(a, .Allowed).get()?
+    assert q.pause(a)
+    assert q.phase(a) is .Some(.Paused)
+    assert !q.may_install(old)
+    assert !q.interrupt(old)
+    assert !q.retry(a, false)
+    assert q.retry(a, true)
+    assert q.claim(a, .Allowed) is .None
+    assert q.settle(old, .Installed)
+    assert q.phase(a) is .Some(.Queued)
+    let new_id = q.claim(a, .Allowed).get()?
+    assert new_id != old && q.may_install(new_id)
+    assert !q.settle(old, .Failed)
+    assert q.phase(a) is .Some(.Downloading)
+    assert q.settle(new_id, .Installed)
+}
+
+test "cancelling removes only the pending row and prevents late resurrection even if reenqueued" {
+    let q = DownloadQueue.new(9)
+    let a = download_key("s", "book", "a")
+    let _ = q.enqueue(a, .{})
+    let old = q.claim(a, .Allowed).get()?
+    assert q.cancel(a)
+    assert q.phase(a) is .None
+    assert !q.cancel(a)
+    assert !q.may_install(old)
+    assert q.enqueue(a, .{}) == EnqueueResult.Inserted
+    assert q.claim(a, .Allowed) is .None
+    assert q.settle(old, .Failed)
+    assert q.phase(a) is .Some(.Queued)
+    let id = q.claim(a, .Allowed).get()?
+    assert q.cancel(a)
+    assert q.settle(id, .Installed)
+    assert q.phase(a) is .None && q.terminal_count() == 0
+}
+
+test "interruption requeues but cannot undo a later explicit pause" {
+    let q = DownloadQueue.new(4)
+    let a = download_key("s", "book", "a")
+    let _ = q.enqueue(a, .{})
+    let id = q.claim(a, .Allowed).get()?
+    assert q.interrupt(id)
+    assert q.phase(a) is .Some(.Queued)
+    assert !q.progress(0).running && q.progress(0).queued == 1
+    assert q.pause(a)
+    assert q.settle(id, .Interrupted)
+    assert q.phase(a) is .Some(.Paused)
+    assert q.enqueue(a, .{}) == EnqueueResult.Requeued
+    let id2 = q.claim(a, .Allowed).get()?
+    assert q.settle(id2, .Interrupted)
+    assert q.phase(a) is .Some(.Queued)
+}
+
+test "failed jobs count toward this session then resume without duplicating the queue row" {
+    let a = download_key("s", "book", "a")
+    let b = download_key("s", "book", "b")
+    let q = DownloadQueue.from_stored(3, [
+        StoredDownload { key: a.clone(), raw_phase: "failed", manifest_missing: false },
+    ]).ok().get()?
+    let baseline = q.terminal_count()
+    let _ = q.enqueue(b, .{})
+    let id = q.claim(b, .Allowed).get()?
+    assert q.settle(id, .Failed)
+    assert q.progress(baseline).finished == 1
+    assert q.retry(a, false) && q.retry(b, false)
+    let p = q.progress(baseline)
+    assert p.finished == 0 && p.queued == 2 && !p.running
+    assert !q.retry(a, false)
+}
+
+test "an earlier native session cannot complete a newly restored worker with the same attempt number" {
+    let key = download_key("s", "book", "a")
+    let first = DownloadQueue.new(90)
+    let _ = first.enqueue(key, .{})
+    let former_id = first.claim(key, .Allowed).get()?
+    let restarted = DownloadQueue.from_stored(91, [
+        StoredDownload { key: key.clone(), raw_phase: "downloading", manifest_missing: false },
+    ]).ok().get()?
+    let new_id = restarted.claim(key, .Allowed).get()?
+    assert former_id.attempt == new_id.attempt
+    assert !restarted.may_install(former_id)
+    assert !restarted.settle(former_id, .Failed)
+    assert restarted.settle(new_id, .Installed)
+}
+
+test "cursor rechecks eligibility uses latest order and retries an interrupted head without a reload" {
+    let a = download_key("src", "b", "a")
+    let b = download_key("src", "b", "b")
+    let c = download_key("src", "b", "c")
+    let q = DownloadQueue.new(1)
+    let cursor = DownloadCursor.new()
+    for k in [a.clone(), b.clone(), c.clone()] { let _ = q.enqueue(k, .{}) }
+    assert cursor.needs_order(17) && cursor.claim_next(mut q, 17, .Allowed) is .None
+    cursor.load(17, [a.clone(), b.clone(), c.clone()])
+    assert !cursor.needs_order(17)
+    assert q.pause(a)
+    assert cursor.claim_next(mut q, 17, .WaitForWiFi) is .None
+    let first = cursor.claim_next(mut q, 17, .Allowed).get()?
+    assert first.key == b
+    assert cursor.claim_next(mut q, 17, .Allowed) is .None
+    assert q.interrupt(first.lease) && q.settle(first.lease, .Interrupted)
+    let retried = cursor.claim_next(mut q, 17, .Allowed).get()?
+    assert retried.key == b && retried.lease != first.lease
+    assert q.settle(retried.lease, .Installed)
+    assert q.retry(a, true)
+    assert cursor.needs_order(18) && cursor.claim_next(mut q, 18, .Allowed) is .None
+    cursor.load(18, [c.clone(), a.clone(), b.clone()])
+    let reordered = cursor.claim_next(mut q, 18, .Allowed).get()?
+    assert reordered.key == c
+    assert q.cancel(a) && q.settle(reordered.lease, .Installed)
+    assert cursor.claim_next(mut q, 18, .Allowed) is .None
+}

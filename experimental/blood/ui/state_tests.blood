@@ -1,0 +1,143 @@
+namespace lnreader.ui
+
+fn only_request(mut s: Model) -> Request {
+    let work = s.take_requests()
+    assert work.len() == 1
+    work[0]
+}
+
+fn fixture_rows(first: u64, count: u64) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for id in first..first + count {
+        rows.push(Row { handle: id, title: "Test entry ${id}", subtitle: "Sample catalog" })
+    }
+    rows
+}
+
+fn entry_model() -> Model {
+    let s = Model {}
+    s.start()
+    let shelf = only_request(mut s)
+    assert s.finish_rows(shelf, [Row { handle: 11, title: "Paper Lanterns" }], .None)
+    s.act(.Open(.Library, 11))
+    s
+}
+
+test "first chapter request publishes entry immediately; same-number editions stay independently tappable" {
+    let s = entry_model()
+    let first = only_request(mut s)
+    assert first.entry == 11 && first.screen == .Chapters && first.operation == .First && first.limit == 500
+    assert s.entry is .Some(e) && e.title == "Paper Lanterns"
+    assert s.finish_rows(first, [
+        Row { handle: 50, title: "Chapter 5", subtitle: "Edition A" }
+        Row { handle: 51, title: "Chapter 5", subtitle: "Edition B" }
+    ], .None)
+    s.act(.Open(.Chapters, 51))
+    let read = only_request(mut s)
+    assert read.entry == 11 && read.chapter == 51 && read.operation == .Read
+    assert s.finish_reader(read, .Text(["An original sample paragraph."]))
+    s.act(.Back)
+    assert s.screen == .Chapters && s.feeds[2].rows.len() == 2 && s.feeds[2].rows[1].handle == 51
+    s.act(.Back)
+    assert s.screen == .Library && s.feeds[0].rows.len() == 1 && s.take_requests().is_empty()
+}
+
+test "late chapter or reader response never crosses an entry, retry or dismissed reader" {
+    let s = entry_model()
+    let old = only_request(mut s)
+    s.act(.Back)
+    s.act(.Open(.Library, 11))
+    let current = only_request(mut s)
+    assert !s.finish_rows(old, fixture_rows(1, 1), .None)
+    s.fail(old)
+    assert s.feeds[2].load == .Busy(current)
+    assert s.finish_rows(current, fixture_rows(50, 1), .None)
+    s.act(.Open(.Chapters, 50))
+    let offline = only_request(mut s)
+    s.fail(offline)
+    s.act(.Retry)
+    let retry = only_request(mut s)
+    assert retry.ticket != offline.ticket && retry.chapter == 50
+    assert !s.finish_reader(offline, .Text(["A stale page"]))
+    s.act(.Back)
+    assert !s.finish_reader(retry, .Text(["A late reply"]))
+    assert s.body is .None && s.screen == .Chapters
+}
+
+test "source feed preserves rows on tail failure, retries the exact cursor and suppresses duplicates" {
+    let s = Model {}
+    s.act(.Sources)
+    let sources = only_request(mut s)
+    assert s.finish_rows(sources, fixture_rows(72, 1), .None)
+    s.act(.Open(.Sources, 72))
+    let first = only_request(mut s)
+    assert first.source == 72 && first.screen == .Catalog && s.finish_rows(first, fixture_rows(1, 3), .Some(81))
+    request(mut s, .Append)
+    let tail = only_request(mut s)
+    assert tail.cursor == .Some(81)
+    s.fail(tail)
+    assert s.feeds[1].rows.len() == 3 && s.feeds[1].load == .Failed(tail)
+    s.act(.Retry)
+    let retry = only_request(mut s)
+    assert retry.operation == .Append && retry.cursor == tail.cursor && retry.ticket != tail.ticket
+    assert !s.finish_rows(tail, fixture_rows(90, 1), .None)
+    assert s.finish_rows(retry, fixture_rows(3, 3), .None)
+    assert s.feeds[1].rows.len() == 5 && s.feeds[1].rows[4].handle == 5 && s.feeds[1].next is .None
+}
+
+test "an invalid oversize window or non-advancing cursor fails without corrupting the previous projection" {
+    let s = entry_model()
+    let first = only_request(mut s)
+    assert !s.finish_rows(first, fixture_rows(1, 501), .None)
+    assert s.feeds[2].rows.is_empty() && s.feeds[2].load == .Failed(first)
+    s.act(.Retry)
+    let again = only_request(mut s)
+    assert s.finish_rows(again, fixture_rows(1, 500), .Some(90))
+    request(mut s, .Append)
+    let tail = only_request(mut s)
+    assert !s.finish_rows(tail, fixture_rows(499, 2), .Some(91))
+    assert s.feeds[2].rows.len() == 500 && s.feeds[2].next == .Some(90)
+    s.act(.Retry)
+    let stalled = only_request(mut s)
+    assert !s.finish_rows(stalled, fixture_rows(501, 1), .Some(90))
+    assert s.feeds[2].rows.len() == 500
+}
+
+test "refresh and explicit refetch preserve cached chapters until reconciled projection arrives" {
+    let s = entry_model()
+    let first = only_request(mut s)
+    assert s.finish_rows(first, fixture_rows(1, 3), .None)
+    s.act(.Refresh)
+    let refresh = only_request(mut s)
+    assert refresh.operation == .Refresh && s.feeds[2].rows.len() == 3
+    s.act(.RefetchAll)
+    assert s.take_requests().is_empty()
+    assert s.finish_rows(refresh, fixture_rows(1, 4), .None)
+    s.act(.RefetchAll)
+    let all = only_request(mut s)
+    assert all.operation == .RefetchAll && s.feeds[2].rows[3].handle == 4
+    s.fail(all)
+    assert s.feeds[2].rows.len() == 4
+}
+
+test "manga page turns request only one image and keep the displayed page on failure" {
+    let s = entry_model()
+    let listing = only_request(mut s)
+    assert s.finish_rows(listing, fixture_rows(91, 1), .None)
+    s.act(.Open(.Chapters, 91))
+    let first = only_request(mut s)
+    let page = Artwork { image: ui.ImageId { raw: 3u32 }, width: 2, height: 3 }
+    assert first.page == 0 && s.finish_reader(first, .Manga { total: 2, image: .Some(page.clone()) })
+    s.act(.Page(false))
+    assert s.take_requests().is_empty()
+    s.act(.Page(true))
+    let second = only_request(mut s)
+    assert second.page == 1 && second.chapter == first.chapter
+    s.fail(second)
+    assert s.shown_page == 0
+    s.act(.Retry)
+    let retry = only_request(mut s)
+    assert retry.page == 1 && s.finish_reader(retry, .Manga { total: 2, image: .Some(move page) })
+    s.act(.Page(true))
+    assert s.take_requests().is_empty() && s.shown_page == 1
+}

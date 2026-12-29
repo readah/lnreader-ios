@@ -1,0 +1,111 @@
+namespace lnreader.jobs
+
+/// A native writer snapshots these before the read; re-read under the same
+/// serialized transaction that will apply the returned decision.
+@derive(Eq) pub struct DirectoryVersion {
+    entry: lnreader.core.EntryKey
+    store_epoch: u64
+    revision: u64
+}
+
+@derive(Copy, Eq) pub enum LatestWrite {
+    Stale, RequestFullDirectory, CachePartial, UpdateObservedRows, AppendVerified(u64),
+}
+
+/// Even a verified suffix is non-destructive: never prune, set the authoritative
+/// timestamp, clear a read flag, or erase other scanlators. Only a separate full
+/// reconciliation may advance that baseline. Stale or conflicting reads write nothing.
+pub fn latest_write(observed_at: DirectoryVersion, current: DirectoryVersion,
+                    stored: [lnreader.core.StoredSlot], was_complete: bool,
+                    pages: [lnreader.core.DirectoryPage]) -> LatestWrite {
+    if observed_at != current { return .Stale }
+    match lnreader.core.observe_latest(current.entry, stored, was_complete, pages) {
+        .Reconcile => .RequestFullDirectory,
+        .Partial => .CachePartial,
+        .Unchanged => .UpdateObservedRows,
+        .Appended(count) => .AppendVerified(count),
+    }
+}
+
+pub enum TitleOutcome { Saved(u64), Failed(str), SourceUnavailable, Cancelled }
+pub struct RefreshFailure { entry: lnreader.core.EntryKey, reason: str }
+@derive(Copy, Eq) pub struct RefreshProgress {
+    total: u64
+    completed: u64
+    active: u64
+    new_chapters: u64
+    failures: u64
+    skipped: u64
+    cancelling: bool
+    finished: bool
+}
+
+pub struct LibraryRefresh {
+    priv id: u64
+    priv planned: Set<lnreader.core.EntryKey>
+    priv active: Set<lnreader.core.EntryKey>
+    priv total: u64
+    priv completed: u64 = 0
+    priv new_chapters: u64 = 0
+    priv skipped: u64 = 0
+    priv failures: Vec<RefreshFailure> = []
+    priv cancelled: bool = false
+}
+
+pub fn LibraryRefresh.new(id: u64, entries: [lnreader.core.EntryKey]) -> LibraryRefresh {
+    let planned: Set<lnreader.core.EntryKey> = []
+    for entry in entries { let _ = planned.insert(entry.clone()) }
+    let total = planned.len()
+    LibraryRefresh { id, planned: move planned, active: Set.new(), total }
+}
+
+pub fn LibraryRefresh.start(mut run: LibraryRefresh, id: u64, entry: lnreader.core.EntryKey) -> bool {
+    if id != run.id || run.cancelled || !run.planned.remove(entry) { return false }
+    run.active.insert(entry.clone())
+}
+
+pub fn LibraryRefresh.cancel(mut run: LibraryRefresh, id: u64) -> bool {
+    if id != run.id || run.cancelled || run.is_finished() { return false }
+    run.cancelled = true
+    true
+}
+
+priv fn LibraryRefresh.is_finished(run: LibraryRefresh) -> bool {
+    run.active.len() == 0 && (run.cancelled || run.planned.len() == 0)
+}
+
+/// The caller emits Saved *after* the writer transaction commits; send Failed
+/// for each staged title if the batch was rolled back. Duplicated, late, or
+/// misrouted callbacks never increment the progress or issue a second receipt.
+pub fn LibraryRefresh.settle(mut run: LibraryRefresh, id: u64, entry: lnreader.core.EntryKey, result: TitleOutcome) -> bool {
+    if id != run.id || !run.active.contains(entry) { return false }
+    match result {
+        .Saved(count) => {
+            if count > std.u64.MAX - run.new_chapters { return false }
+            run.new_chapters += count
+        },
+        .Failed(reason) => { run.failures.push(RefreshFailure { entry: entry.clone(), reason: reason.clone() }) },
+        .SourceUnavailable => { run.skipped += 1 },
+        .Cancelled => {
+            // Interrupted titles weren't checked. A stopped run never restarts them.
+            if !run.cancelled { return false }
+            let _ = run.active.remove(entry)
+            return true
+        },
+    }
+    let _ = run.active.remove(entry)
+    run.completed += 1
+    true
+}
+
+pub fn LibraryRefresh.progress(run: LibraryRefresh) -> RefreshProgress {
+    RefreshProgress { total: run.total, completed: run.completed, active: run.active.len(),
+                      new_chapters: run.new_chapters, failures: run.failures.len(), skipped: run.skipped,
+                      cancelling: run.cancelled, finished: run.is_finished() }
+}
+
+/// Clone only when asked: the opened receipt remains stable after a new run starts.
+pub fn LibraryRefresh.receipt(run: LibraryRefresh) -> Option<Vec<RefreshFailure>> {
+    if !run.is_finished() || run.failures.len() == 0 { return .None }
+    .Some(run.failures.clone())
+}

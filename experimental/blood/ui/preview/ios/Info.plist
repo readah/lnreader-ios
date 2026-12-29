@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>LNReaderBloodPreview</string>
+<key>CFBundleIdentifier</key><string>org.readah.lnreader.bloodpreview</string>
+<key>CFBundleName</key><string>LNReader Blood Preview</string>
+<key>CFBundleDisplayName</key><string>LNReader Preview</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>MinimumOSVersion</key><string>26.0</string>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict>
+  <key>UIApplicationSupportsMultipleScenes</key><true/>
+  <key>UISceneConfigurations</key><dict>
+    <key>UIWindowSceneSessionRoleApplication</key><array><dict>
+      <key>UISceneConfigurationName</key><string>Reader preview</string>
+      <key>UISceneDelegateClassName</key><string>LNReaderPreviewSceneDelegate</string>
+    </dict></array>
+  </dict>
+</dict></dict></plist>

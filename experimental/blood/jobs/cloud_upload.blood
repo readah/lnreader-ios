@@ -1,0 +1,119 @@
+namespace lnreader.jobs
+
+/// This is a permission gate for a future native upload, not a new wire protocol.
+@derive(Eq) pub enum CloudHead {
+    Unknown,
+    NoSnapshot,
+    Present { revision: str, titles: u64 },
+}
+
+@derive(Eq) pub struct UploadReview {
+    backend: str
+    account: str
+    local_revision: str
+    titles: u64
+    blob_count: u64
+    complete_snapshot: bool
+    remote: CloudHead
+    /// True only for a server that *atomically* enforces the publish precondition.
+    /// An unconditional PUT preceded by a GET does not satisfy this contract.
+    conditional_publish: bool
+}
+
+@derive(Copy, Eq) pub enum UploadBlock { UnknownAccount, IncompleteLocal, UnknownRemote, NoConditionalPublish }
+@derive(Copy, Eq) pub enum Approval { CreateSnapshot, ReplaceSnapshot, ReplaceWithEmpty }
+@derive(Copy, Eq) pub enum UploadPhase { Review, Transferring, Publishing, Complete, Cancelled, Changed, Failed }
+@derive(Eq) pub enum PublishCondition { CreateOnlyIfAbsent, ReplaceOnlyIfRevision(str) }
+
+pub struct CloudUpload {
+    priv review: UploadReview
+    priv phase: UploadPhase = .Review
+    priv next_blob: u64 = 0
+    priv blob_in_flight: bool = false
+}
+
+pub fn CloudUpload.prepare(review: UploadReview) -> Result<CloudUpload, UploadBlock> {
+    if review.backend == "" || review.account == "" { return .Err(.UnknownAccount) }
+    if !review.complete_snapshot || review.local_revision == "" { return .Err(.IncompleteLocal) }
+    match review.remote {
+        .Unknown => { return .Err(.UnknownRemote) },
+        .Present { revision, .. } if revision == "" => { return .Err(.UnknownRemote) },
+        _ => {},
+    }
+    if !review.conditional_publish { return .Err(.NoConditionalPublish) }
+    .Ok(CloudUpload { review: review.clone() })
+}
+
+pub fn CloudUpload.phase(upload: CloudUpload) -> UploadPhase { upload.phase }
+
+pub fn CloudUpload.approval(upload: CloudUpload) -> Approval {
+    if upload.review.remote is .NoSnapshot { return .CreateSnapshot }
+    if upload.review.titles == 0 { return .ReplaceWithEmpty }
+    .ReplaceSnapshot
+}
+
+priv fn CloudUpload.same_snapshot(mut upload: CloudUpload, current: UploadReview) -> bool {
+    if current == upload.review { return true }
+    upload.phase = .Changed
+    false
+}
+
+/// Pass the exact review that was shown; the caller must not reuse consent after
+/// a change of account/backend, remote revision, or local content (even at the same count).
+pub fn CloudUpload.confirm(mut upload: CloudUpload, current: UploadReview, approval: Approval) -> bool {
+    if upload.phase != .Review || !upload.same_snapshot(current) || approval != upload.approval() { return false }
+    upload.phase = .Transferring
+    true
+}
+
+/// The host freezes the reviewed payload and blob plan and routes callbacks to
+/// this upload instance. No PUT, including a blob, is permitted before approval.
+pub fn CloudUpload.next_blob(mut upload: CloudUpload, current: UploadReview) -> Option<u64> {
+    if upload.phase != .Transferring || !upload.same_snapshot(current) || upload.blob_in_flight || upload.next_blob >= upload.review.blob_count {
+        return .None
+    }
+    upload.blob_in_flight = true
+    .Some(upload.next_blob)
+}
+
+/// Only acknowledge an actual, successful transfer of this index in the frozen plan.
+pub fn CloudUpload.blob_saved(mut upload: CloudUpload, index: u64) -> bool {
+    if upload.phase != .Transferring || !upload.blob_in_flight || index != upload.next_blob || index >= upload.review.blob_count { return false }
+    upload.blob_in_flight = false
+    upload.next_blob += 1
+    true
+}
+
+/// The returned precondition must be attached to the native, authenticated write.
+/// A remote edit after our last observation is rejected *by the server*.
+pub fn CloudUpload.begin_publish(mut upload: CloudUpload, current: UploadReview) -> Option<PublishCondition> {
+    if upload.phase != .Transferring || !upload.same_snapshot(current) || upload.next_blob != upload.review.blob_count {
+        return .None
+    }
+    let condition: PublishCondition = match upload.review.remote {
+        .NoSnapshot => PublishCondition.CreateOnlyIfAbsent,
+        .Present { revision, .. } => .ReplaceOnlyIfRevision(revision.clone()),
+        .Unknown => { return .None },
+    }
+    upload.phase = .Publishing
+    .Some(move condition)
+}
+
+pub fn CloudUpload.cancel(mut upload: CloudUpload) -> bool {
+    if !(upload.phase is .Review | .Transferring) { return false }
+    upload.phase = .Cancelled
+    true
+}
+
+/// Only a confirmed backend commit records success; publish-in-flight is not cancellable.
+pub fn CloudUpload.published(mut upload: CloudUpload, accepted: bool) -> bool {
+    if upload.phase != .Publishing { return false }
+    upload.phase = if accepted { UploadPhase.Complete } else { .Failed }
+    true
+}
+
+pub fn CloudUpload.transfer_failed(mut upload: CloudUpload) -> bool {
+    if upload.phase != .Transferring { return false }
+    upload.phase = .Failed
+    true
+}

@@ -1,0 +1,44 @@
+namespace lnreader.core
+
+/// Absolute oldest-first ordinals, half open. A feed may grow larger than one page.
+@repr(C) @derive(Copy, Eq)
+pub struct FeedSpan { total: u64, start: u64, end: u64 }
+
+pub fn FeedSpan.valid(span: FeedSpan) -> bool {
+    span.start <= span.end && span.end <= span.total
+}
+
+/// A complete catalog is downloaded once by its adapter. Only its displayed window is capped.
+/// On newest-first displays, put the short remainder at the *oldest* edge.
+pub fn chapter_window(total: u64, position: u64, newest_first: bool) -> Option<FeedSpan> {
+    if total == 0 && position == 0 { return .Some(FeedSpan { total, start: 0, end: 0 }) }
+    if position >= total { return .None }
+    let leading = if newest_first { total % 500 } else { 0 }
+    if position < leading { return .Some(FeedSpan { total, start: 0, end: leading }) }
+    let start = position - (position - leading) % 500
+    let width = std.num.min(500u64, total - start)
+    .Some(FeedSpan { total, start, end: start + width })
+}
+
+/// Join only touching/overlapping windows from the same total. Never cross a hole.
+pub fn FeedSpan.including(span: FeedSpan, other: FeedSpan) -> Option<FeedSpan> {
+    if !span.valid() || !other.valid() || span.total != other.total || other.start > span.end || span.start > other.end { return .None }
+    .Some(FeedSpan { total: span.total, start: std.num.min(span.start, other.start), end: std.num.max(span.end, other.end) })
+}
+
+/// A local complete/filtered list may change size. Preserve the visible oldest edge when possible.
+pub fn FeedSpan.resized(span: FeedSpan, total: u64) -> Option<FeedSpan> {
+    if !span.valid() { return .None }
+    let end = if span.end == span.total { total } else { std.num.min(span.end, total) }
+    let start = std.num.min(span.start, end - std.num.min(span.end - span.start, end))
+    .Some(FeedSpan { total, start, end })
+}
+
+/// Ascending returns the next oldest-first ordinal. Descending returns the one before the span.
+pub fn FeedSpan.next_position(span: FeedSpan, ascending: bool) -> Option<u64> {
+    if !span.valid() { return .None }
+    if ascending {
+        if span.end < span.total { return .Some(span.end) }
+    } else if span.start > 0 { return .Some(span.start - 1) }
+    .None
+}

@@ -1,0 +1,37 @@
+namespace lnreader.core
+
+test "every position is in a bounded window, including newest-aligned remainders" {
+    let totals: [u64; 9] = [0, 1, 49, 499, 500, 501, 999, 1000, 1001]
+    for n in totals {
+        for aligned in [false, true] {
+            for pos in 0..n {
+                let span = chapter_window(n, pos, aligned) ?? FeedSpan { total: 0, start: 0, end: 0 }
+                assert span.total == n && span.start <= pos && pos < span.end
+                assert span.end - span.start <= 500
+                if !aligned { assert span.start % 500 == 0 }
+                if aligned && span.start > 0 { assert (n - span.start) % 500 == 0 }
+            }
+        }
+    }
+    assert chapter_window(0, 0, true) == .Some(FeedSpan { total: 0, start: 0, end: 0 })
+    assert chapter_window(500, 500, false) is .None
+    assert chapter_window(0, 1, true) is .None
+    assert chapter_window(501, 499, true) == .Some(FeedSpan { total: 501, start: 1, end: 501 })
+    assert chapter_window(std.u64.MAX, std.u64.MAX - 1, false) == .Some(FeedSpan { total: std.u64.MAX, start: std.u64.MAX - std.u64.MAX % 500, end: std.u64.MAX })
+}
+
+test "seamless scrolling refuses gaps and preserves exposed rows across appends" {
+    let initial = FeedSpan { total: 1100, start: 600, end: 1100 }
+    assert initial.next_position(false) == .Some(599)
+    assert initial.next_position(true) is .None
+    let next = FeedSpan { total: 1100, start: 100, end: 600 }
+    let joined = FeedSpan { total: 1100, start: 100, end: 1100 }
+    assert initial.including(next) == .Some(joined)
+    assert initial.including(FeedSpan { total: 1100, start: 0, end: 99 }) is .None
+    assert initial.including(FeedSpan { total: 1099, start: 600, end: 1000 }) is .None
+    assert initial.including(FeedSpan { total: 1100, start: 700, end: 650 }) is .None
+    assert joined.resized(1103) == .Some(FeedSpan { total: 1103, start: 100, end: 1103 })
+    assert joined.resized(2) == .Some(FeedSpan { total: 2, start: 0, end: 2 })
+    assert next.resized(1110) == .Some(FeedSpan { total: 1110, start: 100, end: 600 })
+    assert next.next_position(true) == .Some(600)
+}

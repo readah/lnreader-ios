@@ -1,0 +1,117 @@
+namespace lnreader.ui
+
+fn wire(kind: u32, x: f32, y: f32, t: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods: 0u32, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: t }
+}
+
+fn present(mut scene: ui.Scene<Message>, mut s: Model, mut sh: ui.Window) {
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    observe_viewport(mut s, mut scene)
+}
+
+test "real mobile touch routing opens a title from the far edge; reader errors have a named retry" {
+    let s = Model {}
+    s.start()
+    let first = only_request(mut s)
+    assert s.finish_rows(first, [Row { handle: 11, title: "Paper Lanterns" }], .None)
+    let scene = ui.Scene.open<Message>(128, 320.0, 640.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    present(mut scene, mut s, mut sh)
+    let root = ui.key("lnreader")
+    let item = root.child("library-rows").child("row-11")
+    let .Some(r) = scene.rect_of(item) else { assert false; return }
+    assert r.w >= 250.0 && r.h >= 44.0
+    assert scene.a11y.speak(item) == "Paper Lanterns, button"
+    let x = r.x + r.w - 4.0
+    let y = r.y + 0.5 * r.h
+    ui.ios.route_with(mut scene, mut s, wire(ui.engine.EV_DOWN, x, y, 20), draw, on)
+    ui.ios.route_with(mut scene, mut s, wire(ui.engine.EV_UP, x, y, 30), draw, on)
+    assert s.screen == .Chapters
+    present(mut scene, mut s, mut sh)
+    assert scene.a11y.speak(root.child("status")).contains("Loading chapters")
+    let req = only_request(mut s)
+    assert s.finish_rows(req, fixture_rows(51, 1), .None)
+    scene.invalidate()
+    present(mut scene, mut s, mut sh)
+    ui.dispatch_with(mut scene, mut s, .Open(.Chapters, 51), draw, on)
+    let req2 = only_request(mut s)
+    s.fail(req2)
+    scene.invalidate()
+    present(mut scene, mut s, mut sh)
+    assert scene.a11y.speak(root.child("retry")) == "Retry, button"
+    assert scene.a11y.speak(root.child("status")).contains("load this chapter")
+}
+
+test "retained scrolling realizes only the viewport and starts one next window at its measured edge" {
+    let s = entry_model()
+    let first = only_request(mut s)
+    assert s.finish_rows(first, fixture_rows(1, 500), .Some(501))
+    let scene = ui.Scene.open<Message>(128, 390.0, 844.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    present(mut scene, mut s, mut sh)
+    present(mut scene, mut s, mut sh)
+    let list = ui.key("lnreader").child("chapters-11")
+    let .Some(range) = scene.scroll_range_of(list) else { assert false; return }
+    assert range.most > 25000.0 && range.height > 300.0 && scene.slab.v.decl.len() < 50
+    assert scene.rect_of(list.child("row-500")) is .None && s.take_requests().is_empty()
+    let .Some(r) = scene.rect_of(list) else { assert false; return }
+    ui.ios.route_with(mut scene, mut s, wire(ui.engine.EV_MOVE, r.x + 8.0, r.y + 12.0, 40), draw, on)
+    ui.ios.route_with(mut scene, mut s, wire(ui.engine.EV_SCROLL, 0.0, -range.most, 50), draw, on)
+    present(mut scene, mut s, mut sh)
+    present(mut scene, mut s, mut sh)
+    let tail = only_request(mut s)
+    assert tail.operation == .Append && tail.cursor == .Some(501)
+    assert scene.rect_of(list.child("row-500")) is .Some(_) && scene.slab.v.decl.len() < 50
+    present(mut scene, mut s, mut sh)
+    assert s.take_requests().is_empty()
+}
+
+test "empty library and initial failure do not share the same accessible state" {
+    let s = Model {}
+    s.start()
+    let req = only_request(mut s)
+    let scene = ui.Scene.open<Message>(128, 320.0, 640.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    s.fail(req)
+    present(mut scene, mut s, mut sh)
+    let root = ui.key("lnreader")
+    assert scene.a11y.speak(root.child("status")).contains("update the list")
+    assert scene.control(root.child("retry")) is .Some(_)
+    ui.dispatch_with(mut scene, mut s, .Retry, draw, on)
+    let retry = only_request(mut s)
+    assert s.finish_rows(retry, [], .None)
+    scene.invalidate()
+    present(mut scene, mut s, mut sh)
+    assert scene.a11y.speak(root.child("status")).contains("Your library is empty")
+    assert scene.control(root.child("retry")) is .None
+}
+
+test "cover and title regions of a catalog card open the same entry and return to the same source" {
+    for tap_cover in [true, false] {
+        let s = Model {}
+        s.act(.Sources)
+        let providers = only_request(mut s)
+        assert s.finish_rows(providers, [Row { handle: 72, title: "Sample catalog" }], .None)
+        s.act(.Open(.Sources, 72))
+        let books = only_request(mut s)
+        assert s.finish_rows(books, [Row { handle: 20, title: "Orchard index" }], .None)
+        let scene = ui.Scene.open<Message>(128, 390.0, 844.0)
+        scene.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        present(mut scene, mut s, mut sh)
+        let card = ui.key("lnreader").child("catalog-72").child("row-20")
+        let target = if tap_cover { card.child("cover") } else { card.child("labels").child("name") }
+        let .Some(r) = scene.rect_of(target) else { assert false; return }
+        let x = r.x + 0.5 * r.w; let y = r.y + 0.5 * r.h
+        ui.ios.route_with(mut scene, mut s, wire(ui.engine.EV_DOWN, x, y, 100), draw, on)
+        ui.ios.route_with(mut scene, mut s, wire(ui.engine.EV_UP, x, y, 110), draw, on)
+        let request = only_request(mut s)
+        assert request.screen == .Chapters && request.entry == 20 && request.source == 72
+        s.act(.Back)
+        assert s.screen == .Catalog && s.source is .Some(source) && source.handle == 72
+        assert s.feeds[1].rows[0].handle == 20
+    }
+}

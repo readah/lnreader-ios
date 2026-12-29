@@ -1,0 +1,74 @@
+namespace lnreader.sources
+
+@derive(Copy, Eq) pub enum ContentKind { Manga, Novel }
+@derive(Copy, Eq) pub enum EntryStatus {
+    Unknown, Ongoing, Completed, Licensed, PublishingFinished, Cancelled, OnHiatus,
+}
+
+/// Description markup, when present, is data, not executable UI. The Apple host uses
+/// its existing HTML-to-text parser before display; it must not inject the fragment.
+@derive(Eq) pub enum Description { Plain(str), HtmlFragment(str) }
+
+pub struct CatalogEntry {
+    key: lnreader.core.EntryKey
+    kind: ContentKind
+    title: str
+    thumbnail: Option<str> = .None
+    author: Option<str> = .None
+    artist: Option<str> = .None
+    description: Option<Description> = .None
+    genres: Vec<str> = []
+    status: EntryStatus = .Unknown
+}
+
+pub struct EntriesPage { entries: Vec<CatalogEntry>, has_next: bool }
+
+@derive(Copy, Eq, Show) pub enum CatalogError { InvalidPage, UnexpectedPage, InvalidEntry, MissingSearchForm, MalformedListing }
+
+/// Typed equivalents of the Swift schema values. Unknown values are deliberately not
+/// assumed to mean "ongoing"; a publisher can change its vocabulary at any time.
+pub fn parse_status(raw: str) -> EntryStatus {
+    let normalized = std.text.ascii_lower_str(trim_label(raw))
+    match normalized {
+        "1" | "ongoing" | "on going" | "publishing" | "releasing" | "in progress" => .Ongoing,
+        "2" | "completed" | "complete" | "finished" => .Completed,
+        "3" | "licensed" => .Licensed,
+        "4" | "publishing finished" | "publishing_finished" => .PublishingFinished,
+        "5" | "cancelled" | "canceled" | "dropped" | "discontinued" => .Cancelled,
+        "6" | "on hiatus" | "hiatus" | "on hold" | "paused" => .OnHiatus,
+        _ => .Unknown,
+    }
+}
+
+/// Foundation trims Unicode whitespace around query text and provider labels.
+/// Preserve all interior whitespace and characters; paths never go through this.
+priv fn trim_label(raw: str) -> str {
+    let start = raw.len
+    let end = raw.len
+    for (at, c) in std.text.char_indices(raw) {
+        if !std.text.is_whitespace(c) {
+            if start == raw.len { start = at }
+            end = at + std.text.scalar_len(raw.byte(at))
+        }
+    }
+    raw[start..end].clone()
+}
+
+/// Public navigation can resolve relative links, but must not switch site,
+/// scheme, port or account. These are *navigation* checks, not ID rewrites.
+priv fn site_url(raw: str, origin: str, host: str) -> Option<std.url.Url> {
+    let url = try { std.url.resolve(origin, raw)? } catch { std.Malformed { .. } => { return .None } }
+    if url.scheme != "https" || url.host != host || url.userinfo != "" || url.port is .Some(_) { return .None }
+    .Some(url)
+}
+
+priv fn points_to_page(query: Option<str>, expected: u64) -> bool {
+    let .Some(items) = query else { return false }
+    let value = "$expected"
+    let at: u64 = 0
+    while at < items.len {
+        let param = try { std.url.next_param(items, mut at)? } catch { std.NotFound { .. } | std.Malformed { .. } => { return false } }
+        if param.key == "page" { return param.value == value }
+    }
+    false
+}

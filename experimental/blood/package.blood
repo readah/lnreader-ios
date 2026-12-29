@@ -1,0 +1,14 @@
+Package {
+    name: "lnreader"
+    toolchain: "0.0.26"
+    caps: []
+    ffi: Ffi { symbols: [
+        "lnr_blood_abi_version"
+        "lnr_blood_chapter_window"
+        "lnr_blood_feed_include"
+        "lnr_blood_feed_resize"
+        "lnr_blood_feed_next"
+        "lnr_blood_normalize_chapters"
+        "lnr_blood_inspect_snapshot_json"
+    ] }
+}

@@ -1,0 +1,121 @@
+namespace lnreader.sources
+
+pub enum NovelBrowse { Popular, Latest, Search(str) }
+
+/// Keep the original listing scope with its request. A "next" link to a
+/// different shelf (or to another search term) must not mix two catalogs.
+pub struct NovGoRequest {
+    pub path: str
+    priv route: str
+    priv page: u64
+    priv term: Option<str>
+}
+
+pub fn novgo_request(mode: NovelBrowse, page: u64) -> NovGoRequest fails { CatalogError } {
+    if page == 0 || page >= 9223372036854775807u64 { fail .InvalidPage }
+    let term: Option<str> = .None
+    if mode is .Search(q) {
+        let cleaned = trim_label(q)
+        if cleaned != "" { term = .Some(cleaned) }
+    }
+    let route = if mode is .Latest { "/latest-release-novel" } else if term is .Some(_) { "/search" } else { "/most-popular" }
+    let path = "$route?"
+    if term is .Some(q) {
+        path.push("keyword=")
+        std.url.encode_component(mut path, q)
+        path.push("&")
+    }
+    path.push("page=$page")
+    NovGoRequest { path, route: route.clone(), page, term }
+}
+
+/// Rows from the site's .fwn-rank-list. Keeping markup acquisition in the host
+/// lets it continue to use SwiftSoup's real HTML parser (never string splitting).
+pub struct NovGoCard {
+    href: str
+    title: str
+    cover: Option<str> = .None
+    genres: Vec<str> = []
+}
+
+/// An empty-state marker is authoritative only for a search; a missing catalog
+/// container in a popular/latest response is a parse error, not zero results.
+pub enum NovGoListing { Rows(Vec<NovGoCard>), EmptySearch, Missing }
+
+priv fn novel_url(raw: str) -> Option<std.url.Url> { site_url(raw, "https://novgo.net/", "novgo.net") }
+
+priv fn novel_path(raw: str) -> Option<str> {
+    let .Some(url) = novel_url(raw) else { return .None }
+    if url.query is .Some(_) || !std.text.ends_with(url.path, ".html") { return .None }
+    let parts = std.text.split_views(url.path, "/")
+    if parts.len() != 2 || parts[0] != "" || parts[1] == ".html" { return .None }
+    .Some(url.path.clone())
+}
+
+priv fn novgo_next(request: NovGoRequest, href: Option<str>) -> bool {
+    let .Some(raw) = href else { return false }
+    let .Some(url) = novel_url(raw) else { return false }
+    if url.path != request.route || !points_to_page(url.query, request.page + 1) { return false }
+    // A rel=next may omit keyword on some source templates. Honor a present
+    // keyword only if it still represents the original search.
+    if request.term is .Some(want) && url.query is .Some(items) {
+        let at: u64 = 0
+        while at < items.len {
+            let param = try { std.url.next_param(items, mut at)? } catch { std.NotFound { .. } | std.Malformed { .. } => { return false } }
+            if param.key == "keyword" { return param.value == want }
+        }
+    }
+    true
+}
+
+pub fn novgo_page(request: NovGoRequest, listing: NovGoListing, next: Option<str>) -> EntriesPage fails { CatalogError } {
+    let .Rows(cards) = listing else {
+        if listing is .EmptySearch && request.term is .Some(_) { return EntriesPage { entries: [], has_next: false } }
+        fail .MalformedListing
+    }
+    let entries: Vec<CatalogEntry> = []
+    let seen = std.Set.new<str>()
+    for card in cards {
+        let .Some(path) = novel_path(card.href) else { continue }
+        if trim_label(card.title) == "" || !seen.insert_str_view(path) { continue }
+        let cover: Option<str> = .None
+        if card.cover is .Some(raw) && novel_url(raw) is .Some(url) { cover = .Some(url.text.clone()) }
+        entries.push(CatalogEntry {
+            key: lnreader.core.EntryKey { source: "builtin:novgo", path }, kind: .Novel,
+            title: card.title.clone(), genres: card.genres.clone(), thumbnail: cover,
+        })
+    }
+    if entries.len() == 0 && cards.len() != 0 { fail .MalformedListing }
+    let has_next = entries.len() != 0 && novgo_next(request, next)
+    EntriesPage { entries, has_next }
+}
+
+pub struct NovGoDetails {
+    title: str
+    has_book_info: bool
+    authors: Vec<str> = []
+    genres: Vec<str> = []
+    status: str = ""
+    summary: Option<str> = .None
+    cover: Option<str> = .None
+}
+
+/// This is independent of the chapter directory: the host can show details now
+/// while the first chapter page is still loading.
+pub fn novgo_details(entry: CatalogEntry, fields: NovGoDetails) -> CatalogEntry fails { CatalogError } {
+    if entry.key.source != "builtin:novgo" || !fields.has_book_info || trim_label(fields.title) == "" {
+        fail .InvalidEntry
+    }
+    let .Some(path) = novel_path(entry.key.path) else { fail .InvalidEntry }
+    let author: Option<str> = if fields.authors.len() == 0 { entry.author.clone() } else { .Some(std.text.join(fields.authors, ", ")) }
+    let genres = if fields.genres.len() == 0 { entry.genres.clone() } else { fields.genres.clone() }
+    let thumbnail = entry.thumbnail.clone()
+    if fields.cover is .Some(raw) && novel_url(raw) is .Some(url) { thumbnail = .Some(url.text.clone()) }
+    let paragraphs: Vec<str> = []
+    if fields.summary is .Some(s) && s != "" { paragraphs.push(s.clone()) }
+    paragraphs.push("Source: NovGo (https://novgo.net$path)")
+    CatalogEntry { key: lnreader.core.EntryKey { source: "builtin:novgo", path },
+        kind: .Novel, title: fields.title.clone(), thumbnail, author, genres, status: parse_status(fields.status),
+        description: .Some(.Plain(std.text.join(paragraphs, "\n\n"))),
+    }
+}

@@ -1,0 +1,122 @@
+namespace lnreader.sources
+
+// Decode only metadata a host already obtained. This module contains no provider
+// API URLs, request credentials, access controls, chapter material or networking.
+@derive(std.Json) priv struct HeanSeries {
+    id: i64
+    series_slug: str
+    title: str
+    thumbnail: Option<str>
+    author: Option<std.json.Value>
+    studio: Option<std.json.Value>
+    description: Option<std.json.Value>
+    tags: Option<std.json.Value>
+    status: Option<std.json.Value>
+    badge: Option<std.json.Value>
+}
+@derive(Copy, std.Json) priv struct HeanMeta { current_page: u64, last_page: u64 }
+@derive(std.Json) priv struct HeanListing { data: Vec<HeanSeries>, meta: Option<HeanMeta> }
+
+// Some optional fields vary between releases of this theme. A malformed
+// credit/badge/tag list should not hide an otherwise valid title or page.
+priv fn wire_text(value: Option<std.json.Value>) -> Option<str> {
+    if value is .Some(field) { return field.as_str() }
+    .None
+}
+
+priv fn hean_tags(value: Option<std.json.Value>) -> Vec<str> {
+    let result: Vec<str> = []
+    if value is .Some(field) && field is .List { items } {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            // The Swift wire type requires *both* fields for the optional tag list.
+            let .Some(id) = item.get_view("id") else { return [] }
+            let .Some(name) = item.get_view("name") else { return [] }
+            if id.as_i64() is .None { return [] }
+            let .Some(text) = name.as_str() else { return [] }
+            result.push(text)
+        }
+    }
+    result.sort()
+    result
+}
+
+priv fn hean_credit(value: Option<str>) -> Option<str> {
+    if value is .Some(raw) {
+        let clean = trim_label(raw)
+        if clean != "" && clean != "-" { return .Some(clean) }
+    }
+    .None
+}
+
+priv fn hean_format(value: Option<str>) -> str {
+    if value is .Some(raw) {
+        let badge = std.text.ascii_lower_str(trim_label(raw))
+        if std.text.starts_with(badge, "douj") { return "Doujinshi" }
+        if badge == "manga" { return "Manga" }
+    }
+    "Manhwa"
+}
+
+priv fn hean_entry(series: HeanSeries, cover_base: str) -> CatalogEntry fails { CatalogError } {
+    let slug = series.series_slug
+    if series.id <= 0 || trim_label(series.title) == "" || slug == "" || slug == "." || slug == ".." {
+        fail .InvalidEntry
+    }
+    // The fragment discriminator and exact slug form are part of existing library
+    // identity. Accept Unicode/path-component characters, not extra URL components.
+    let bytes: [u8] = slug
+    for b in bytes {
+        if b <= 32 || b == 127 || b == '/' || b == '\\' || b == '?' || b == '#' { fail .InvalidEntry }
+    }
+    let genres = hean_tags(series.tags)
+    genres.push(hean_format(wire_text(series.badge)))
+
+    let cover: Option<str> = .None
+    if series.thumbnail is .Some(raw) && raw != "" {
+        if std.text.starts_with(raw, "https://") || std.text.starts_with(raw, "http://") {
+            cover = .Some(raw.clone())
+        } else {
+            // Treat it as a provider-relative image path, never as an authority.
+            // Preserve signed query strings and percent escapes byte-for-byte.
+            let at: u64 = 0
+            let bs: [u8] = raw
+            while at < bs.len && bs[at] == '/' { at += 1 }
+            cover = .Some("${cover_base}/${raw[at..]}")
+        }
+    }
+    let description: Option<Description> = .None
+    if wire_text(series.description) is .Some(raw) && raw != "" && raw != "-" {
+        description = .Some(.HtmlFragment(raw.clone()))
+    }
+    let status: EntryStatus = if wire_text(series.status) is .Some(raw) { parse_status(raw) } else { .Unknown }
+    CatalogEntry {
+        key: lnreader.core.EntryKey { source: "builtin:omegascans", path: "/series/${slug}#${series.id}" },
+        kind: .Manga, title: series.title.clone(), author: hean_credit(wire_text(series.author)), artist: hean_credit(wire_text(series.studio)),
+        description, thumbnail: cover, genres, status,
+    }
+}
+
+/// Decode a typed HeanCMS series snapshot (details or a privately cached fixture).
+/// `cover_base` is a trusted, configured origin with no trailing slash, not an input URL.
+/// No chapter/download/auth endpoint is constructed anywhere in this module.
+pub fn decode_omega_details(text: str, cover_base: str) -> CatalogEntry fails { std.json.Bad, CatalogError } {
+    let series = std.json.decode<HeanSeries>(text)?
+    hean_entry(series, cover_base)?
+}
+
+/// Missing page metadata does not imply another page. If metadata identifies a
+/// *different* page, reject rather than endlessly appending page one. Malformed
+/// responses are errors, not "empty catalog"; the caller can keep its loaded page.
+pub fn decode_omega_page(text: str, expected_page: u64, cover_base: str) -> EntriesPage fails { std.json.Bad, CatalogError } {
+    if expected_page == 0 { fail .InvalidPage }
+    let listing = std.json.decode<HeanListing>(text)?
+    let has_next = false
+    if listing.meta is .Some(meta) {
+        if meta.current_page != expected_page || meta.last_page < meta.current_page { fail .UnexpectedPage }
+        has_next = meta.current_page < meta.last_page
+    }
+    let entries: Vec<CatalogEntry> = []
+    for item in listing.data { entries.push(hean_entry(item, cover_base)?) }
+    EntriesPage { entries, has_next }
+}

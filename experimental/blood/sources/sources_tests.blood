@@ -1,0 +1,201 @@
+namespace lnreader.sources
+
+// Self-authored synthetic metadata only. These fixtures are not network recordings.
+test "public manga browse searches the full catalog rather than the short trending shelf" {
+    assert mangapill_search_path("", 1, .All, .Any)? == "/search?q=&type=manga&status=&page=1"
+    assert mangapill_search_path("   ", 2, .OneShot, .Finished)? == "/search?q=&type=one-shot&status=finished&page=2"
+}
+
+test "title search escapes UTF-8 and query delimiters exactly once and may span comic types" {
+    assert mangapill_search_path("  岩 & tide?  ", 17, .All, .OnHiatus)?
+        == "/search?q=%E5%B2%A9%20%26%20tide%3F&type=&status=on%20hiatus&page=17"
+    assert mangapill_search_path("%2F+#", 1, .Manhua, .Any)? == "/search?q=%252F%2B%23&type=manhua&status=&page=1"
+}
+
+test "source card IDs are paths not titles; first exact duplicate wins" {
+    let cards: Vec<MangaPillCard> = [
+        MangaPillCard { href: "/manga/1/Glass-bridge?ref=search", title: "Glass Bridge", cover: .Some("https://images.example/a"), format: "manga", status: "Publishing", genres: ["Drama"] },
+        MangaPillCard { href: "https://mangapill.com/manga/1/Glass-bridge#catalog", title: "Duplicate" },
+        MangaPillCard { href: "/manga/2/glass-bridge", title: "Glass Bridge", status: "Finished" },
+    ]
+    let page = mangapill_page(1, true, cards, ["/search?type=manga&page=2", "/search?page=1"])?
+    assert page.has_next
+    assert page.entries.len() == 2
+    assert page.entries[0].key == lnreader.core.EntryKey { source: "builtin:mangapill", path: "/manga/1/Glass-bridge" }
+    assert page.entries[0].title == "Glass Bridge"
+    assert page.entries[0].thumbnail == .Some("https://images.example/a")
+    assert page.entries[0].genres == ["Drama"]
+    assert page.entries[0].status == .Ongoing
+    assert page.entries[1].key.path == "/manga/2/glass-bridge" && page.entries[1].status == .Completed
+}
+
+test "manga cards reject non-source authorities, wrong resource type, missing titles and excluded types" {
+    let cards: Vec<MangaPillCard> = [
+        MangaPillCard { href: "https://example.invalid/manga/1/a", title: "Offsite" },
+        MangaPillCard { href: "https://mangapill.com.evil.invalid/manga/1/a", title: "Lookalike" },
+        MangaPillCard { href: "https://someone@mangapill.com/manga/1/a", title: "Credentials" },
+        MangaPillCard { href: "https://mangapill.com:444/manga/1/a", title: "Other port" },
+        MangaPillCard { href: "http://mangapill.com/manga/1/a", title: "Wrong scheme" },
+        MangaPillCard { href: "/chapters/1/a", title: "Wrong resource" },
+        MangaPillCard { href: "/manga//empty", title: "Missing ID" },
+        MangaPillCard { href: "/manga/1/empty", title: " " },
+        MangaPillCard { href: "/manga/1/novel", title: "Wrong format", format: "novel" },
+        MangaPillCard { href: "/manga/1/manhwa", title: "Wrong format", format: "manhwa" },
+    ]
+    let page = mangapill_page(1, true, cards, [])?
+    assert page.entries.len() == 0 && !page.has_next
+}
+
+test "pagination requires an exact next-page item on a same-site public search link" {
+    let noise: Vec<str> = ["/search?page=12", "/search?homepage=2", "https://example.invalid/search?page=2", "/manga/search?page=2", "/search?jump=%26page%3D2", "/search?page=1#page=2"]
+    assert !mangapill_page(1, true, [], noise)?.has_next
+    assert mangapill_page(2, true, [], ["/search?query=page%3D27&%70age=3"])?.has_next
+    assert !mangapill_page(18446744073709551615u64, true, [], ["/search?page=0"])?.has_next
+}
+
+test "first page and parse failures are different from a legitimate empty search" {
+    assert mangapill_page(1, true, [], [])?.entries.len() == 0
+    let no_form = try { let _ = mangapill_page(1, false, [], [])?; false } catch { e => e is .MissingSearchForm }
+    assert no_form
+    let zero = try { let _ = mangapill_search_path("", 0, .All, .Any)?; false } catch { e => e is .InvalidPage }
+    assert zero
+}
+
+test "Hean page decodes provider schema, relative cover, fragment identity, status and credits" {
+    let input = r#"{"data":[{"id":42,"series_slug":"ocean","title":"Ocean","badge":" MANGA ","thumbnail":"covers/a%2Fb?v=2","author":"  River  ","studio":"-","tags":[{"id":1,"name":"Wave"},{"id":2,"name":"Arc"}],"status":"Hiatus"}, {"id":43,"series_slug":"ocean","title":"Ocean","badge":"doujinhsi"}],"meta":{"current_page":1,"last_page":2}}"#
+    let page = decode_omega_page(input, 1, "https://cdn.example")?
+    assert page.has_next && page.entries.len() == 2
+    let item = page.entries[0]
+    assert item.key == lnreader.core.EntryKey { source: "builtin:omegascans", path: "/series/ocean#42" }
+    assert item.kind == .Manga && item.status == .OnHiatus
+    assert item.thumbnail == .Some("https://cdn.example/covers/a%2Fb?v=2")
+    assert item.author == .Some("River") && item.artist is .None
+    assert item.genres == ["Arc", "Wave", "Manga"]
+    assert page.entries[1].key.path == "/series/ocean#43"
+    assert page.entries[1].genres == ["Doujinshi"] && page.entries[1].status == .Unknown
+}
+
+test "details preserve stable identity and flag HTML as data instead of a displayable label" {
+    let e = decode_omega_details(r#"{"title":"A & B","id":9,"series_slug":"Case-%2B","description":"<p>A &amp; B</p>","thumbnail":"https://covers.example/image?etag=%2F","studio":"  K.  ","status":"Dropped","unexpected":{"unknown":true}}"#, "https://cdn.example")?
+    assert e.key.path == "/series/Case-%2B#9"
+    assert e.description == .Some(.HtmlFragment("<p>A &amp; B</p>"))
+    assert e.artist == .Some("K.") && e.author is .None
+    assert e.thumbnail == .Some("https://covers.example/image?etag=%2F")
+    assert e.status == .Cancelled && e.genres == ["Manhwa"]
+}
+
+test "no page metadata is not a promise; stale or impossible page must be retried" {
+    assert !decode_omega_page(r#"{"data":[]}"#, 1, "https://cdn.example")?.has_next
+    assert !decode_omega_page(r#"{"data":[],"meta":{"current_page":2,"last_page":2}}"#, 2, "https://cdn.example")?.has_next
+    for text in [r#"{"data":[],"meta":{"current_page":1,"last_page":3}}"#, r#"{"data":[],"meta":{"current_page":2,"last_page":1}}"#] {
+        let stale = try { let _ = decode_omega_page(text, 2, "https://cdn.example")?; false }
+            catch { CatalogError.UnexpectedPage => true, _ => ? }
+        assert stale
+    }
+}
+
+test "broken document, missing data, and wrong required series fields throw schema errors" {
+    for text in ["<html>Unavailable</html>", "{}", r#"{"data":null}"#, r#"{"data":[{"id":"one","title":"A","series_slug":"a"}]}"#] {
+        let bad = try { let _ = decode_omega_page(text, 1, "https://cdn.example")?; false }
+            catch { std.json.Bad { .. } => true, _ => ? }
+        assert bad
+    }
+}
+
+test "reject broken entry identity before exposing any rows on the page" {
+    for text in [r#"{"id":0,"series_slug":"x","title":"A"}"#, r#"{"id":1,"series_slug":"a/b","title":"A"}"#,
+        r#"{"id":1,"series_slug":"a#b","title":"A"}"#, r#"{"id":1,"series_slug":"..","title":"A"}"#,
+        r#"{"id":1,"series_slug":"a?next","title":"A"}"#, r#"{"id":1,"series_slug":"a","title":"  "}"#] {
+        let broken = try { let _ = decode_omega_details(text, "https://cdn.example")?; false }
+            catch { CatalogError.InvalidEntry => true, _ => ? }
+        assert broken
+    }
+}
+
+test "known status spellings and numeric Mihon status values are explicit" {
+    assert parse_status("  ReLeAsInG  ") == .Ongoing && parse_status("0") == .Unknown
+    assert parse_status("2") == .Completed && parse_status("3") == .Licensed
+    assert parse_status("publishing_finished") == .PublishingFinished && parse_status("5") == .Cancelled
+    assert parse_status("on hold") == .OnHiatus && parse_status("something new") == .Unknown
+}
+
+test "NovGo browse routes, Unicode blank search fallback and encoded keyword" {
+    assert novgo_request(.Popular, 2)?.path == "/most-popular?page=2"
+    assert novgo_request(.Latest, 3)?.path == "/latest-release-novel?page=3"
+    assert novgo_request(.Search("　  "), 1)?.path == "/most-popular?page=1"
+    assert novgo_request(.Search("　a+b & 火　"), 1)?.path == "/search?keyword=a%2Bb%20%26%20%E7%81%AB&page=1"
+    let impossible = try { let _ = novgo_request(.Popular, 9223372036854775807u64)?; false } catch { e => e is .InvalidPage }
+    assert impossible
+}
+
+test "NovGo preserves novel identity, dedupes paths only, and scopes public cover links" {
+    let req = novgo_request(.Search("Two Stones"), 1)?
+    let rows = NovGoListing.Rows([
+        NovGoCard { href: "/two.html", title: "Two", cover: .Some("/img/a.webp?v=4"), genres: ["Mystery"] },
+        NovGoCard { href: "https://novgo.net/two.html#top", title: "Old label" },
+        NovGoCard { href: "/two-2.html", title: "Two", cover: .Some("https://elsewhere.invalid/cover") },
+        NovGoCard { href: "/two/chapter-1.html", title: "Wrong item" },
+        NovGoCard { href: "https://elsewhere.invalid/one.html", title: "Offsite" },
+        NovGoCard { href: "/two.html?q=x", title: "Not an entry path" },
+    ])
+    let page = novgo_page(req, rows, .Some("/search?keyword=Two+Stones&page=2"))?
+    assert page.entries.len() == 2 && page.has_next
+    assert page.entries[0].key == lnreader.core.EntryKey { source: "builtin:novgo", path: "/two.html" }
+    assert page.entries[0].kind == .Novel && page.entries[0].genres == ["Mystery"]
+    assert page.entries[0].thumbnail == .Some("https://novgo.net/img/a.webp?v=4")
+    assert page.entries[1].key.path == "/two-2.html" && page.entries[1].thumbnail is .None
+    for other in ["/latest-release-novel?page=2", "/search?keyword=Different&page=2", "/search?page=12", "https://other.invalid/search?page=2"] {
+        assert !novgo_page(req, rows, .Some(other.clone()))?.has_next
+    }
+}
+
+test "NovGo real empty state and missing markup are not interchangeable" {
+    let popular = novgo_request(.Popular, 1)?
+    let search = novgo_request(.Search("unlikely"), 1)?
+    assert !novgo_page(search, .EmptySearch, .None)?.has_next
+    assert !novgo_page(popular, .Rows([]), .Some("/most-popular?page=2"))?.has_next
+    for bad in [NovGoListing.EmptySearch, .Missing, .Rows([NovGoCard { href: "/invalid", title: "Broken" }])] {
+        let rejected = try { let _ = novgo_page(popular, bad, .None)?; false } catch { e => e is .MalformedListing }
+        assert rejected
+    }
+}
+
+test "NovGo details can render before any chapter requests and preserve fallback metadata" {
+    let original = CatalogEntry { key: lnreader.core.EntryKey { source: "builtin:novgo", path: "/book.html" },
+        title: "Book", kind: .Novel, author: .Some("Cached author"), genres: ["Mystery"], thumbnail: .Some("https://novgo.net/cover") }
+    let f = NovGoDetails { title: "Book revisited", has_book_info: true, status: "Ongoing", summary: .Some("A sample."), cover: .Some("https://other.invalid/img") }
+    let e = novgo_details(original, f)?
+    assert e.key == original.key && e.author == original.author && e.genres == original.genres && e.thumbnail == original.thumbnail
+    assert e.status == .Ongoing && e.description == .Some(.Plain("A sample.\n\nSource: NovGo (https://novgo.net/book.html)"))
+    let fresh = novgo_details(original, NovGoDetails { authors: ["Lee", "Ray"], genres: ["History"], cover: .Some("/new.jpg"), ..f.clone() })?
+    assert fresh.author == .Some("Lee, Ray") && fresh.genres == ["History"] && fresh.thumbnail == .Some("https://novgo.net/new.jpg")
+    let no_book = try { let _ = novgo_details(original, NovGoDetails { has_book_info: false, ..f.clone() })?; false } catch { e => e is .InvalidEntry }
+    assert no_book
+}
+
+test "recent manga shelf is not a paged search; details reuse the listing cover" {
+    assert mangapill_latest_path(1) == .Some("/chapters") && mangapill_latest_path(2) is .None
+    let latest = mangapill_latest([MangaPillCard { href: "/manga/2/test", title: "Test", cover: .Some("https://cover.example/image") },
+                                  MangaPillCard { href: "/manga/3/other", title: "Other" }])?
+    assert latest.entries.len() == 1 && !latest.has_next
+    let detail = MangaPillDetails { title: "Updated", format: "manga", year: .Some("2026"), summary: .Some("Summary."), status: "Finished" }
+    let e = mangapill_details(latest.entries[0], detail)?
+    assert e.key == latest.entries[0].key && e.thumbnail == latest.entries[0].thumbnail
+    assert e.status == .Completed && e.description == .Some(.Plain("Summary.\n\nYear: 2026\n\nSource: MangaPill"))
+    let rejected = try { let _ = mangapill_details(latest.entries[0], MangaPillDetails { format: "novel", ..detail.clone() })?; false } catch { err => err is .InvalidEntry }
+    assert rejected
+}
+
+test "catalog labels trim Unicode whitespace without altering interior spacing or an opaque key" {
+    assert parse_status("　On  Hold　") == .Unknown && parse_status(" On Hold　") == .OnHiatus
+    let path = mangapill_search_path("　a  b ", 1, .All, .Any)?
+    assert path == "/search?q=a%20%20b&type=&status=&page=1"
+}
+
+test "malformed optional Hean credits, badge, or tags do not discard real catalog rows" {
+    let page = decode_omega_page(r#"{"data":[{"id":71,"series_slug":"safe","title":"Rain","author":false,"studio":{},"badge":false,"tags":[{"id":1,"name":"Drama"},{"name":"missing-id"}],"description":[1],"status":false}]}"#, 1, "https://cdn.example")?
+    let entry = page.entries[0]
+    assert entry.key.path == "/series/safe#71" && entry.title == "Rain"
+    assert entry.author is .None && entry.artist is .None && entry.description is .None
+    assert entry.genres == ["Manhwa"] && entry.status == .Unknown
+}

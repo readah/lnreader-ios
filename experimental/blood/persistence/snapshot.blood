@@ -1,0 +1,224 @@
+// Schema of the *decrypted, decompressed* LibraryBackup.Snapshot v2 JSON.
+// Source of truth: Services/LibraryBackup.swift. These are transfer records,
+// not SwiftData models; no files, Keychain credentials, or database are opened.
+namespace lnreader.persistence
+
+@std.Json(deny_unknown_fields, rename_all: "camelCase")
+@derive(std.Json)
+pub struct Group {
+    name: str
+    order: i64
+    flags: i64
+}
+
+@std.Json(deny_unknown_fields, rename_all: "camelCase")
+@derive(std.Json)
+pub struct Part {
+    url: str
+    name: str
+    number: f64
+    order: i64
+    @std.Json(omit_empty) scanlator: Option<str>
+    @std.Json(omit_empty) uploaded: Option<f64>
+    @std.Json(omit_empty) fetched: Option<f64>
+    read: bool
+    bookmark: bool
+    progress: f64
+    page: i64
+    pages_left: i64
+    @std.Json(omit_empty) paragraph: Option<i64>
+    memo: str
+    @std.Json(omit_empty) last_read: Option<f64>
+    @std.Json(omit_empty) time_read: Option<f64>
+}
+
+@std.Json(deny_unknown_fields, rename_all: "camelCase")
+@derive(std.Json)
+pub struct Tracking {
+    sync_id: i64
+    remote_id: i64
+    @std.Json(omit_empty) library_id: Option<i64>
+    title: str
+    last_chapter: f64
+    total: i64
+    status: i64
+    score: f64
+    url: str
+    @std.Json(omit_empty) start: Option<f64>
+    @std.Json(omit_empty) finish: Option<f64>
+}
+
+@std.Json(deny_unknown_fields, rename_all: "camelCase")
+@derive(std.Json)
+pub struct Book {
+    source_key: str
+    url: str
+    kind: str
+    title: str
+    @std.Json(omit_empty) author: Option<str>
+    @std.Json(omit_empty) artist: Option<str>
+    @std.Json(omit_empty) summary: Option<str>
+    genres: Vec<str>
+    status: i64
+    @std.Json(omit_empty) thumbnail: Option<str>
+    in_library: bool
+    date_added: f64
+    @std.Json(omit_empty) last_update: Option<f64>
+    @std.Json(omit_empty) last_read_at: Option<f64>
+    viewer_flags: i64
+    strategy: i64
+    memo: str
+    @std.Json(omit_empty) custom_title: Option<str>
+    @std.Json(omit_empty) custom_author: Option<str>
+    @std.Json(omit_empty) custom_artist: Option<str>
+    @std.Json(omit_empty) custom_description: Option<str>
+    @std.Json(omit_empty) custom_thumbnail: Option<str>
+    categories: Vec<str>
+    chapters: Vec<Part>
+    tracks: Vec<Tracking>
+}
+
+@std.Json(deny_unknown_fields, rename_all: "camelCase")
+@derive(std.Json)
+pub struct Snapshot {
+    version: i64
+    created_at: f64
+    entries: Vec<Book>
+    categories: Vec<Group>
+    preferences: str
+    local_files: Map<str, str>
+}
+
+@derive(Copy, Eq)
+pub enum ArchiveError {
+    UnsupportedVersion
+    TooLarge
+    DuplicateIdentity
+    InvalidField
+    InvalidFilePath
+    NeedsHostIdentity
+}
+
+priv const SNAPSHOT_LIMIT: u64 = 268_435_456
+priv const TITLE_LIMIT: u64 = 100_000
+
+// Standalone test boundary. The integrated package uses lnreader.core.EntryKey.
+priv fn book_key(b: Book) -> lnreader.core.EntryKey {
+    lnreader.core.EntryKey { source: b.source_key.clone(), path: b.url.clone() }
+}
+
+priv fn finite_optional(n: Option<f64>) -> bool {
+    match n { .None => true, .Some(value) => value.is_finite() }
+}
+
+priv fn validate_books(books: Vec<Book>) fails { ArchiveError } {
+    if books.len() > TITLE_LIMIT { fail .TooLarge }
+    let titles = Set.new<lnreader.core.EntryKey>()
+    for book in books {
+        if !titles.insert(book_key(book)) { fail .DuplicateIdentity }
+        if (book.kind != "manga" && book.kind != "novel")
+            || book.status < 0 || book.status > 6 || book.strategy < 0 || book.strategy > 2
+            || !book.date_added.is_finite() || !finite_optional(book.last_update)
+            || !finite_optional(book.last_read_at) { fail .InvalidField }
+
+        let urls = Set.new<str>()
+        for part in book.chapters {
+            if !urls.insert_str_view(part.url) { fail .DuplicateIdentity }
+            if !part.number.is_finite() || !part.progress.is_finite() || part.progress < 0.0
+                || part.progress > 100.0 || part.page < 0 || part.pages_left < 0
+                || (part.paragraph ?? 0) < 0 || !finite_optional(part.uploaded)
+                || !finite_optional(part.fetched) || !finite_optional(part.last_read)
+                || !finite_optional(part.time_read) || (part.time_read ?? 0.0) < 0.0 {
+                fail .InvalidField
+            }
+        }
+        let trackers = Set.new<i64>()
+        for track in book.tracks {
+            // Swift restore matches per tracker service, not just its remote ID.
+            if !trackers.insert(track.sync_id) { fail .DuplicateIdentity }
+            if !track.last_chapter.is_finite() || !track.score.is_finite()
+                || !finite_optional(track.start) || !finite_optional(track.finish) { fail .InvalidField }
+        }
+    }
+}
+
+// A lexical file-name check only. The Apple host must check the final resolved
+// path, symlinks and existing files under its actual LocalNovels root.
+priv fn valid_file_path(path: str) -> bool {
+    if std.text.contains(path, "\\") || std.text.contains(path, "\0") { return false }
+    let pieces = std.text.split_views(path, "/")
+    if pieces.len() < 2 { return false }
+    for piece in pieces {
+        if piece == "" || piece == "." || piece == ".." { return false }
+    }
+    true
+}
+
+priv fn binary_length(encoded: str) -> u64 fails { ArchiveError } {
+    // Even direct typed callers cannot feed the decoder an unbounded blob.
+    if encoded.len() > std.enc.base64_encoded_len(SNAPSHOT_LIMIT, .Standard) { fail .TooLarge }
+    let bytes = try { std.enc.base64_decode_vec_with(encoded, .Standard, .Strict)? }
+        catch { std.Malformed { .. } => fail .InvalidField }
+    bytes.len()
+}
+
+pub fn validate_snapshot(snapshot: Snapshot) fails { ArchiveError } {
+    if snapshot.version != 2 { fail .UnsupportedVersion }
+    if !snapshot.created_at.is_finite() { fail .InvalidField }
+    validate_books(snapshot.entries)?
+    let names = Set.new<str>()
+    for category in snapshot.categories {
+        if !names.insert_str_view(category.name) { fail .DuplicateIdentity }
+    }
+    let preference_len = binary_length(snapshot.preferences)?
+    if preference_len == 0 { fail .InvalidField }
+    if preference_len > SNAPSHOT_LIMIT { fail .TooLarge }
+    let total = 0u64
+    snapshot.local_files.for_each { path, encoded =>
+        if !valid_file_path(path) { fail .InvalidFilePath }
+        let size = binary_length(encoded)?
+        if size > SNAPSHOT_LIMIT - total { fail .TooLarge }
+        total += size
+    }
+}
+
+// Reject duplicate JSON member names as well as duplicate logical identities.
+// A generic dictionary decoder might otherwise keep only one file's data.
+// The schema is at most five containers deep and plist/file bytes are base64.
+priv fn check_members(node: std.json.Cursor, depth: u64) fails { ArchiveError, std.json.Bad } {
+    if depth > 8 { fail .InvalidField }
+    let cursor = node
+    match cursor.kind()? {
+        .Object => {
+            let keys = Set.new<str>()
+            while cursor.next_field()? is .Some(field) {
+                let key = field.key_str()?
+                if !keys.insert(move key) { fail .DuplicateIdentity }
+                check_members(field.value, depth + 1)?
+            }
+        }
+        .Array => {
+            while cursor.next_elem()? is .Some(element) {
+                check_members(element, depth + 1)?
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn decode_snapshot_json(plaintext: [u8]) -> Snapshot fails { std.json.Bad, ArchiveError } {
+    if plaintext.len() > SNAPSHOT_LIMIT { fail .TooLarge }
+    check_members(std.json.Cursor.new(plaintext), 0)?
+    let result = std.json.decode_bytes<Snapshot>(plaintext)?
+    validate_snapshot(result)?
+    result
+}
+
+// Normalizes JSON spelling, not logical values. The host owns any outer
+// encryption/compression and must validate the preferences property list.
+pub fn encode_snapshot_json(snapshot: Snapshot) -> str fails { ArchiveError } {
+    validate_snapshot(snapshot)?
+    let encoded = std.json.encode(snapshot)
+    if encoded.len() > SNAPSHOT_LIMIT { fail .TooLarge }
+    encoded
+}

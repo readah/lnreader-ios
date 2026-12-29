@@ -1,0 +1,79 @@
+namespace lnreader.core
+
+priv fn book() -> EntryKey { EntryKey { source: "fixture", path: "/work" } }
+priv fn page(offset: u64, total: u64, move paths: Vec<str>) -> DirectoryPage {
+    DirectoryPage { entry: book(), total, offset, paths, revision: .Some("v") }
+}
+
+test "a native page must be bounded, unique, nonempty unless the directory is empty" {
+    assert page(0, 0, []).valid()
+    assert !page(1, 0, []).valid()
+    assert !page(0, 1, []).valid()
+    assert !page(0, 2, ["a", "a"]).valid()
+    assert !page(0, 2, ["a", ""]).valid()
+    assert !page(std.u64.MAX - 1, std.u64.MAX, ["a", "b"]).valid()
+    let paths: Vec<str> = []
+    for i in 0..501 { paths.push("p$i") }
+    assert !page(0, 1000, move paths).valid()
+}
+
+test "verified suffix needs an anchor, unique slots and a coherent two-page tail" {
+    let stored: Vec<StoredSlot> = []
+    let old_tail: Vec<str> = []
+    for i in 0..50 {
+        stored.push(StoredSlot { position: i, path: "p$i" })
+        old_tail.push("p$i")
+    }
+    let latest_only = page(50, 51, ["p50"])
+    assert observe_latest(book(), stored.view_of(), true, [latest_only.clone()]) == .Reconcile
+    assert observe_latest(book(), stored.view_of(), false, [latest_only.clone()]) == .Partial
+    let anchor = page(0, 51, move old_tail)
+    assert observe_latest(book(), stored.view_of(), true, [latest_only.clone(), anchor.clone()]) == .Appended(1)
+    assert observe_latest(book(), stored.view_of(), true, [page(48, 50, ["p48", "p49"])]) == .Unchanged
+    assert observe_latest(book(), stored.view_of(), true, [page(48, 49, ["p48"])]) == .Reconcile
+    assert observe_latest(book(), stored.view_of(), true, [page(48, 50, ["p49", "p48"])]) == .Reconcile
+    assert observe_latest(book(), stored.view_of(), true, [page(0, 51, ["p0"]), latest_only.clone()]) == .Reconcile
+    let other_work = EntryKey { source: "different", path: "/work" }
+    assert observe_latest(other_work, stored.view_of(), true, [latest_only.clone(), anchor.clone()]) == .Reconcile
+    let changed_revision = DirectoryPage { revision: .Some("changed"), ..latest_only }
+    assert observe_latest(book(), stored.view_of(), true, [anchor, changed_revision]) == .Reconcile
+    assert observe_latest(book(), [], true, [page(0, 0, [])]) == .Unchanged
+    assert observe_latest(book(), [], true, [page(0, 1, ["p0"])]) == .Reconcile
+}
+
+test "sparse changes never establish a full baseline or shift occupied positions" {
+    let sparse: Vec<StoredSlot> = [StoredSlot { position: 1, path: "a" }, StoredSlot { position: 3, path: "c" }]
+    assert observe_latest(book(), sparse.view_of(), false, [page(2, 4, ["b", "c"])]) == .Partial
+    assert observe_latest(book(), sparse.view_of(), true, [page(2, 4, ["b", "c"])]) == .Reconcile
+    assert observe_latest(book(), sparse.view_of(), false, [page(2, 4, ["a", "c"])]) == .Reconcile
+    assert observe_latest(book(), sparse.view_of(), false, [page(2, 4, ["b", "d"])]) == .Reconcile
+    let duplicate: Vec<StoredSlot> = [StoredSlot { position: 0, path: "a" }, StoredSlot { position: 1, path: "a" }]
+    assert observe_latest(book(), duplicate.view_of(), false, [page(0, 2, ["a", "b"])]) == .Reconcile
+}
+
+test "reader moves by exact absolute ordinal across a 50-row page and refuses sparse conflicts" {
+    let paths: Vec<str> = []
+    for i in 0..50 { paths.push("p$i") }
+    let p = page(0, 51, move paths)
+    assert reader_step(p, "p49", 1) == .Position(50)
+    assert reader_step(p, "p0", -1) == .End(0)
+    assert reader_step(p, "not here", 1) == .Stale
+    assert reader_step(p, "p0", 2) == .Stale
+    assert reader_step(page(50, 51, ["p50"]), "p50", 1) == .End(50)
+    let saved: Vec<StoredSlot> = [StoredSlot { position: 4, path: "a" }, StoredSlot { position: 6, path: "c" }]
+    assert saved_neighbor(saved.view_of(), "a", 4, 1) is .None
+    saved.push(StoredSlot { position: 5, path: "b" })
+    assert saved_neighbor(saved.view_of(), "a", 4, 1) == .Some("b")
+    saved.push(StoredSlot { position: 5, path: "conflict" })
+    assert saved_neighbor(saved.view_of(), "a", 4, 1) is .None
+    assert saved_neighbor(saved.view_of(), "a", std.u64.MAX, 1) is .None
+}
+
+test "saved sorting reverses ordinals but uses ascending URL tie break in both directions" {
+    let rows: Vec<StoredSlot> = [StoredSlot { position: 3, path: "/b" },
+        StoredSlot { position: 2, path: "/c" }, StoredSlot { position: 3, path: "/a" }]
+    order_saved_slots(mut rows, true)
+    assert rows[0].path == "/c" && rows[1].path == "/a" && rows[2].path == "/b"
+    order_saved_slots(mut rows, false)
+    assert rows[0].path == "/a" && rows[1].path == "/b" && rows[2].path == "/c"
+}

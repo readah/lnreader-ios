@@ -1,0 +1,117 @@
+namespace lnreader.sources
+
+/// A type is required for empty-title browse, but a title search can span
+/// multiple formats. Build the ordinary public website route, never send it.
+@derive(Copy, Eq) pub enum ComicType { All, Manga, OneShot, Manhua, OriginalEnglish, Doujinshi }
+@derive(Copy, Eq) pub enum Publication { Any, Publishing, Finished, OnHiatus, Discontinued }
+
+pub fn mangapill_search_path(query: str, page: u64, kind: ComicType, status: Publication) -> str fails { CatalogError } {
+    if page == 0 { fail .InvalidPage }
+    let title = trim_label(query)
+    let format = match kind {
+        .All => if title == "" { "manga" } else { "" },
+        .Manga => "manga", .OneShot => "one-shot", .Manhua => "manhua",
+        .OriginalEnglish => "oel", .Doujinshi => "doujinshi",
+    }
+    let state = match status {
+        .Any => "", .Publishing => "publishing", .Finished => "finished", .OnHiatus => "on hiatus", .Discontinued => "discontinued",
+    }
+    let path = "/search?q="
+    std.url.encode_component(mut path, title)
+    path.push("&type=${format}&status=")
+    std.url.encode_component(mut path, state)
+    path.push("&page=${page}")
+    path
+}
+
+/// The host's HTML parser resolves entities and extracts fields using the Swift
+/// adapter's selectors. Blood owns type exclusions, URL/ID validation, deduping,
+/// status interpretation, and next-page decisions. Input order is source order.
+pub struct MangaPillCard {
+    href: str
+    title: str
+    cover: Option<str> = .None
+    format: str = ""
+    status: str = ""
+    genres: Vec<str> = []
+}
+
+priv fn manga_path(raw: str) -> Option<str> {
+    let .Some(url) = site_url(raw, "https://mangapill.com/", "mangapill.com") else { return .None }
+    let parts = std.text.split_views(url.path, "/")
+    if parts.len() != 4 || parts[0] != "" || parts[1] != "manga" || parts[2] == "" || parts[3] == "" { return .None }
+    .Some(url.path.clone())
+}
+
+priv fn has_page_link(href: str, expected: u64) -> bool {
+    if !std.text.starts_with(href, "/search?") { return false }
+    let .Some(url) = site_url(href, "https://mangapill.com/", "mangapill.com") else { return false }
+    points_to_page(url.query, expected)
+}
+
+pub fn mangapill_page(page: u64, has_search_form: bool, cards: [MangaPillCard], links: [str]) -> EntriesPage fails { CatalogError } {
+    if page == 0 { fail .InvalidPage }
+    if !has_search_form { fail .MissingSearchForm }
+    let entries: Vec<CatalogEntry> = []
+    let seen = std.Set.new<str>()
+    for card in cards {
+        if card.format == "novel" || card.format == "manhwa" || trim_label(card.title) == "" { continue }
+        let .Some(path) = manga_path(card.href) else { continue }
+        if !seen.insert_str_view(path) { continue }
+        entries.push(CatalogEntry {
+            key: lnreader.core.EntryKey { source: "builtin:mangapill", path },
+            kind: .Manga, title: card.title.clone(), thumbnail: card.cover.clone(), genres: card.genres.clone(),
+            status: parse_status(card.status),
+        })
+    }
+    let has_next = false
+    if page != 18446744073709551615u64 {
+        for href in links { if has_page_link(href, page + 1) { has_next = true; break } }
+    }
+    EntriesPage { entries, has_next }
+}
+
+/// The recent-chapter shelf is *one* HTML page. Never tell the host to fetch
+/// imaginary following pages or paginate over the separate popular/search list.
+pub fn mangapill_latest_path(page: u64) -> Option<str> {
+    if page == 1 { .Some("/chapters") } else { .None }
+}
+
+pub fn mangapill_latest(cards: [MangaPillCard]) -> EntriesPage fails { CatalogError } {
+    let entries: Vec<CatalogEntry> = []
+    let seen = std.Set.new<str>()
+    for card in cards {
+        let .Some(path) = manga_path(card.href) else { continue }
+        if trim_label(card.title) == "" || card.cover is .None || !seen.insert_str_view(path) { continue }
+        entries.push(CatalogEntry { key: lnreader.core.EntryKey { source: "builtin:mangapill", path },
+            kind: .Manga, title: card.title.clone(), thumbnail: card.cover.clone() })
+    }
+    if entries.len() == 0 { fail .MalformedListing }
+    EntriesPage { entries, has_next: false }
+}
+
+pub struct MangaPillDetails {
+    title: str
+    format: str
+    status: str = ""
+    year: Option<str> = .None
+    summary: Option<str> = .None
+    cover: Option<str> = .None
+    genres: Vec<str> = []
+}
+
+pub fn mangapill_details(entry: CatalogEntry, fields: MangaPillDetails) -> CatalogEntry fails { CatalogError } {
+    if entry.key.source != "builtin:mangapill" || trim_label(fields.title) == "" ||
+       fields.format == "novel" || fields.format == "manhwa" { fail .InvalidEntry }
+    let .Some(path) = manga_path(entry.key.path) else { fail .InvalidEntry }
+    let paragraphs: Vec<str> = []
+    if fields.summary is .Some(s) && s != "" { paragraphs.push(s.clone()) }
+    if fields.year is .Some(year) && year != "" { paragraphs.push("Year: $year") }
+    paragraphs.push("Source: MangaPill")
+    let cover = if fields.cover is .Some(_) { fields.cover.clone() } else { entry.thumbnail.clone() }
+    CatalogEntry {
+        key: lnreader.core.EntryKey { source: "builtin:mangapill", path }, kind: .Manga, title: fields.title.clone(),
+        description: .Some(.Plain(std.text.join(paragraphs, "\n\n"))), genres: fields.genres.clone(),
+        thumbnail: cover, status: parse_status(fields.status),
+    }
+}

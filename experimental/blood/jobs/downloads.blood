@@ -1,0 +1,253 @@
+namespace lnreader.jobs
+
+/// Raw SwiftData state names are stable. Cancellation removes a pending job;
+/// it is not a sixth on-disk state and never means "delete a completed book".
+@derive(Copy, Eq) pub enum DownloadPhase { Queued, Downloading, Paused, Completed, Failed }
+
+pub fn DownloadPhase.from_raw(raw: str) -> Option<DownloadPhase> {
+    match raw {
+        "queued" => .Some(.Queued),
+        "downloading" => .Some(.Downloading),
+        "paused" => .Some(.Paused),
+        "completed" => .Some(.Completed),
+        "failed" => .Some(.Failed),
+        _ => .None,
+    }
+}
+
+pub fn DownloadPhase.raw(phase: DownloadPhase) -> str {
+    match phase {
+        .Queued => "queued", .Downloading => "downloading", .Paused => "paused",
+        .Completed => "completed", .Failed => "failed",
+    }
+}
+
+@derive(Copy, Eq) pub enum NetworkPath { Offline, WiFi, Other }
+@derive(Copy, Eq) pub enum Connection { Allowed, WaitForNetwork, WaitForWiFi }
+
+pub fn connection(path: NetworkPath, wifi_only: bool) -> Connection {
+    if path == NetworkPath.Offline { return .WaitForNetwork }
+    if wifi_only && path == NetworkPath.Other { return .WaitForWiFi }
+    .Allowed
+}
+
+@derive(Copy) pub struct ChapterFlags { local: bool = false, hidden: bool = false }
+@derive(Copy, Eq) pub enum EnqueueResult { Inserted, Requeued, Existing, Ineligible }
+@derive(Copy, Eq) pub enum TransferResult { Installed, Failed, Interrupted }
+
+/// Epoch: identity of this host worker session. Attempt: never reused within it.
+@derive(Copy, Eq) pub struct TransferID { epoch: u64, attempt: u64 }
+
+/// Bytes or pages, never a synthetic timer. Total is fixed for a measured attempt.
+@derive(Copy, Eq) pub struct Units { done: u64, total: u64 }
+
+@derive(Copy, Eq) pub struct DownloadProgress {
+    finished: u64
+    queued: u64
+    running: bool
+    measured: Option<Units>
+}
+
+/// A native serial executor drives this state and persists the existing queue order.
+/// It proposes the next key in that order, so retries and user reordering do not
+/// require a second, competing sort. This module never opens files or the network.
+pub struct DownloadQueue {
+    priv epoch: u64
+    priv attempt: u64 = 0
+    priv phases: Map<lnreader.core.ChapterKey, DownloadPhase>
+    priv worker: Option<lnreader.core.ChapterKey> = .None
+    priv stopping: bool = false
+    priv measured: Option<Units> = .None
+    priv queued: u64 = 0
+    priv terminal: u64 = 0
+}
+
+pub fn DownloadQueue.new(epoch: u64) -> DownloadQueue {
+    DownloadQueue { epoch, phases: Map.new() }
+}
+
+pub fn DownloadQueue.phase(queue: DownloadQueue, key: lnreader.core.ChapterKey) -> Option<DownloadPhase> {
+    queue.phases.get_cloned(key)
+}
+
+priv fn terminal_phase(phase: Option<DownloadPhase>) -> bool {
+    phase is .Some(.Failed) | .Some(.Completed)
+}
+
+priv fn DownloadQueue.set_phase(mut queue: DownloadQueue, key: lnreader.core.ChapterKey, next: Option<DownloadPhase>) {
+    let old = queue.phase(key)
+    if old == next { return }
+    if old is .Some(.Queued) { queue.queued -= 1 }
+    if next is .Some(.Queued) { queue.queued += 1 }
+    if terminal_phase(old) { queue.terminal -= 1 }
+    if terminal_phase(next) { queue.terminal += 1 }
+    if next is .Some(p) { queue.phases.insert(key.clone(), p) }
+    else { let _ = queue.phases.remove(key) }
+}
+
+pub struct StoredDownload { key: lnreader.core.ChapterKey, raw_phase: str, manifest_missing: bool }
+@derive(Copy, Eq) pub enum QueueRestoreError { UnknownPhase, DuplicateChapter }
+
+/// Startup hydration is an all-or-nothing constructor, not a late callback that
+/// could resurrect cancelled work. Never rewrite an unknown persisted state.
+pub fn DownloadQueue.from_stored(epoch: u64, rows: [StoredDownload]) -> Result<DownloadQueue, QueueRestoreError> {
+    let queue = DownloadQueue.new(epoch)
+    for row in rows {
+        if queue.phases.contains(row.key) { return .Err(.DuplicateChapter) }
+        let .Some(stored) = DownloadPhase.from_raw(row.raw_phase) else { return .Err(.UnknownPhase) }
+        let restored: DownloadPhase = match stored {
+            .Downloading => .Queued,
+            .Completed if row.manifest_missing => .Failed,
+            _ => stored,
+        }
+        queue.set_phase(row.key, .Some(restored))
+    }
+    .Ok(move queue)
+}
+
+pub fn DownloadQueue.enqueue(mut queue: DownloadQueue, key: lnreader.core.ChapterKey,
+                             flags: ChapterFlags) -> EnqueueResult {
+    if flags.local || flags.hidden { return .Ineligible }
+    let previous = queue.phase(key)
+    if previous is .None {
+        queue.set_phase(key, .Some(.Queued))
+        return .Inserted
+    }
+    if queue.retry(key, true) { return .Requeued }
+    .Existing
+}
+
+pub fn DownloadQueue.retry(mut queue: DownloadQueue, key: lnreader.core.ChapterKey, including_paused: bool) -> bool {
+    let phase = queue.phase(key)
+    if !(phase is .Some(.Failed)) && !(including_paused && phase is .Some(.Paused)) { return false }
+    queue.set_phase(key, .Some(.Queued))
+    true
+}
+
+pub fn DownloadQueue.claim(mut queue: DownloadQueue, key: lnreader.core.ChapterKey, path: Connection) -> Option<TransferID> {
+    if path != .Allowed || queue.worker is .Some(_) || queue.attempt == std.u64.MAX { return .None }
+    if !(queue.phase(key) is .Some(.Queued)) { return .None }
+    queue.attempt += 1
+    queue.worker = .Some(key.clone())
+    queue.stopping = false
+    queue.measured = .None
+    queue.set_phase(key, .Some(.Downloading))
+    .Some(TransferID { epoch: queue.epoch, attempt: queue.attempt })
+}
+
+priv fn DownloadQueue.owns(queue: DownloadQueue, id: TransferID) -> bool {
+    queue.worker is .Some(_) && id.epoch == queue.epoch && id.attempt == queue.attempt
+}
+
+/// Recheck on the same serial executor immediately before publishing staged files.
+pub fn DownloadQueue.may_install(queue: DownloadQueue, id: TransferID) -> bool {
+    queue.owns(id) && !queue.stopping
+}
+
+pub fn DownloadQueue.measure(mut queue: DownloadQueue, id: TransferID, units: Units) -> bool {
+    if !queue.may_install(id) || units.done == 0 || units.done > units.total { return false }
+    if queue.measured is .Some(old) {
+        if old.total != units.total || units.done < old.done { return false }
+    }
+    queue.measured = .Some(units)
+    true
+}
+
+priv fn DownloadQueue.stop_worker_for(mut queue: DownloadQueue, key: lnreader.core.ChapterKey) {
+    if queue.worker is .Some(active) {
+        if active == key { queue.stopping = true; queue.measured = .None }
+    }
+}
+
+pub fn DownloadQueue.pause(mut queue: DownloadQueue, key: lnreader.core.ChapterKey) -> bool {
+    if !(queue.phase(key) is .Some(.Queued) | .Some(.Downloading)) { return false }
+    queue.stop_worker_for(key)
+    queue.set_phase(key, .Some(.Paused))
+    true
+}
+
+/// Interruption (path loss, background expiration) is distinct from user pause.
+pub fn DownloadQueue.interrupt(mut queue: DownloadQueue, id: TransferID) -> bool {
+    if !queue.may_install(id) { return false }
+    let .Some(key) = queue.worker.clone() else { return false }
+    queue.stopping = true
+    queue.measured = .None
+    queue.set_phase(key, .Some(.Queued))
+    true
+}
+
+pub fn DownloadQueue.cancel(mut queue: DownloadQueue, key: lnreader.core.ChapterKey) -> bool {
+    let phase = queue.phase(key)
+    if phase is .None | .Some(.Completed) { return false }
+    queue.stop_worker_for(key)
+    queue.set_phase(key, .None)
+    true
+}
+
+/// Every worker must settle, including one we stopped. Only its lease may drain
+/// this slot. A late completion cannot resurrect a user-cancelled/paused row or
+/// overwrite a retry. Start a successor only after the former worker has drained.
+pub fn DownloadQueue.settle(mut queue: DownloadQueue, id: TransferID, result: TransferResult) -> bool {
+    if !queue.owns(id) { return false }
+    let .Some(key) = queue.worker.take() else { return false }
+    if !queue.stopping {
+        let phase: DownloadPhase = match result {
+            .Installed => DownloadPhase.Completed, .Failed => .Failed, .Interrupted => .Queued,
+        }
+        queue.set_phase(key, .Some(phase))
+    }
+    queue.stopping = false
+    queue.measured = .None
+    true
+}
+
+pub fn DownloadQueue.terminal_count(queue: DownloadQueue) -> u64 { queue.terminal }
+
+/// Terminal delta matches the Swift continuation (failures are finished attempts);
+/// queued/running exclude explicit pauses. Dismissing a notice never stops work.
+pub fn DownloadQueue.progress(queue: DownloadQueue, baseline_terminal: u64) -> DownloadProgress {
+    let finished = if queue.terminal > baseline_terminal { queue.terminal - baseline_terminal } else { 0u64 }
+    DownloadProgress { finished, queued: queue.queued, running: queue.worker is .Some(_) && !queue.stopping,
+                       measured: queue.measured }
+}
+
+pub struct ChapterTransfer { key: lnreader.core.ChapterKey, lease: TransferID }
+
+/// Cache only the native store's ordering, never eligibility. Enqueues, retries
+/// and reorders advance the host's order revision. Pauses/removals do not need a
+/// new fetch: eligibility is checked against the live queue before every claim.
+pub struct DownloadCursor {
+    priv revision: Option<u64> = .None
+    priv ordered: Vec<lnreader.core.ChapterKey> = []
+    priv index: u64 = 0
+}
+
+pub fn DownloadCursor.new() -> DownloadCursor { DownloadCursor {} }
+
+pub fn DownloadCursor.needs_order(cursor: DownloadCursor, revision: u64) -> bool {
+    cursor.revision != Option.Some(revision)
+}
+
+pub fn DownloadCursor.load(mut cursor: DownloadCursor, revision: u64, move ordered: Vec<lnreader.core.ChapterKey>) {
+    if cursor.needs_order(revision) {
+        cursor.revision = .Some(revision)
+        cursor.ordered = move ordered
+        cursor.index = 0
+    }
+}
+
+pub fn DownloadCursor.claim_next(mut cursor: DownloadCursor, mut queue: DownloadQueue,
+                                 revision: u64, path: Connection) -> Option<ChapterTransfer> {
+    if cursor.needs_order(revision) || path != .Allowed || queue.worker is .Some(_) { return .None }
+    while cursor.index < cursor.ordered.len() {
+        let key = cursor.ordered[cursor.index]
+        if queue.phase(key) is .Some(.Queued) {
+            let .Some(lease) = queue.claim(key, path) else { return .None }
+            // Stay on this position. After the worker drains, a finished row is
+            // skipped but an interrupted, requeued chapter is not lost.
+            return .Some(ChapterTransfer { key: key.clone(), lease })
+        }
+        cursor.index += 1
+    }
+    .None
+}

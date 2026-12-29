@@ -1,0 +1,79 @@
+namespace lnreader.integration
+
+// A synthetic, already-decrypted v2 snapshot. This contains no website content,
+// credentials or user data; all routes below are opaque fixture identifiers.
+priv const PRIOR_LIBRARY: str = r#"{
+  "version":2,"createdAt":100,"categories":[],"localFiles":{},
+  "preferences":"YnBsaXN0MDDRAQJdcmVhZGVyLnNhbXBsZQkICxkAAAAAAAABAQAAAAAAAAADAAAAAAAAAAAAAAAAAAAAGg==",
+  "entries":[{"sourceKey":"builtin:mangapill","url":"/manga/713/fixture","kind":"manga",
+    "title":"Fixture title","genres":[],"status":1,"inLibrary":true,"dateAdded":10,
+    "viewerFlags":0,"strategy":0,"memo":"","categories":[],"tracks":[],
+    "chapters":[{"url":"/chapter/fixture?group=A","name":"1","number":1,"order":0,
+      "scanlator":"A","read":false,"bookmark":true,"progress":62.5,"page":5,"pagesLeft":3,"memo":""}]}]
+}"#
+
+test "an offline library entry survives catalog refresh, queue relaunch, and exact chapter resume" {
+    let archive = lnreader.persistence.decode_snapshot_json(PRIOR_LIBRARY)?
+    let book = archive.entries[0]
+    let prior = book.chapters[0]
+
+    let cards: Vec<lnreader.sources.MangaPillCard> = [
+        lnreader.sources.MangaPillCard { href: "https://mangapill.com/manga/713/fixture", title: "Fixture title" }
+    ]
+    let catalog = lnreader.sources.mangapill_page(1, true, cards.view_of(), [])?
+    assert catalog.entries.len() == 1
+    let entry = catalog.entries[0].key
+    assert entry.source == book.source_key && entry.path == book.url
+
+    // A refresh returns newest-first, including a second release of chapter 1
+    // and a duplicate card for the same URL. Never collapse the two scanlators.
+    let provider: Vec<lnreader.core.SourceChapter> = [
+        lnreader.core.SourceChapter { path: "/chapter/fixture-2", name: "2", number: 2.0 },
+        lnreader.core.SourceChapter { path: "/chapter/fixture?group=B", name: "1", number: 1.0, scanlator: .Some("B") },
+        lnreader.core.SourceChapter { path: "/chapter/fixture?group=A", name: "1", number: 1.0, scanlator: .Some("A") },
+        lnreader.core.SourceChapter { path: "/chapter/fixture?group=A", name: "1", number: 1.0, scanlator: .Some("A") },
+    ]
+    let ordered = lnreader.core.normalize_chapters(provider.view_of())
+    assert ordered.len() == 3 && ordered[0].path == prior.url
+    let a = lnreader.core.key_for(entry, ordered[0])
+    let b = lnreader.core.key_for(entry, ordered[1])
+    assert a != b && a.entry == b.entry
+    let page = lnreader.core.DirectoryPage {
+        entry: entry.clone(), total: ordered.len(), offset: 0,
+        paths: [a.path.clone(), b.path.clone(), ordered[2].path.clone()]
+    }
+    assert page.valid()
+    assert lnreader.core.reader_step(page, a.path, 1) == lnreader.core.ReaderStep.Position(1)
+    let window = lnreader.core.chapter_window(ordered.len(), 0, false).get()?
+    assert window.start == 0 && window.end == 3
+
+    // No transfer happens here. The native host reports the synthetic install.
+    let queue = lnreader.jobs.DownloadQueue.new(7)
+    assert queue.enqueue(a, .{}) == lnreader.jobs.EnqueueResult.Inserted
+    assert queue.enqueue(b, .{}) == lnreader.jobs.EnqueueResult.Inserted
+    assert queue.enqueue(a, .{}) == lnreader.jobs.EnqueueResult.Existing
+    assert queue.claim(a, lnreader.jobs.connection(.Offline, false)) is .None
+    let token = queue.claim(a, lnreader.jobs.connection(.WiFi, true)).get()?
+    assert queue.settle(token, .Installed)
+    let persisted: Vec<lnreader.jobs.StoredDownload> = [
+        lnreader.jobs.StoredDownload { key: a.clone(), raw_phase: queue.phase(a).get()?.raw(), manifest_missing: false },
+        lnreader.jobs.StoredDownload { key: b.clone(), raw_phase: queue.phase(b).get()?.raw(), manifest_missing: false }
+    ]
+    let restarted = lnreader.jobs.DownloadQueue.from_stored(8, persisted.view_of()).ok().get()?
+    assert restarted.phase(a) is .Some(.Completed) && restarted.phase(b) is .Some(.Queued)
+
+    // Loading the snapshot after the simulated relaunch must retrieve the first
+    // group's exact bookmark/page rather than assigning it to the same-number peer.
+    let json = lnreader.persistence.encode_snapshot_json(archive)?
+    let reopened = lnreader.persistence.decode_snapshot_json(json)?
+    let restored = reopened.entries[0].chapters[0]
+    let rows: Vec<lnreader.core.ResumeRow> = []
+    for row in ordered {
+        rows.push(lnreader.core.ResumeRow {
+            path: row.path.clone(), unread: row.path != restored.url || !restored.read
+        })
+    }
+    let resume = lnreader.core.resume_position(rows.view_of(), .Some(restored.url.clone())).get()?
+    assert ordered[resume].path == a.path && ordered[resume].path != b.path
+    assert restored.bookmark && restored.progress == 62.5 && restored.page == 5
+}

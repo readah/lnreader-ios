@@ -1,0 +1,37 @@
+namespace lnreader.ui
+
+/// One main-thread Blood surface per scene. Native Metal, UIKit, Dynamic Type settings, document
+/// decoding and provider I/O stay outside this package. This is not an @export ABI or app entry.
+pub struct Mobile { model: Model, surface: ui.ios.Surface<Message> }
+
+pub fn Mobile.open() -> Mobile {
+    let s = Model {}
+    s.start()
+    Mobile { model: move s, surface: ui.ios.Surface.new<Message>(128u64, .Dark) }
+}
+
+pub fn Mobile.route(mut m: Mobile, ev: ui.engine.HostEvent) {
+    ui.ios.route_with(mut m.surface.window, mut m.model, ev, draw, on)
+}
+
+pub fn Mobile.frame(mut m: Mobile, handle: u64) needs { ui.WindowHost } {
+    m.surface.frame_with(m.model, handle, draw)
+    observe_viewport(mut m.model, mut m.surface.window)
+}
+
+pub fn Mobile.rows(mut m: Mobile, req: Request, move rows: Vec<Row>, next: Option<u64>) {
+    if req.screen == .Reader || m.model.feeds[req.screen.slot()].load != .Busy(req) { return }
+    let _ = m.model.finish_rows(req, move rows, next)
+    m.surface.window.invalidate()
+}
+
+pub fn Mobile.document(mut m: Mobile, req: Request, move body: Body) {
+    if m.model.reader != .Busy(req) { return }
+    let _ = m.model.finish_reader(req, move body)
+    m.surface.window.invalidate()
+}
+
+pub fn Mobile.failed(mut m: Mobile, req: Request) {
+    m.model.fail(req)
+    m.surface.window.invalidate()
+}

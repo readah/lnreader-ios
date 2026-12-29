@@ -1,0 +1,69 @@
+namespace lnreader.core
+
+/// Paths here are comparison keys, not request builders. For interoperability the Apple
+/// host canonical-composes Unicode for comparison only; it keeps original provider strings
+/// on the underlying records. Never strip query strings, decode escapes, or fold case.
+/// Structural identity avoids collisions even when a component contains "::".
+@derive(Eq, Hash)
+pub struct EntryKey { source: str, path: str }
+@derive(Eq, Hash)
+pub struct ChapterKey { entry: EntryKey, path: str }
+
+pub struct SourceChapter {
+    path: str
+    name: str
+    number: f64 = -1.0
+    scanlator: Option<str> = .None
+    /// Unix seconds, including the fractional part of Foundation.Date.
+    uploaded: Option<f64> = .None
+}
+
+pub fn key_for(entry: EntryKey, row: SourceChapter) -> ChapterKey {
+    ChapterKey { entry: entry.clone(), path: row.path.clone() }
+}
+
+/// Normalize only one-shot source lists. Native paged directories already have absolute
+/// ordinals. Never sort by number/date: specials and different scanlations have positions.
+pub fn normalized_indices(rows: [SourceChapter]) -> Vec<u64> {
+    let number_up: u64 = 0
+    let number_down: u64 = 0
+    let date_up: u64 = 0
+    let date_down: u64 = 0
+    let last_number: Option<f64> = .None
+    let last_date: Option<f64> = .None
+    for row in rows {
+        if row.number >= 0.0 {
+            if last_number is .Some(previous) {
+                if row.number > previous { number_up += 1 }
+                if row.number < previous { number_down += 1 }
+            }
+            last_number = .Some(row.number)
+        }
+        if row.uploaded is .Some(date) {
+            if last_date is .Some(previous) {
+                if date > previous { date_up += 1 }
+                if date < previous { date_down += 1 }
+            }
+            last_date = .Some(date)
+        }
+    }
+    let reverse = if number_up == number_down { date_down > date_up } else { number_down > number_up }
+    let seen: Set<str> = []
+    let normalized: Vec<u64> = []
+    for i in 0..rows.len() {
+        let index = if reverse { rows.len() - 1 - i } else { i }
+        let row = rows[index]
+        if row.path != "" && seen.insert(row.path.clone()) {
+            normalized.push(index)
+        }
+    }
+    normalized
+}
+
+/// Native callers can take the rows; C/Swift callers instead apply the index permutation
+/// to their own original records, preserving unmodified provider paths and metadata.
+pub fn normalize_chapters(rows: [SourceChapter]) -> Vec<SourceChapter> {
+    let result: Vec<SourceChapter> = []
+    for index in normalized_indices(rows) { result.push(rows[index].clone()) }
+    result
+}

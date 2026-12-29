@@ -1,0 +1,179 @@
+namespace lnreader.persistence
+
+test "restore uses source plus entry URL; scanlators and legacy source keys survive" {
+    let saved = decode_snapshot_json(V2)?
+    for source in ["builtin:readnovelfull", "builtin:mangaread", "builtin:mangapill",
+                   "builtin:mangakatana", "mihon:4709139914729853090", "local"] {
+        let next = saved.entries[0].clone()
+        next.source_key = source.clone()
+        saved.entries.push(move next)
+    }
+    let first = plan_restore(Vec.new<Book>(), Vec.new<Group>(), saved, .FullArchive)?
+    assert first.entries.len() == 7 && first.added_titles == 7 && first.added_chapters == 14
+    let again = plan_restore(first.entries, first.categories, saved, .FullArchive)?
+    assert again.added_titles == 0 && again.added_chapters == 0 && again.matched_titles == 7
+    assert again.entries[0].chapters[0].url == "/example/ch101-A"
+    assert again.entries[0].chapters[1].url == "/example/ch101-B"
+    assert again.entries[0].chapters[0].number == again.entries[0].chapters[1].number
+    assert again.entries[0].chapters[1].order == 3955
+    assert again.entries[4].source_key == "builtin:mangakatana"
+    assert again.entries[5].source_key == "mihon:4709139914729853090"
+    assert again.entries[6].source_key == "local"
+}
+
+test "additive backup merge retains local metadata, coupled reading position and membership" {
+    let saved = decode_snapshot_json(V2)?
+    let local = saved.entries.clone()
+    local[0].title = "Keep local title"
+    local[0].in_library = false
+    local[0].last_update = .Some(1000.0)
+    local[0].last_read_at = .Some(930.0)
+    local[0].chapters[0].progress = 82.0
+    local[0].chapters[0].paragraph = .Some(19)
+    local[0].chapters[0].read = true
+    local[0].chapters[0].bookmark = false
+    local[0].chapters[0].page = 5
+    local[0].chapters[0].pages_left = 4
+    local[0].chapters[0].last_read = .Some(755.0)
+    local[0].chapters[0].time_read = .Some(28.3)
+    local[0].chapters[0].memo = "mine"
+    local[0].tracks[0].last_chapter = 15.5
+    local[0].categories.push("Local")
+    let local_groups = saved.categories.clone()
+    local_groups[0].flags = 42
+    local_groups.push(Group { name: "Local", order: 1, flags: 0 })
+
+    let restored = plan_restore(local, local_groups, saved, .PartialSelection)?
+    let book = restored.entries[0]
+    let part = book.chapters[0]
+    assert restored.added_chapters == 0 && restored.matched_titles == 1
+    assert restored.categories.len() == 2 && restored.categories[0].flags == 42
+    assert book.categories.len() == 2 && book.in_library && book.title == "Keep local title"
+    assert book.last_update is .Some(n) && n == 1000.0
+    assert book.last_read_at is .Some(n) && n == 930.0
+    assert part.read && part.bookmark && part.memo == "mine"
+    assert part.progress == 82.0 && part.paragraph is .Some(p) && p == 19
+    assert part.page == 5 && part.pages_left == 4
+    assert part.last_read is .Some(n) && n == 802.25
+    assert part.time_read is .Some(n) && n == 28.3
+    assert book.tracks[0].last_chapter == 15.5
+    assert !local[0].in_library && !local[0].chapters[0].bookmark
+}
+
+test "incoming progress and page carry only their own cursor pair" {
+    let saved = decode_snapshot_json(V2)?
+    saved.entries[0].chapters[0].page = 13
+    saved.entries[0].chapters[0].pages_left = 8
+    let local = saved.entries.clone()
+    local[0].chapters[0].progress = 30.0
+    local[0].chapters[0].paragraph = .Some(4)
+    local[0].chapters[0].page = 4
+    local[0].chapters[0].pages_left = 17
+    // On an equal position with different cursor metadata the existing cursor wins.
+    saved.entries[0].chapters[1].pages_left = 99
+    saved.entries[0].chapters[1].paragraph = .Some(99)
+    let plan = plan_restore(local, saved.categories, saved, .FullArchive)?
+    let a = plan.entries[0].chapters[0]
+    let b = plan.entries[0].chapters[1]
+    assert a.progress == 62.5 && a.paragraph is .Some(p) && p == 13
+    assert a.page == 13 && a.pages_left == 8
+    assert b.pages_left == 15 && b.paragraph is .Some(p) && p == 0
+}
+
+test "partial selections cannot certify a new or mixed directory and never prune missing rows" {
+    let saved = decode_snapshot_json(V2)?
+    saved.entries[0].last_update = .Some(1500.0)
+    let fresh = plan_restore(Vec.new<Book>(), Vec.new<Group>(), saved, .FullArchive)?
+    assert fresh.entries[0].last_update is .Some(n) && n == 1500.0
+    let partial = plan_restore(Vec.new<Book>(), Vec.new<Group>(), saved, .PartialSelection)?
+    assert partial.entries[0].last_update is .None
+
+    let local = saved.entries.clone()
+    local[0].chapters[0].url = "/not-in-incoming"
+    local[0].chapters[0].bookmark = true
+    let restored = plan_restore(local, saved.categories, saved, .FullArchive)?
+    assert restored.entries[0].last_update is .None
+    assert restored.added_chapters == 1 && restored.entries[0].chapters.len() == 3
+    assert restored.entries[0].chapters[0].url == "/not-in-incoming" && restored.entries[0].chapters[0].bookmark
+    assert restored.entries[0].chapters[2].url == "/example/ch101-A"
+    let empty = saved.clone()
+    empty.entries.clear()
+    let empty_restore = plan_restore(restored.entries, restored.categories, empty, .FullArchive)?
+    assert empty_restore.entries.len() == 1 && empty_restore.entries[0].chapters.len() == 3
+    assert empty_restore.entries[0].last_update is .None
+}
+
+test "collision discovered late aborts the entire pure plan and leaves inputs unchanged" {
+    let saved = decode_snapshot_json(V2)?
+    let local = saved.entries.clone()
+    local[0].in_library = false
+    local[0].chapters[0].bookmark = false
+    // Same tracker service, but not the same tracker entry: never apply its progress.
+    saved.entries[0].tracks[0].remote_id = 19
+    let refused = try {
+        plan_restore(local, saved.categories, saved, .FullArchive)?; false
+    } catch { ArchiveError.InvalidField => true, _ => ? }
+    assert refused
+    assert !local[0].in_library && !local[0].chapters[0].bookmark
+    assert local[0].tracks[0].remote_id == 9_223_372_036_854_775_806i64
+}
+
+test "duplicate book in an archive is refused, not last writer wins" {
+    let saved = decode_snapshot_json(V2)?
+    let duplicate = saved.entries[0].clone()
+    saved.entries.push(move duplicate)
+    let refused = try {
+        plan_restore(Vec.new<Book>(), Vec.new<Group>(), saved, .FullArchive)?; false
+    } catch { ArchiveError.DuplicateIdentity => true, _ => ? }
+    assert refused
+}
+
+test "Unicode identity delegates to the Swift host without rewriting the original path" {
+    let saved = decode_snapshot_json(V2)?
+    saved.entries[0].url = "/café"
+    let out = encode_snapshot_json(saved)?
+    let round = decode_snapshot_json(out)?
+    assert round.entries[0].url == "/café"
+    let refused = try {
+        plan_restore(Vec.new<Book>(), Vec.new<Group>(), saved, .FullArchive)?; false
+    } catch { ArchiveError.NeedsHostIdentity => true, _ => ? }
+    assert refused
+}
+
+test "dangling category and repeated tracker service do not silently lose state" {
+    let saved = decode_snapshot_json(V2)?
+    saved.categories.clear()
+    let missing_group = try {
+        plan_restore(Vec.new<Book>(), Vec.new<Group>(), saved, .FullArchive)?; false
+    } catch { ArchiveError.InvalidField => true, _ => ? }
+    assert missing_group
+    let duplicate = saved.entries[0].tracks[0].clone()
+    saved.entries[0].tracks.push(move duplicate)
+    let repeated = try {
+        encode_snapshot_json(saved)?; false
+    } catch { ArchiveError.DuplicateIdentity => true, _ => ? }
+    assert repeated
+}
+
+test "missing recovered cursor cannot erase a known paragraph; an equal-position cursor fills a gap" {
+    let saved = decode_snapshot_json(V2)?
+    let local = saved.entries.clone()
+    local[0].chapters[0].progress = 10.0
+    local[0].chapters[0].paragraph = .Some(4)
+    local[0].chapters[1].paragraph = .None
+    saved.entries[0].chapters[0].paragraph = .None
+    let plan = plan_restore(local, saved.categories, saved, .PartialSelection)?
+    assert plan.entries[0].chapters[0].progress == 62.5
+    assert plan.entries[0].chapters[0].paragraph is .Some(n) && n == 4
+    assert plan.entries[0].chapters[1].paragraph is .Some(n) && n == 0
+}
+
+test "a matching URL cannot mix manga pages with a different content kind" {
+    let saved = decode_snapshot_json(V2)?
+    let local = saved.entries.clone()
+    saved.entries[0].kind = "manga"
+    let refused = try {
+        plan_restore(local, saved.categories, saved, .FullArchive)?; false
+    } catch { ArchiveError.InvalidField => true, _ => ? }
+    assert refused
+}

@@ -1,0 +1,208 @@
+namespace lnreader.ui
+
+const ROW_HEIGHT: f32 = 56.0
+const OVERSCAN: u64 = 3
+
+/// Leave 44 points for every physical/semantic control. The host constrains this surface to the
+/// safe area; status is an ordinary layout row above the tabs, never an overlay over controls.
+fn button(mut v: ui.View<Message>, key: str, label: str, msg: Message) {
+    let style = v.style(ui.Style { color: .Some(ui.Theme.dark().text), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    v.button_box(key, label, .Fill, .Fixed(44.0), style, msg)
+}
+
+fn heading(mut v: ui.View<Message>, label: str) {
+    let st = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
+    v.text_box("title", label, .Fill, .Hug, st)
+    v.describe_heading()
+}
+
+fn status(mut v: ui.View<Message>, label: str) {
+    v.text_box("status", label, .Fill, .Hug, ui.StyleId.none())
+    v.describe_live_polite()
+}
+
+fn load_status(mut v: ui.View<Message>, load: Load) {
+    match load {
+        .Busy(r) => status(mut v, match r.operation {
+            .First => if r.screen == .Chapters { "Loading chapters…" } else { "Loading titles…" }
+            .Append => "Loading more…"
+            .Refresh => "Checking for updates…"
+            .RefetchAll => "Rechecking all chapters…"
+            .Read => "Loading chapter…"
+        })
+        .Failed(r) => {
+            status(mut v, if r.operation == .Append { "Couldn’t load more. Your list is still here." }
+                else if r.screen == .Reader { "Couldn’t load this chapter." }
+                else { "Couldn’t update the list." })
+            button(mut v, "retry", "Retry", .Retry)
+        }
+        _ => ()
+    }
+}
+
+fn list_key(s: Model) -> str {
+    match s.screen {
+        .Library => "library-rows"
+        .Sources => "source-rows"
+        .Catalog => "catalog-${selected(s.source)}"
+        .Chapters => "chapters-${selected(s.entry)}"
+        .Reader => "reader"
+    }
+}
+
+fn bounds(n: u64, offset: f32, height: f32) -> (u64, u64) {
+    let top = std.num.min(n, (offset / ROW_HEIGHT).to_u64())
+    let bottom = std.num.min(n, ((offset + height) / ROW_HEIGHT).to_u64() + 1)
+    (top.saturating_sub(OVERSCAN), std.num.min(n, bottom.saturating_add(OVERSCAN)))
+}
+
+fn feed_view(s: Model, feed: Feed, mut v: ui.View<Message>) {
+    if feed.rows.is_empty() && feed.load == .Ready {
+        status(mut v, match s.screen {
+            .Library => "Your library is empty. Find a title in Sources."
+            .Sources => "No sources are enabled."
+            .Catalog => "No titles in this catalog."
+            _ => "This entry has no chapters."
+        })
+    }
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD), color: .Some(ui.Theme.dark().text)
+    })
+    let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let cover = v.style(ui.Style { bg: .Some(ui.Theme.dark().surface), radius: 4.0 })
+    let (first, end) = bounds(feed.rows.len(), feed.offset, feed.viewport)
+    v.scroll(list_key(s), ui.Box { h: .Fill }) { mut v =>
+        if first > 0 { v.spacer("before", .Fill, .Fixed(first.to_f32() * ROW_HEIGHT)) }
+        for i in first..end {
+            let row = feed.rows[i]
+            let label = if row.subtitle.is_empty() { row.title.clone() } else { "${row.title} · ${row.subtitle}" }
+            if s.screen == .Chapters {
+                v.button_box("row-${row.handle}", label, .Fill, .Fixed(ROW_HEIGHT), style, .Open(s.screen, row.handle))
+            } else {
+                // One full-card action. Neither the art nor the label is a separate hit target.
+                v.row("row-${row.handle}", ui.Box { h: .Fixed(ROW_HEIGHT), gap: 12.0, align: .Center }) { mut v =>
+                    v.row("cover", ui.Box { w: .Fixed(34.0), h: .Fixed(46.0), align: .Center, justify: .Center, style: cover }) { mut v =>
+                        if row.cover is .Some(a) {
+                            let scale = std.f32.min(34.0 / a.width.to_f32(), 46.0 / a.height.to_f32())
+                            v.image("art", ui.Size.new(a.width.to_f32() * scale, a.height.to_f32() * scale), a.image)
+                            v.decorative()
+                        }
+                    }
+                    v.decorative()
+                    v.col("labels", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text_box("name", row.title, .Fill, .Hug, style)
+                        if !row.subtitle.is_empty() { v.text_box("subtitle", row.subtitle, .Fill, .Hug, muted) }
+                    }
+                    v.decorative()
+                }
+                v.on_click(.Open(s.screen, row.handle))
+                v.describe_label(label)
+            }
+        }
+        if end < feed.rows.len() {
+            v.spacer("after", .Fill, .Fixed((feed.rows.len() - end).to_f32() * ROW_HEIGHT))
+        }
+    }
+    load_status(mut v, feed.load)
+}
+
+fn reader_view(s: Model, mut v: ui.View<Message>) {
+    if s.chapter is .Some(c) { heading(mut v, c.title) }
+    load_status(mut v, s.reader)
+    if s.body is .Some(.Text(paragraphs)) {
+        if paragraphs.is_empty() { status(mut v, "This chapter has no text."); return }
+        let text = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_REGULAR) })
+        v.scroll("passage-${selected(s.chapter)}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+            for i in 0..paragraphs.len() {
+                v.text_box("paragraph-${i}", paragraphs[i], .Fill, .Hug, text)
+            }
+        }
+    } else if s.body is .Some(.Manga { total, image }) {
+        if total == 0 { status(mut v, "This chapter has no pages."); return }
+        let width = std.f32.max(1.0, v.width() - 32.0)
+        if image is .Some(page) {
+            v.scroll("manga-${selected(s.chapter)}-${s.shown_page}", ui.Box { h: .Fill }) { mut v =>
+                v.image("page", ui.Size.new(width, width * page.height.to_f32() / page.width.to_f32()), page.image)
+                v.describe_image("Page ${s.shown_page + 1} of ${total}")
+            }
+        }
+        if s.reader == .Ready {
+            v.row("page-actions", ui.Box { gap: 8.0 }) { mut v =>
+                if s.shown_page > 0 { button(mut v, "previous", "Previous page", .Page(false)) }
+                if s.shown_page < total - 1 { button(mut v, "next", "Next page", .Page(true)) }
+            }
+        }
+    }
+}
+
+pub fn draw(s: Model, mut v: ui.View<Message>) {
+    let base = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), pad: ui.Insets.all(16.0) })
+    v.col("lnreader", ui.Box { h: .Fill, gap: 8.0, style: base }) { mut v =>
+        if s.screen == .Reader || s.screen == .Chapters || s.screen == .Catalog {
+            let back = if s.screen == .Reader { "Back to chapters" }
+                else if s.screen == .Catalog { "Back to Sources" }
+                else if s.origin == .Catalog { "Back to catalog" } else { "Back to Library" }
+            button(mut v, "back", back, .Back)
+        }
+        if s.screen == .Reader {
+            reader_view(s, mut v)
+        } else {
+            match s.screen {
+                .Library => heading(mut v, "Library")
+                .Sources => heading(mut v, "Sources")
+                .Catalog => { if s.source is .Some(source) { heading(mut v, source.title) } }
+                .Chapters => {
+                    if s.entry is .Some(e) {
+                        heading(mut v, e.title)
+                        if !e.subtitle.is_empty() { v.text("source", e.subtitle, ui.StyleId.none()) }
+                    }
+                    v.text("section", "Chapters", ui.StyleId.none())
+                    v.describe_heading()
+                }
+                .Reader => ()
+            }
+            // Do not show enabled actions that would be silently ignored while a request runs.
+            if !(current_load(s) is .Busy(_)) {
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    button(mut v, "refresh", "Refresh", .Refresh)
+                    if s.screen == .Chapters { button(mut v, "refetch", "Refetch all chapters", .RefetchAll) }
+                }
+            }
+            feed_view(s, s.feeds[s.screen.slot()], mut v)
+            if s.screen != .Chapters {
+                v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
+                    button(mut v, "library", "Library", .Library)
+                    if s.screen == .Library { v.describe(ui.SELECTED, "") }
+                    button(mut v, "sources", "Sources", .Sources)
+                    if s.screen == .Catalog || s.screen == .Sources { v.describe(ui.SELECTED, "") }
+                }
+            }
+        }
+    }
+}
+
+pub fn on(mut s: Model, move msg: Message, move cmds: ui.Cmds<Message>) -> ui.Cmds<Message> {
+    s.act(msg)
+    move cmds
+}
+
+/// Call after committing a presented frame. The scroll offset comes from the actual retained
+/// scroll node; the view never fetches from draw. Rebuild only for a changed realized range
+/// or a newly issued effect. Native scroll routing remains in Blood's iOS surface.
+pub fn observe_viewport(mut s: Model, mut scene: ui.Scene<Message>) {
+    if s.screen == .Reader { return }
+    let id = ui.key("lnreader").child(list_key(s))
+    let .Some(range) = scene.scroll_range_of(id) else { return }
+    let offset = std.f32.clamp(scene.scroll_of(id), 0.0, range.most)
+    let slot = s.screen.slot()
+    let count = s.feeds[slot].rows.len()
+    let old = bounds(count, s.feeds[slot].offset, s.feeds[slot].viewport)
+    s.feeds[slot].offset = offset
+    s.feeds[slot].viewport = range.height
+    if old != bounds(count, offset, range.height) { scene.invalidate() }
+    if count > 0 && range.most - offset <= 2.0 * ROW_HEIGHT
+        && s.feeds[slot].load == .Ready && s.feeds[slot].next is .Some(_) {
+        request(mut s, .Append)
+        scene.invalidate()
+    }
+}

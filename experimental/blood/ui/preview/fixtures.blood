@@ -1,0 +1,62 @@
+namespace lnreader.preview
+
+const FIRST_BOOK: u64 = 11
+const SECOND_BOOK: u64 = 12
+const SOURCE: u64 = 91
+const CHAPTERS: u64 = 120
+const NATIVE_PAGE: u64 = 50
+
+fn shelf() -> Vec<lnreader.ui.Row> {
+    [
+        lnreader.ui.Row { handle: FIRST_BOOK, title: "Paper Lanterns", subtitle: "Preview novel" }
+        lnreader.ui.Row { handle: SECOND_BOOK, title: "The Clockmaker’s Index", subtitle: "Preview novel" }
+    ]
+}
+
+fn valid_book(id: u64) -> bool { id == FIRST_BOOK || id == SECOND_BOOK }
+fn chapter_id(book: u64, ordinal: u64) -> u64 { book * 1000 + ordinal }
+
+/// Entirely original local fixtures; no network, persistence or real provider inputs.
+fn fulfill(mut m: lnreader.ui.Mobile, r: lnreader.ui.Request, restored_ordinal: u64) {
+    match r.screen {
+        .Library => m.rows(r, shelf(), .None)
+        .Sources => m.rows(r, [lnreader.ui.Row { handle: SOURCE, title: "Sample Reading Room", subtitle: "Local preview" }], .None)
+        .Catalog => {
+            if r.source != SOURCE { m.failed(r); return }
+            m.rows(r, shelf(), .None)
+        }
+        .Chapters => {
+            if !valid_book(r.entry) { m.failed(r); return }
+            let first = r.cursor ?? 1u64
+            if first == 0 || first > CHAPTERS { m.failed(r); return }
+            let end = if r.operation == .RefetchAll || r.operation == .Refresh {
+                // This source is local: reconciliation returns its entire 120-row projection.
+                CHAPTERS
+            } else {
+                std.num.min(CHAPTERS, std.num.max(first + NATIVE_PAGE - 1, restored_ordinal))
+            }
+            let rows: Vec<lnreader.ui.Row> = []
+            for n in first..end + 1 {
+                rows.push(lnreader.ui.Row { handle: chapter_id(r.entry, n), title: "Chapter ${n}" })
+            }
+            let next: Option<u64> = if end < CHAPTERS { .Some(end + 1) } else { .None }
+            m.rows(r, move rows, next)
+        }
+        .Reader => {
+            if !valid_book(r.entry) || r.chapter <= chapter_id(r.entry, 0) || r.chapter > chapter_id(r.entry, CHAPTERS) {
+                m.failed(r); return
+            }
+            let ordinal = r.chapter - chapter_id(r.entry, 0)
+            m.document(r, .Text([
+                "Chapter ${ordinal} of the local preview."
+                "At the river gate, Lio lifted the lantern just high enough to count the ripples. Four circles, then a fifth. Someone on the far bank was counting back."
+                "These short, original paragraphs are fixture text, not a downloaded chapter."
+            ]))
+        }
+    }
+}
+
+fn pump(mut m: lnreader.ui.Mobile, through: u64 = 0) {
+    let pending = m.model.take_requests()
+    for r in pending { fulfill(mut m, r, through) }
+}

@@ -1,0 +1,10 @@
+/// A synthetic, stand-alone UIKit preview. Never link this fixture driver into the shipping app.
+Package {
+    name: "lnreader.preview"
+    caps: []
+    deps: [
+        Dep { name: "lnreader.ui" },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+    ffi: Ffi { symbols: ["blood_ios_open", "blood_ios_close", "blood_ios_event", "blood_ios_snapshot"] }
+}

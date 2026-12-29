@@ -1,0 +1,11 @@
+namespace lnreader.persistence
+
+test "read-only archive inspector counts full fixture and rejects bad input without changing output" {
+    let counts = ArchiveCounts { entries: 99, chapters: 99, categories: 99, files: 99 }
+    assert inspect_snapshot_json(V2, mut counts) == 0
+    assert counts == ArchiveCounts { entries: 1, chapters: 2, categories: 1, files: 1 }
+    let expected = counts
+    let unsupported = std.text.replace(V2, r#""version":2"#, r#""version":9"#)
+    assert inspect_snapshot_json(unsupported, mut counts) == 4 && counts == expected
+    assert inspect_snapshot_json("LNRB", mut counts) == 1 && counts == expected
+}

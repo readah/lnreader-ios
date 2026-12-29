@@ -1,0 +1,19 @@
+namespace lnreader.preview
+
+test "versioned preview snapshot restores deep reader and its originating catalog without network" {
+    let saved: [u8; 9] = [76, 78, 82, 85, 1, 4, 1, 12, 117]
+    let .Some(m) = restore(saved) else { assert false; return }
+    assert m.model.screen == .Reader && m.model.origin == .Catalog && record(m.model) == saved
+    assert m.model.body is .Some(.Text(p)) && p[0].contains("117")
+    m.model.act(.Back)
+    assert m.model.screen == .Chapters && m.model.feeds[2].rows.len() == 117
+    m.model.act(.Back)
+    assert m.model.screen == .Catalog && m.model.source is .Some(source) && source.handle == SOURCE
+}
+
+test "foreign snapshots, unknown versions and forged preview routes are rejected" {
+    assert restore([1u8, 2u8, 3u8]) is .None
+    assert restore([76u8, 78, 82, 85, 2, 0, 0, 0, 0]) is .None
+    assert restore([76u8, 78, 82, 85, 1, 0, 0, 12, 0]) is .None
+    assert restore([76u8, 78, 82, 85, 1, 4, 0, 11, 121]) is .None
+}

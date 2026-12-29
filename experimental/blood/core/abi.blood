@@ -1,0 +1,70 @@
+namespace lnreader.core
+
+// Host status: 0 = success, 1 = malformed input, 2 = boundary/no result.
+// The generated header is authoritative; immediately read blood_last_trap_code() after each call.
+// Caller-owned out values remain unchanged on semantic failure.
+@export("lnr_blood_abi_version")
+pub fn abi_version() -> u32 { 1u32 }
+
+@export("lnr_blood_chapter_window")
+pub fn abi_chapter_window(total: u64, position: u64, newest_first: u8, mut out: FeedSpan) -> u32 {
+    if newest_first > 1 { return 1 }
+    let .Some(value) = chapter_window(total, position, newest_first == 1) else { return 1 }
+    out = value
+    0
+}
+
+@export("lnr_blood_feed_include")
+pub fn abi_feed_include(span: FeedSpan, page: FeedSpan, mut out: FeedSpan) -> u32 {
+    let .Some(value) = span.including(page) else { return 1 }
+    out = value
+    0
+}
+
+@export("lnr_blood_feed_resize")
+pub fn abi_feed_resize(span: FeedSpan, total: u64, mut out: FeedSpan) -> u32 {
+    let .Some(value) = span.resized(total) else { return 1 }
+    out = value
+    0
+}
+
+@export("lnr_blood_feed_next")
+pub fn abi_feed_next(span: FeedSpan, ascending: u8, mut out: u64) -> u32 {
+    if ascending > 1 || !span.valid() { return 1 }
+    let .Some(value) = span.next_position(ascending == 1) else { return 2 }
+    out = value
+    0
+}
+
+/// One input row. [start, start + length) indexes the borrowed UTF-8 identity-key blob.
+/// A missing numeric label uses -1.0. has_upload is 0/1; uploaded uses Unix seconds.
+@repr(C) @derive(Copy)
+pub struct OrderRow {
+    start: u64
+    length: u64
+    number: f64
+    uploaded: f64
+    has_upload: u8
+}
+
+/// Return original record indices rather than rewriting opaque provider strings. On status
+/// 3 only 'needed' is written; allocate that many indices and repeat. Invalid offsets,
+/// malformed UTF-8 or invalid tags return 1 without modifying either output.
+@export("lnr_blood_normalize_chapters")
+pub fn abi_normalize_chapters(keys: [u8], rows: [OrderRow], mut out: [u64], mut needed: u64) -> u32 {
+    let chapters: Vec<SourceChapter> = []
+    for row in rows {
+        if row.has_upload > 1 || row.start > keys.len() || row.length > keys.len() - row.start { return 1 }
+        let path = std.text.from_utf8_slice(keys[row.start..row.start + row.length]) catch { std.Malformed { .. } => return 1 }
+        let uploaded: Option<f64> = if row.has_upload == 1 { .Some(row.uploaded) } else { .None }
+        chapters.push(SourceChapter { path, name: "", number: row.number, uploaded })
+    }
+    let order = normalized_indices(chapters.view_of())
+    if order.len() > out.len() {
+        needed = order.len()
+        return 3
+    }
+    for i in 0..order.len() { out[i] = order[i] }
+    needed = order.len()
+    0
+}

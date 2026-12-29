@@ -1,0 +1,119 @@
+namespace lnreader.jobs
+
+priv fn review_fixture() -> UploadReview {
+    UploadReview { backend: "https://sync.invalid", account: "device-account", local_revision: "local-A:features+files",
+                   titles: 3, blob_count: 2, complete_snapshot: true,
+                   remote: CloudHead.Present { revision: "remote-A", titles: 7 }, conditional_publish: true }
+}
+
+test "no cloud upload can be prepared from unknown or incomplete state or an unconditional backend" {
+    let r = review_fixture()
+    assert CloudUpload.prepare(UploadReview { account: "", ..r.clone() }) is .Err(.UnknownAccount)
+    assert CloudUpload.prepare(UploadReview { backend: "", ..r.clone() }) is .Err(.UnknownAccount)
+    assert CloudUpload.prepare(UploadReview { complete_snapshot: false, ..r.clone() }) is .Err(.IncompleteLocal)
+    assert CloudUpload.prepare(UploadReview { local_revision: "", ..r.clone() }) is .Err(.IncompleteLocal)
+    assert CloudUpload.prepare(UploadReview { remote: .Unknown, ..r.clone() }) is .Err(.UnknownRemote)
+    assert CloudUpload.prepare(UploadReview { remote: .Present { revision: "", titles: 2 }, ..r.clone() }) is .Err(.UnknownRemote)
+    assert CloudUpload.prepare(UploadReview { conditional_publish: false, ..r.clone() }) is .Err(.NoConditionalPublish)
+}
+
+test "blobs are gated by review and acknowledged in order before publishing the exact cloud revision" {
+    let r = review_fixture()
+    let plan = CloudUpload.prepare(r).ok().get()?
+    assert plan.approval() == Approval.ReplaceSnapshot
+    assert plan.next_blob(r) is .None && plan.begin_publish(r) is .None
+    assert !plan.blob_saved(0) && !plan.published(true)
+    assert !plan.confirm(r, .CreateSnapshot)
+    assert plan.confirm(r, .ReplaceSnapshot)
+    assert !plan.confirm(r, .ReplaceSnapshot)
+    assert !plan.blob_saved(0) // Never acknowledge an index we didn't issue.
+    assert plan.next_blob(r) == Option.Some(0u64)
+    assert plan.next_blob(r) is .None && !plan.blob_saved(1)
+    assert plan.blob_saved(0) && !plan.blob_saved(0)
+    assert plan.begin_publish(r) is .None
+    assert plan.next_blob(r) == Option.Some(1u64)
+    assert plan.blob_saved(1)
+    assert plan.next_blob(r) is .None && !plan.blob_saved(2)
+    assert plan.begin_publish(r) == Option.Some(PublishCondition.ReplaceOnlyIfRevision("remote-A"))
+    assert plan.phase() == UploadPhase.Publishing && !plan.cancel()
+    assert plan.begin_publish(r) is .None
+    assert plan.published(true)
+    assert plan.phase() == UploadPhase.Complete && !plan.published(true)
+}
+
+test "fresh or empty devices require explicit empty replacement rather than generic confirmation" {
+    let r = UploadReview { titles: 0, blob_count: 0, ..review_fixture() }
+    let plan = CloudUpload.prepare(r).ok().get()?
+    assert plan.approval() == Approval.ReplaceWithEmpty
+    assert !plan.confirm(r, .ReplaceSnapshot)
+    assert plan.next_blob(r) is .None && plan.begin_publish(r) is .None
+    assert plan.confirm(r, .ReplaceWithEmpty)
+    assert plan.begin_publish(r) == Option.Some(PublishCondition.ReplaceOnlyIfRevision("remote-A"))
+}
+
+test "first upload requires a verified absence and uses create-only precondition" {
+    let r = UploadReview { remote: .NoSnapshot, blob_count: 0, ..review_fixture() }
+    let plan = CloudUpload.prepare(r).ok().get()?
+    assert plan.approval() == Approval.CreateSnapshot
+    assert !plan.confirm(r, .ReplaceSnapshot)
+    assert plan.confirm(r, .CreateSnapshot)
+    assert plan.begin_publish(r) == Option.Some(PublishCondition.CreateOnlyIfAbsent)
+    // Another device created a copy first. The native conditional write failed.
+    assert plan.published(false)
+    assert plan.phase() == UploadPhase.Failed
+    assert plan.begin_publish(r) is .None && !plan.published(true)
+}
+
+test "confirmation is bound to content account backend remote and exact review counts" {
+    let r = review_fixture()
+    let changed: Vec<UploadReview> = [
+        UploadReview { account: "other", ..r.clone() },
+        UploadReview { backend: "https://another.invalid", ..r.clone() },
+        UploadReview { local_revision: "local-B", ..r.clone() },
+        UploadReview { titles: 4, ..r.clone() },
+        UploadReview { blob_count: 1, ..r.clone() },
+        UploadReview { remote: .Present { revision: "remote-B", titles: 7 }, ..r.clone() },
+        UploadReview { remote: .Present { revision: "remote-A", titles: 8 }, ..r.clone() },
+        UploadReview { conditional_publish: false, ..r.clone() },
+    ]
+    for current in changed {
+        let plan = CloudUpload.prepare(r).ok().get()?
+        assert !plan.confirm(current, .ReplaceSnapshot)
+        assert plan.phase() == UploadPhase.Changed
+        assert !plan.confirm(r, .ReplaceSnapshot) && plan.next_blob(r) is .None
+    }
+}
+
+test "changed data after approval can stop transfer and cannot publish stale reviewed data" {
+    let r = review_fixture()
+    let changed = UploadReview { local_revision: "new-download-notes", ..r.clone() }
+    let transfer = CloudUpload.prepare(r).ok().get()?
+    assert transfer.confirm(r, .ReplaceSnapshot)
+    assert transfer.next_blob(r) == Option.Some(0u64)
+    assert transfer.blob_saved(0)
+    assert transfer.next_blob(changed) is .None
+    assert transfer.phase() == UploadPhase.Changed && transfer.begin_publish(r) is .None
+
+    let no_files = UploadReview { blob_count: 0, ..r.clone() }
+    let publishing = CloudUpload.prepare(no_files).ok().get()?
+    assert publishing.confirm(no_files, .ReplaceSnapshot)
+    assert publishing.begin_publish(UploadReview { remote: .NoSnapshot, ..no_files.clone() }) is .None
+    assert publishing.phase() == UploadPhase.Changed
+}
+
+test "cancellation and transfer failure never publish and late blob completion cannot revive an upload" {
+    let r = review_fixture()
+    let unconfirmed = CloudUpload.prepare(r).ok().get()?
+    assert unconfirmed.cancel()
+    assert !unconfirmed.confirm(r, .ReplaceSnapshot) && unconfirmed.next_blob(r) is .None
+    let ingest = CloudUpload.prepare(r).ok().get()?
+    assert ingest.confirm(r, .ReplaceSnapshot)
+    assert ingest.next_blob(r) == Option.Some(0u64)
+    assert ingest.cancel()
+    assert ingest.phase() == UploadPhase.Cancelled && !ingest.blob_saved(0)
+    assert ingest.begin_publish(r) is .None && !ingest.published(true)
+    let broken = CloudUpload.prepare(r).ok().get()?
+    assert broken.confirm(r, .ReplaceSnapshot)
+    assert broken.transfer_failed()
+    assert broken.phase() == UploadPhase.Failed && broken.begin_publish(r) is .None
+}

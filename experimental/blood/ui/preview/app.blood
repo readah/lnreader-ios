@@ -1,0 +1,82 @@
+namespace lnreader.preview
+
+/// Preview-only format: magic, version, route, originating catalog flag, fixture book, chapter.
+/// It is intentionally unrelated to LNReader's store or backups. It restores the navigation
+/// route, not transient animation or scroll position. Invalid/non-preview input is never accepted.
+const RECORD: u64 = 9
+
+fn record(s: lnreader.ui.Model) -> [u8; 9] {
+    let route: u8 = match s.screen { .Library => 0, .Sources => 1, .Catalog => 2, .Chapters => 3, .Reader => 4 }
+    let from_catalog: u8 = if route >= 3 && s.origin == .Catalog { 1 } else { 0 }
+    let book: u64 = if route >= 3 && s.entry is .Some(row) { row.handle } else { 0 }
+    let chapter: u64 = if route == 4 && s.chapter is .Some(row) { row.handle - chapter_id(book, 0) } else { 0 }
+    [76u8, 78u8, 82u8, 85u8, 1u8, route, from_catalog, book.to_u8(), chapter.to_u8()]
+}
+
+fn restore(bytes: [u8]) -> Option<lnreader.ui.Mobile> {
+    let m = lnreader.ui.Mobile.open()
+    pump(mut m)
+    if bytes.len() == 0 { return .Some(move m) }
+    if bytes.len() != RECORD || bytes[0] != 76 || bytes[1] != 78 || bytes[2] != 82 || bytes[3] != 85
+        || bytes[4] != 1 || bytes[5] > 4 || bytes[6] > 1 { return .None }
+    let route = bytes[5]
+    let from_catalog = bytes[6] == 1
+    let book = bytes[7].to_u64()
+    let ordinal = bytes[8].to_u64()
+    if (route < 3 && (from_catalog || book != 0))
+        || (route >= 3 && !valid_book(book))
+        || (route < 4 && ordinal != 0)
+        || (route == 4 && (ordinal == 0 || ordinal > CHAPTERS)) { return .None }
+    if route == 1 || route == 2 || from_catalog {
+        m.model.act(.Sources); pump(mut m)
+        if route == 2 || from_catalog {
+            m.model.act(.Open(.Sources, SOURCE)); pump(mut m)
+        }
+    }
+    if route >= 3 {
+        let scope = m.model.screen
+        m.model.act(.Open(scope, book)); pump(mut m, ordinal)
+        if route == 4 {
+            m.model.act(.Open(.Chapters, chapter_id(book, ordinal))); pump(mut m)
+        }
+    }
+    .Some(move m)
+}
+
+@export("blood_ios_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    let .Some(m) = restore(snapshot) else { return 0 }
+    match std.hot.try_box_new(move m) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+@export("blood_ios_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<lnreader.ui.Mobile>(handle) }
+
+@export("blood_ios_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let saved = std.hot.try_with_box<lnreader.ui.Mobile, [u8; 9]>(handle, |m| { record(m.model) })
+    let .Some(bytes) = saved else { return 0 }
+    if out.len() >= RECORD {
+        for i in 0..RECORD { out[i] = bytes[i] }
+    }
+    RECORD
+}
+
+@export("blood_ios_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduced: bool, _text: [u8]) -> u32 {
+    // UIKit calls from the main thread. Taking the box prevents reentrant use of the model while
+    // Blood is inside native callbacks. The upstream controller also guards reentrant events.
+    let .Some(m) = std.hot.try_box_take<lnreader.ui.Mobile>(handle) else { return 0 }
+    let before = record(m.model)
+    m.surface.window.prefer(if reduced { .Reduced } else { .Full })
+    m.route(ui.engine.HostEvent { kind, mods, a, b, t_ns: now })
+    // Requests created on the previous frame (scroll) or this event (tap) resolve from fixtures.
+    pump(mut m)
+    provide { ui.WindowHost } { m.frame(handle) }
+    let dirty = record(m.model) != before
+    let flags = m.surface.requests(0u32, dirty)
+    // No editable fields in this fixture. Do not claim IME or unhandled keyboard events.
+    if kind == ui.engine.EV_KEY && m.surface.window.key_handled { flags = flags | 8u32 }
+    if std.hot.try_box_put(handle, move m) is .Some(_) { return 0 }
+    flags
+}

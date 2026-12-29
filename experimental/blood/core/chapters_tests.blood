@@ -1,0 +1,51 @@
+namespace lnreader.core
+
+priv fn chapter(path: str, number: f64) -> SourceChapter {
+    SourceChapter { path: path.clone(), name: "label may change", number }
+}
+
+test "same number scanlator twins survive, repeated path chooses first in oldest-first order" {
+    let a = SourceChapter { path: "t?team=A", name: "Chapter 2", number: 2.0, scanlator: .Some("A") }
+    let b = SourceChapter { path: "t?team=B", name: "Chapter 2", number: 2.0, scanlator: .Some("B") }
+    let rows: Vec<SourceChapter> = [chapter("c3", 3.0), b, a, chapter("t?team=A", 2.0), chapter("", -1.0), chapter("c1", 1.0)]
+    let order = normalized_indices(rows.view_of())
+    assert order == [5u64, 3, 1, 0]
+    let ordered = normalize_chapters(rows.view_of())
+    assert ordered.len() == 4 && ordered[0].path == "c1" && ordered[1].path == "t?team=A" && ordered[2].path == "t?team=B"
+    assert ordered[2].scanlator == .Some("B")
+}
+
+test "date tiebreak keeps fractional timestamps and ambiguous rows retain provider order" {
+    let first = SourceChapter { path: "b", name: "", uploaded: .Some(11.002) }
+    let last = SourceChapter { path: "a", name: "", uploaded: .Some(11.001) }
+    let date_rows: Vec<SourceChapter> = [first, chapter("special", -1.0), last]
+    assert normalized_indices(date_rows.view_of()) == [2u64, 1, 0]
+    let ambiguous: Vec<SourceChapter> = [chapter("Z", -1.0), chapter("A", -1.0)]
+    assert normalized_indices(ambiguous.view_of()) == [0u64, 1]
+    let first = SourceChapter { path: "c1", name: "", number: 1.0, uploaded: .Some(2.0) }
+    let second = SourceChapter { path: "c2", name: "", number: 2.0, uploaded: .Some(1.0) }
+    let conflicting: Vec<SourceChapter> = [first, second]
+    assert normalized_indices(conflicting.view_of()) == [0u64, 1]
+}
+
+test "identities are source and entry scoped with exact non-normalized URL semantics" {
+    let entry = EntryKey { source: "source::a", path: "book" }
+    let collision = EntryKey { source: "source", path: "a::book" }
+    assert entry != collision
+    let keys: Set<ChapterKey> = []
+    assert keys.insert(key_for(entry, chapter("/Ch%31#p", 1.0)))
+    assert keys.insert(key_for(collision, chapter("/Ch%31#p", 1.0)))
+    assert keys.insert(key_for(entry, chapter("/Ch1#p", 1.0)))
+    assert !keys.insert(key_for(entry, chapter("/Ch%31#p", 99.0)))
+}
+
+test "resume last unread, next after latest read, first remaining, newest, and empty" {
+    let rows: Vec<ResumeRow> = [ResumeRow { path: "0", unread: true }, ResumeRow { path: "1", unread: false }, ResumeRow { path: "2", unread: true }]
+    assert resume_position(rows.view_of(), .Some("0")) == .Some(0)
+    assert resume_position(rows.view_of(), .Some("1")) == .Some(2)
+    let trailing: Vec<ResumeRow> = [ResumeRow { path: "0", unread: true }, ResumeRow { path: "1", unread: false }]
+    assert resume_position(trailing.view_of(), .None) == .Some(0)
+    let read: Vec<ResumeRow> = [ResumeRow { path: "0", unread: false }, ResumeRow { path: "1", unread: false }]
+    assert resume_position(read.view_of(), .None) == .Some(1)
+    assert resume_position([], .None) is .None
+}
