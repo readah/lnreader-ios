@@ -116,6 +116,11 @@ private final class TTSInstallEvents: @unchecked Sendable {
 @MainActor
 final class TTSOfflineLibrary: NSObject, ObservableObject {
     static let shared = TTSOfflineLibrary()
+    #if LNREADER_BLOOD
+    nonisolated static let sessionIdentifier = "org.readah.lnreader.bloodpreview.audio.downloads.v1"
+    #else
+    nonisolated static let sessionIdentifier = "com.lnreader.audio.downloads.v1"
+    #endif
     @Published private(set) var records: [TTSDownloadRecord] = [] {
         didSet { rebuildAvailableCounts() }
     }
@@ -136,7 +141,7 @@ final class TTSOfflineLibrary: NSObject, ObservableObject {
     private var deletionURL: URL { TTSStorage.root.appendingPathComponent("pending-deletions.json") }
     private lazy var session: URLSession = {
         #if os(iOS)
-        let config = URLSessionConfiguration.background(withIdentifier: "com.lnreader.audio.downloads.v1")
+        let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         config.sessionSendsLaunchEvents = true; config.isDiscretionary = false
         #else
         let config = URLSessionConfiguration.default

@@ -10,5 +10,18 @@ Package {
         "lnr_blood_feed_next"
         "lnr_blood_normalize_chapters"
         "lnr_blood_inspect_snapshot_json"
+        "lnr_blood_novel_progress"
+        "lnr_blood_manga_progress"
+        "lnr_blood_page_prefetch"
+        "lnr_blood_reader_step"
+        "lnr_blood_catalog_step"
+        "lnr_blood_catalog_request_path"
+        "lnr_blood_library_filter"
+        "lnr_blood_library_sort"
+        "lnr_blood_chapter_resume"
+        "lnr_blood_download_transition"
+        "lnr_blood_download_connection"
+        "lnr_blood_feed_layout"
+        "lnr_blood_merge_backup_marks"
     ] }
 }

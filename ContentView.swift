@@ -258,13 +258,23 @@ struct ContentView: View {
                     }
                 } else if noLiquidGlass {
                     BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .classic) {
+                        #if LNREADER_BLOOD
+                        BloodTabBar(selected: selectedTab, select: selectTab)
+                            .frame(height: ChromeAppearance.classicTabBarHeight)
+                        #else
                         ClassicTabBar(selected: selectedTab, select: selectTab)
+                        #endif
                     }
                 } else {
                     BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .tabs) {
+                        #if LNREADER_BLOOD
+                        BloodTabBar(selected: selectedTab, select: selectTab)
+                            .frame(height: ChromeAppearance.floatingTabBarHeight)
+                        #else
                         CustomTabBar(selection: $selectedTab, onReselect: selectTab)
                             .padding(.horizontal, -ChromeAppearance.tabGlassInset)
                             .padding(.bottom, -ChromeAppearance.tabGlassBottomInset)
+                        #endif
                     }
                     .padding(.horizontal, ChromeAppearance.bottomBarMargin + ChromeAppearance.tabGlassInset)
                     .padding(.bottom, 4 + ChromeAppearance.tabGlassBottomInset - bottomSafeArea)

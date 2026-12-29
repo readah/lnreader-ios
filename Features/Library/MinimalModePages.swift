@@ -1174,7 +1174,7 @@ struct MinimalUpdatesPage: View {
 
     /// Day sections, newest first.
     private var groupedChapters: [(key: String, items: [Chapter])] {
-        DaySections.of(chapters, date: \.dateFetch, rows: { $0 })
+        DaySections.updates(chapters)
     }
 }
 
@@ -1197,7 +1197,7 @@ struct MinimalHistoryPage: View {
     @State private var held = HeldItems<History>()
     /// Runs the user has opened, by `HistoryRun.id` — the same expansion the
     /// History tab offers.
-    @State private var expandedRuns: Set<String> = []
+    @State private var expandedRuns: Set<PersistentIdentifier> = []
 
     init(safeTop: CGFloat, screenHeight: CGFloat) {
         self.safeTop = safeTop
@@ -1299,7 +1299,7 @@ struct MinimalHistoryPage: View {
     }
 
     private var groupedRuns: [(key: String, items: [HistoryRun])] {
-        DaySections.of(items, date: { $0.lastRead }, rows: HistoryRun.runs(of:))
+        DaySections.history(items)
     }
 }
 

@@ -1,0 +1,5 @@
+module LNReaderBloodUI {
+    header "BloodApp.h"
+    header "BloodProductSurface.h"
+    export *
+}

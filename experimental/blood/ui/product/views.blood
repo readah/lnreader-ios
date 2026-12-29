@@ -1,0 +1,144 @@
+namespace lnreader.productui
+
+const GAP: f32 = 8.0
+
+fn row_height(p: Projection, width: f32) -> f32 {
+    if !p.grid { return std.f32.max(68.0, 46.0 * p.scale + 14.0) }
+    let tile = std.f32.max(24.0, (width - GAP * (p.columns.to_f32() - 1.0)) / p.columns.to_f32())
+    tile * 1.35 + 48.0 * p.scale + if p.options { 44.0 } else { 0.0 }
+}
+
+fn window(m: Model, width: f32) -> (u64, u64) {
+    let p = m.projection
+    let h = row_height(p, width)
+    let firstLine = std.num.min(p.rows.len(), (std.f32.max(0.0, m.offset) / h).to_u64())
+    let endLine = ((std.f32.max(0.0, m.offset) + m.viewport) / h).to_u64() + 2
+    let cols = if p.grid { p.columns } else { 1u64 }
+    (std.num.min(p.rows.len(), firstLine.saturating_sub(2) * cols),
+     std.num.min(p.rows.len(), (endLine + 1) * cols))
+}
+
+fn art_view(art: Option<Artwork>, width: f32, height: f32, style: ui.StyleId, mut v: ui.View<Message>) {
+    v.row("cover", ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, justify: .Center, style }) { mut v =>
+        if art is .Some(a) {
+            let scale = std.f32.min(width / a.width.to_f32(), height / a.height.to_f32())
+            v.image("bitmap", ui.Size.new(a.width.to_f32() * scale, a.height.to_f32() * scale), ui.ImageId { raw: a.image })
+            v.decorative()
+        }
+    }
+    v.decorative()
+}
+
+fn cell(m: Model, row: Row, width: f32, height: f32, mut v: ui.View<Message>) {
+    let p = m.projection
+    let t = if p.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0 * p.scale, ui.FACE_SEMIBOLD) })
+    let detail = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * p.scale, ui.FACE_REGULAR) })
+    let cover = v.style(ui.Style { bg: .Some(t.surface), radius: 5.0, clip_children: true })
+    let art: Option<Artwork> = try { .Some(m.art.get(row.id)?) } catch { std.NotFound { .. } => .None }
+    let label = if row.subtitle.is_empty() { row.title.clone() } else { "${row.title}, ${row.subtitle}" }
+    let clipped = v.style(ui.Style { clip_children: true })
+    v.col("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: 3.0, style: clipped }) { mut v =>
+        if p.grid {
+            let cover_h = width * 1.35 - 4.0
+            v.col("hit", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                art_view(art, width, cover_h, cover, mut v)
+                if row.showsTitle || art is .None {
+                    v.text_box("name", row.title, .Fill, .Hug, title)
+                    if !row.subtitle.is_empty() { v.text_box("sub", row.subtitle, .Fill, .Hug, detail) }
+                }
+            }
+            v.on_click(.Tap(row.id)); v.describe_label(label)
+            if p.options && row.supportsOptions {
+                v.button_box("options", "⋯", .Fill, .Fixed(44.0), title, .Options(row.id))
+                v.describe_label("Options for ${row.title}")
+            }
+        } else {
+            v.row("line", ui.Box { h: .Fill, align: .Center, gap: GAP }) { mut v =>
+                v.row("hit", ui.Box { h: .Fill, gap: GAP, align: .Center }) { mut v =>
+                    if row.cover { art_view(art, 42.0, height - 10.0, cover, mut v) }
+                    v.col("labels", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text_box("name", row.title, .Fill, .Hug, title)
+                        if !row.subtitle.is_empty() { v.text_box("sub", row.subtitle, .Fill, .Hug, detail) }
+                    }
+                }
+                v.on_click(.Tap(row.id)); v.describe_label(label)
+                if p.options && row.supportsOptions {
+                    v.button_box("options", "⋯", .Fixed(44.0), .Fixed(44.0), title, .Options(row.id))
+                    v.describe_label("Options for ${row.title}")
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(m: Model, mut v: ui.View<Message>) {
+    let p = m.projection
+    let t = if p.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let full = std.f32.max(40.0, v.width())
+    if p.tabs {
+        v.row("root", ui.Box { h: .Fill, style: root, align: .Center }) { mut v =>
+            for row in p.rows {
+                let selected = p.selected == row.id
+                let style = v.style(ui.Style { bg: if selected { .Some(t.surface) } else { .None },
+                    color: .Some(t.text), radius: 12.0, font: ui.Font.sized(12.0 * std.f32.min(p.scale, 1.3), ui.FACE_SEMIBOLD) })
+                v.button_box("tab-${row.id}", row.title, .Fill, .Fill, style, .Tap(row.id))
+                if selected { v.describe(ui.SELECTED, "") }
+            }
+        }
+        return
+    }
+    let width = std.f32.max(32.0, full - 24.0)
+    let h = row_height(p, width)
+    let (first, end) = window(m, width)
+    let cols = if p.grid { p.columns } else { 1u64 }
+    let tile = std.f32.max(24.0, (width - GAP * (cols.to_f32() - 1.0)) / cols.to_f32())
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            if first > 0 { v.spacer("before", .Fill, .Fixed((first / cols).to_f32() * h)) }
+            let line = first / cols
+            while line * cols < end {
+                let start = line * cols
+                v.row("line-${line}", ui.Box { h: .Fixed(h), gap: GAP }) { mut v =>
+                    for i in start..std.num.min(start + cols, end) {
+                        cell(m, p.rows[i], tile, h, mut v)
+                    }
+                }
+                line += 1
+            }
+            let totalLines = (p.rows.len() + cols - 1) / cols
+            if line < totalLines { v.spacer("after", .Fill, .Fixed((totalLines - line).to_f32() * h)) }
+            if !p.status.is_empty() {
+                let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0 * p.scale, ui.FACE_REGULAR) })
+                v.text_box("status", p.status, .Fill, .Hug, st)
+                v.describe_live_polite()
+            }
+        }
+    }
+}
+
+pub fn on(mut m: Model, move msg: Message, move cmds: ui.Cmds<Message>) -> ui.Cmds<Message> {
+    m.click(msg)
+    move cmds
+}
+
+pub fn observe(mut m: Model, mut scene: ui.Scene<Message>) {
+    if m.projection.tabs { return }
+    let id = ui.key("root").child("rows")
+    let .Some(range) = scene.scroll_range_of(id) else { return }
+    let .Some(rect) = scene.rect_of(id) else { return }
+    let width = std.f32.max(32.0, rect.w - 24.0)
+    let old = window(m, width)
+    m.offset = std.f32.clamp(scene.scroll_of(id), 0.0, range.most)
+    m.viewport = range.height
+    let (first, end) = window(m, width)
+    if old != (first, end) { scene.invalidate() }
+    let wanted: Vec<u64> = []
+    for i in first..end {
+        let row = m.projection.rows[i]
+        if row.cover { wanted.push(row.id) }
+    }
+    let near = m.projection.rows.len() > 0 && range.most - m.offset < 1.5 * row_height(m.projection, width)
+    m.visibility(move wanted, near)
+}

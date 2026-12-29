@@ -1,0 +1,74 @@
+namespace lnreader.core
+
+/// Six Mihon-style tri-state predicates, in the shared host bit order:
+/// downloaded, unread, newly fetched, started, completed, tracked.
+/// SwiftData supplies already-computed facts; no database handles cross this ABI.
+@export("lnr_blood_library_filter")
+pub fn library_filter(facts: [u8], include: u8, exclude: u8, mut indices: [u64], mut count: u64) -> u32 {
+    if include >= 64 || exclude >= 64 || (include & exclude) != 0 || indices.len() < facts.len() { return 1 }
+    for item in facts { if item >= 64 { return 1 } }
+    let accepted: u64 = 0
+    for i in 0..facts.len() {
+        let value = facts[i]
+        if (value & include) == include && (value & exclude) == 0 {
+            indices[accepted] = i
+            accepted += 1
+        }
+    }
+    count = accepted
+    0
+}
+
+/// Numeric sort key from the selected rank (date or integer count). The
+/// host performs localized title collation within equal numeric ranks.
+@repr(C) @derive(Copy)
+pub struct LibraryRank {
+    key: u64
+    empty: u8
+}
+
+@derive(Copy)
+priv struct RankedIndex { index: u64, rank: LibraryRank }
+
+@export("lnr_blood_library_sort")
+pub fn library_sort(ranks: [LibraryRank], ascending: u8, empty_last: u8, mut indices: [u64]) -> u32 {
+    if ascending > 1 || empty_last > 1 || indices.len() < ranks.len() { return 1 }
+    let values: Vec<RankedIndex> = []
+    for i in 0..ranks.len() {
+        if ranks[i].empty > 1 { return 1 }
+        values.push(RankedIndex { index: i, rank: ranks[i] })
+    }
+    values.sort_by({ a, b =>
+        if empty_last == 1 && a.rank.empty != b.rank.empty { a.rank.empty.cmp(b.rank.empty) }
+        else if ascending == 1 { a.rank.key.cmp(b.rank.key) }
+        else { b.rank.key.cmp(a.rank.key) }
+    })
+    for i in 0..values.len() { indices[i] = values[i].index }
+    0
+}
+
+/// Never infer a stored read position from a title or chapter number. The
+/// host resolves the last-opened chapter by its exact path in reading order.
+@export("lnr_blood_chapter_resume")
+pub fn chapter_resume(unread: [u8], last_opened: u64, mut out: u64) -> u32 {
+    if last_opened != std.u64.MAX && last_opened >= unread.len() { return 1 }
+    for value in unread { if value > 1 { return 1 } }
+    let .Some(selected) = select_resume(unread, last_opened) else { return 2 }
+    out = selected
+    0
+}
+
+/// Input flags and optional index are validated at foreign boundaries.
+pub fn select_resume(unread: [u8], last_opened: u64) -> Option<u64> {
+    if unread.len() == 0 { return .None }
+    if last_opened < unread.len() && unread[last_opened] == 1 { return .Some(last_opened) }
+    let first_unread = std.u64.MAX
+    let last_read = std.u64.MAX
+    for i in 0..unread.len() {
+        if unread[i] == 0 { last_read = i }
+        else if first_unread == std.u64.MAX { first_unread = i }
+    }
+    if last_read != std.u64.MAX && last_read + 1 < unread.len() { return .Some(last_read + 1) }
+    if first_unread != std.u64.MAX { return .Some(first_unread) }
+    .Some(unread.len() - 1)
+}

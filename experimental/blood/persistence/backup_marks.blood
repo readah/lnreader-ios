@@ -1,0 +1,57 @@
+namespace lnreader.persistence
+
+/// Borrowed value boundary only. The host has already authenticated/decompressed
+/// the archive, validated its schema and matched the source + book + chapter
+/// identity. No keys, strings, tokens, model objects or bytes cross this ABI.
+@repr(C) @derive(Copy)
+pub struct BackupMark {
+    progress: f64
+    paragraph: i64
+    page: i64
+    pages_left: i64
+    has_paragraph: u8
+    read: u8
+    bookmark: u8
+    present: u8
+}
+
+priv fn mark_from_part(p: Part) -> BackupMark {
+    BackupMark { progress: p.progress, paragraph: p.paragraph ?? 0, page: p.page, pages_left: p.pages_left,
+                 has_paragraph: if p.paragraph is .Some(_) { 1 } else { 0 },
+                 read: if p.read { 1 } else { 0 }, bookmark: if p.bookmark { 1 } else { 0 }, present: 1 }
+}
+
+priv fn BackupMark.valid(p: BackupMark) -> bool {
+    p.present <= 1 && p.read <= 1 && p.bookmark <= 1 && p.has_paragraph <= 1
+        && p.progress.is_finite() && p.progress >= 0.0 && p.progress <= 100.0 && p.page >= 0
+}
+
+/// Identical chapter URL/ID; same-number scanlator variants are not the same chapter.
+/// Only an authoritative user action can remove a mark. Cursor metadata stays
+/// attached to the winning position; an absent paragraph does not erase one.
+priv fn merged_mark(local: BackupMark, saved: BackupMark) -> BackupMark {
+    if local.present == 0 { return saved }
+    let result = local
+    if saved.read == 1 { result.read = 1 }
+    if saved.bookmark == 1 { result.bookmark = 1 }
+    if saved.progress > local.progress {
+        result.progress = saved.progress
+        if saved.has_paragraph == 1 { result.has_paragraph = 1; result.paragraph = saved.paragraph }
+    } else if saved.progress == local.progress && local.has_paragraph == 0 && saved.has_paragraph == 1 {
+        result.has_paragraph = 1; result.paragraph = saved.paragraph
+    }
+    if saved.page > local.page { result.page = saved.page; result.pages_left = saved.pages_left }
+    result
+}
+
+/// A single call per title, not a runtime entry per chapter. A rejected batch
+/// writes no output (including the valid rows before a malformed one).
+@export("lnr_blood_merge_backup_marks")
+pub fn abi_merge_backup_marks(local: [BackupMark], saved: [BackupMark], mut out: [BackupMark]) -> u32 {
+    if local.len() != saved.len() || out.len() != saved.len() { return 1 }
+    for i in 0..saved.len() {
+        if !local[i].valid() || !saved[i].valid() || saved[i].present != 1 { return 1 }
+    }
+    for i in 0..saved.len() { out[i] = merged_mark(local[i], saved[i]) }
+    0
+}

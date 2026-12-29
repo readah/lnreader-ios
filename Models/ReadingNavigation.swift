@@ -197,8 +197,13 @@ enum ChapterDirectoryStep: Equatable {
     static func resolve(path: String, pageOffset: Int, paths: [String],
                         total: Int, direction: Int) -> Self {
         guard let index = paths.firstIndex(of: path) else { return .stale }
+        #if LNREADER_BLOOD
+        return BloodReading.directoryStep(offset: pageOffset, count: paths.count, index: index,
+                                          total: total, direction: direction)
+        #else
         let position = pageOffset + index
         let target = position + direction
         return target >= 0 && target < total ? .chapter(target) : .end(position: position)
+        #endif
     }
 }

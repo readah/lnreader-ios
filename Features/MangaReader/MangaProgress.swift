@@ -22,6 +22,11 @@ enum MangaProgress {
 
     /// State after the reader shows `pageIndex` (0-based) of `pageCount`.
     static func update(pageIndex: Int, pageCount: Int) -> Update {
+        #if LNREADER_BLOOD
+        if let update = BloodReading.mangaPosition(page: pageIndex, count: pageCount, threshold: threshold) {
+            return update
+        }
+        #endif
         guard pageCount > 0 else {
             return Update(progress: 0, lastPageRead: 0, pagesLeft: 0, finished: false)
         }

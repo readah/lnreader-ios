@@ -21,7 +21,7 @@ struct HistoryView: View {
     @State private var path = NavigationPath()
     @State private var showClearConfirmation = false
     /// Runs the user has opened, by `HistoryRun.id`.
-    @State private var expandedRuns: Set<String> = []
+    @State private var expandedRuns: Set<PersistentIdentifier> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isReaderPresented) private var isReaderPresented
     /// The last list shown. History stays mounted under the reader, and every
@@ -196,7 +196,7 @@ struct HistoryView: View {
     /// Day sections, each split into runs: back-to-back reads of the same
     /// entry collapse into one row. A run never crosses a day boundary.
     private var groupedHistory: [(key: String, items: [HistoryRun])] {
-        DaySections.of(filteredHistory, date: { $0.lastRead }, rows: HistoryRun.runs(of:))
+        DaySections.history(filteredHistory)
     }
 
     // MARK: - Actions
@@ -258,9 +258,10 @@ struct HistoryRun: Identifiable {
     var head: History { items[0] }
     var earlier: ArraySlice<History> { items.dropFirst() }
 
-    /// The oldest item's chapter, so reading on in the same entry keeps the
+    /// The oldest history row's persistent ID, so other sources' chapter URLs cannot collide.
+    /// Reading on in the same entry keeps the
     /// run's id, and an open run stays open.
-    var id: String { items[items.count - 1].chapterURL }
+    var id: PersistentIdentifier { items[items.count - 1].persistentModelID }
 
     /// Splits newest-first items wherever the entry changes. Items with no
     /// entry each stand alone.

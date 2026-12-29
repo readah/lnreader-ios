@@ -76,12 +76,24 @@ actor NovGoSource: NovelSource, PagedChapterSource {
 
     private func listing(_ path: String, query: String?, page: Int) async throws -> EntriesPage {
         guard page > 0, page < Int.max else { return EntriesPage(entries: []) }
+        #if LNREADER_BLOOD
+        let mode: BloodCatalogRoutes.Mode = switch path {
+        case "/most-popular": .novGoPopular
+        case "/latest-release-novel": .novGoLatest
+        case "/search": .novGoSearch
+        default: throw SourceError.parseFailed("unknown NovGo catalog route")
+        }
+        guard let route = BloodCatalogRoutes.path(mode, page: page, query: query ?? ""),
+              let listingURL = Self.url(route) else { throw SourceError.parseFailed("NovGo catalog URL") }
+        #else
         var components = URLComponents(url: Self.url(path)!, resolvingAgainstBaseURL: false)!
         var items = [URLQueryItem(name: "page", value: String(page))]
         if let query { items.insert(URLQueryItem(name: "keyword", value: query), at: 0) }
         components.queryItems = items
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        let doc = try await document(components.url!)
+        let listingURL = components.url!
+        #endif
+        let doc = try await document(listingURL)
         guard let list = try doc.select(".fwn-rank-list").first() else {
             if query != nil, doc.firstText(".fwn-arch-empty") != nil { return EntriesPage(entries: []) }
             throw SourceError.parseFailed("NovGo catalog")

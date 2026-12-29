@@ -149,6 +149,11 @@ struct MoreView: View {
                 }
                 .accessibilityHint("Opens account setup. An account is not required to read.")
             } else {
+                #if LNREADER_BLOOD
+                AppLabel(SyncManager.uploadUnavailable, systemName: "icloud.slash", size: 15, relativeTo: .footnote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                #else
                 Button {
                     Task {
                         await syncManager.push(
@@ -167,6 +172,7 @@ struct MoreView: View {
                     }
                 }
                 .disabled(syncManager.isWorking)
+                #endif
 
                 Button {
                     showingRestore = true
@@ -205,13 +211,19 @@ struct MoreView: View {
                 }
             }
         } header: {
-            SettingsSectionHeader(
-                title: "Cloud sync",
-                info: syncManager.currentUser != nil
-                    ? "Sync is manual. Sync up replaces the cloud copy with this device’s library, imported books, bookmarks and reading positions. Sync download brings them back and replaces matching local reading state."
-                    : "Your library and reading progress stay on this device. Sign in only if you want cloud sync; no account is needed to read."
-            )
+            SettingsSectionHeader(title: "Cloud sync", info: syncHelp)
         }
+    }
+
+    private var syncHelp: String {
+        guard syncManager.currentUser != nil else {
+            return "Your library and reading progress stay on this device. Sign in only if you want cloud sync; no account is needed to read."
+        }
+        #if LNREADER_BLOOD
+        return "Sync download restores your cloud library into this app. Backup & restore can import or export a local copy."
+        #else
+        return "Sync is manual. Sync up replaces the cloud copy with this device’s library, imported books, bookmarks and reading positions. Sync download brings them back and replaces matching local reading state."
+        #endif
     }
 
     private func download() {

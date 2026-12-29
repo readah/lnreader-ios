@@ -1,0 +1,48 @@
+namespace lnreader.jobs
+
+test "native queue actions cannot complete or fail a chapter after a pause or retry" {
+    assert abi_download_transition(1, 5) == 2
+    assert abi_download_transition(2, 4) == 3
+    assert abi_download_transition(3, 6) == 0 && abi_download_transition(3, 1) == 0
+    assert abi_download_transition(3, 3) == 1
+    assert abi_download_transition(1, 6) == 0 && abi_download_transition(1, 7) == 0
+    assert abi_download_transition(4, 8) == 5
+    assert abi_download_transition(5, 2) == 1 && abi_download_transition(3, 2) == 0
+    assert abi_download_transition(42, 1) == 255 && abi_download_transition(1, 42) == 255
+}
+
+test "persisted queue path policy distinguishes idle offline wifi and cellular" {
+    assert abi_download_connection(0, 0, 0, 1) == 0
+    assert abi_download_connection(1, 0, 1, 0) == 2
+    assert abi_download_connection(1, 1, 0, 1) == 3
+    assert abi_download_connection(1, 1, 1, 1) == 1
+    assert abi_download_connection(1, 1, 0, 0) == 1
+    assert abi_download_connection(1, 7, 0, 1) == 255
+}
+
+test "reading feed uses local days, stable source order, consecutive books and standalone orphans" {
+    let keys = [
+        ReadingFeedKey { day: 0.0, dated: 0, entry: 3 }, ReadingFeedKey { day: 200.0, dated: 1, entry: 4 },
+        ReadingFeedKey { day: 300.0, dated: 1, entry: 4 }, ReadingFeedKey { day: 300.0, dated: 1, entry: 4 },
+        ReadingFeedKey { day: 200.0, dated: 1, entry: 0 }, ReadingFeedKey { day: 200.0, dated: 1, entry: 0 },
+        ReadingFeedKey { day: 200.0, dated: 1, entry: 4 }, ReadingFeedKey { day: 0.0, dated: 1, entry: 3 },
+    ]
+    let blank = ReadingFeedSlot { index: 99, starts_day: 99, starts_run: 99 }
+    let out = [blank, blank, blank, blank, blank, blank, blank, blank]
+    assert abi_reading_feed(keys, mut out) == 0
+    let order: [u64; 8] = [2, 3, 1, 4, 5, 6, 7, 0]
+    let days: [u8; 8] = [1, 0, 1, 0, 0, 0, 1, 1]
+    let runs: [u8; 8] = [1, 0, 1, 1, 1, 1, 1, 1]
+    for i in 0..8 {
+        assert out[i].index == order[i] && out[i].starts_day == days[i] && out[i].starts_run == runs[i]
+    }
+}
+
+test "invalid feed dates and short buffers never write a partial display plan" {
+    let first = ReadingFeedKey { day: 0.0, dated: 1, entry: 0 }
+    let invalid = ReadingFeedKey { day: 0.0, dated: 2, entry: 0 }
+    let sentinel = ReadingFeedSlot { index: 77, starts_day: 7, starts_run: 7 }
+    let out = [sentinel, sentinel]
+    assert abi_reading_feed([first, invalid], mut out) == 1 && out[0].index == 77 && out[1].index == 77
+    assert abi_reading_feed([first], mut out) == 1 && out[0].index == 77
+}

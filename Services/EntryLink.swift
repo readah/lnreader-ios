@@ -11,7 +11,11 @@ import Foundation
 /// `url` is source-relative, like `SourceEntry.url`, so the link survives a
 /// source changing its domain.
 struct EntryLink: Equatable {
+    #if LNREADER_BLOOD
+    static let scheme = "lnreader-blood"
+    #else
     static let scheme = "lnreader"
+    #endif
     static let host = "entry"
 
     let sourceKey: String

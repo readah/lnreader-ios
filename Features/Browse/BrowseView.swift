@@ -47,6 +47,9 @@ struct BrowseView: View {
     @State private var migratingSource: MigratingSource?
     /// The source whose catalogue is open.
     @State private var openSource: SourceTarget?
+    #if LNREADER_BLOOD
+    @State private var sourceHandles = BloodCatalogHandles()
+    #endif
     /// The bottom of the pinned kind slider, in global coordinates. Rows blur
     /// progressively as they scroll up under it, the way the Minimal library's
     /// rows blur under their title.
@@ -110,6 +113,14 @@ struct BrowseView: View {
             }
             .accessibilityLabel("Display")
         }
+        #if LNREADER_BLOOD
+        AppToolbarItem(placement: .topBarTrailing) {
+            AppNavigationLink { BloodCatalogSearchView(kind: kind) } label: {
+                AppIcon(systemName: "text.magnifyingglass", size: 17, relativeTo: .body)
+            }
+            .accessibilityLabel("Search all \(kind == .novels ? "novel" : "manga") sources")
+        }
+        #else
         if kind == .novels {
             AppToolbarItem(placement: .topBarTrailing) {
                 AppNavigationLink {
@@ -120,6 +131,7 @@ struct BrowseView: View {
                 .accessibilityLabel("Search all sources")
             }
         }
+        #endif
     }
 
     // MARK: - Kind switcher
@@ -142,9 +154,19 @@ struct BrowseView: View {
 
     /// Search and catalogue selection stay together above one shared source list.
     private var content: some View {
-        AppForm {
-            if classic { Section { pageSearch.field } }
-            sourcesContent
+        Group {
+            #if LNREADER_BLOOD
+            VStack(spacing: 0) {
+                if classic { pageSearch.field }
+                bloodSources
+            }
+            .appBackdrop()
+            #else
+            AppForm {
+                if classic { Section { pageSearch.field } }
+                sourcesContent
+            }
+            #endif
         }
         // The band every row measures itself against while it scrolls.
         .environment(\.progressiveBlurBand, headerBottom)
@@ -226,6 +248,36 @@ struct BrowseView: View {
             }
         }
     }
+
+    #if LNREADER_BLOOD
+    private var bloodSources: some View {
+        let sources = visibleSources
+        let counts = libraryCounts
+        let rows = sources.map { source in
+            let count = counts[source.key, default: 0]
+            var parts: [String] = []
+            if !source.lang.isEmpty { parts.append(source.lang.uppercased()) }
+            if source.isAdult { parts.append("18+") }
+            if !source.supportsLatest { parts.append("Popular only") }
+            if count > 0 { parts.append("\(count) in library") }
+            return BloodUIRow(id: sourceHandles.id(for: source.key), title: source.name,
+                              subtitle: parts.joined(separator: " · "), coverURL: source.iconURL,
+                              assetName: source.iconAsset, supportsOptions: count > 0)
+        }
+        let empty = searchText.isEmpty ? "No visible sources" : "No matching sources"
+        return BloodRowsView(rows: rows, layout: .list, status: rows.isEmpty ? empty : nil,
+                             hasMore: false, onTap: { id in
+            guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime),
+                  let key = sourceHandles.key(for: id), let source = sources.first(where: { $0.key == key })
+            else { return }
+            openSource = SourceTarget(key: key, name: source.name)
+        }, onOptions: { id in
+            guard let key = sourceHandles.key(for: id), counts[key, default: 0] > 0,
+                  sources.contains(where: { $0.key == key }) else { return }
+            migratingSource = MigratingSource(key: key)
+        })
+    }
+    #endif
 
     // MARK: - Filtering
 

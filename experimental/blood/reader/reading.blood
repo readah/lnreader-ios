@@ -1,0 +1,82 @@
+namespace lnreader.reader
+
+priv fn bounded(x: i64, upper: i64) -> i64 {
+    if x < 0 { 0 } else if x > upper { upper } else { x }
+}
+
+// The host supplies the last committed read state, not a synthesized session
+// snapshot. SwiftData, history coalescing, tracker side effects and file I/O
+// stay in their owning native services. These functions only decide outcomes.
+@repr(C) @derive(Copy)
+pub struct NovelPosition {
+    progress: f64
+    paragraph: i64
+    read: u8
+}
+
+@export("lnr_blood_novel_progress")
+pub fn novel_progress(previous: f64, was_read: u8, paragraph: i64, percent: i64,
+                      incognito: u8, threshold: i64, mut out: NovelPosition) -> u32 {
+    if was_read > 1 || incognito > 1 || threshold < 1 || threshold > 100 { return 1 }
+    let clamped = bounded(percent, 100)
+    let reached = clamped >= threshold
+    let keep_finished = was_read == 1 && previous >= 100.0
+    out = NovelPosition {
+        progress: if keep_finished { previous } else if reached { 100.0 } else { clamped.to_f64() }
+        paragraph: if reached { 0 } else { paragraph }
+        read: if was_read == 1 || (reached && incognito == 0) { 1 } else { 0 }
+    }
+    0
+}
+
+@repr(C) @derive(Copy)
+pub struct MangaPosition {
+    progress: f64
+    last_page: i64
+    pages_left: i64
+    finished: u8
+}
+
+@export("lnr_blood_manga_progress")
+pub fn manga_progress(page: i64, count: i64, threshold: f64, mut out: MangaPosition) -> u32 {
+    if !(threshold > 0.0 && threshold <= 100.0) { return 1 }
+    if count <= 0 {
+        out = MangaPosition { progress: 0.0, last_page: 0, pages_left: 0, finished: 0 }
+        return 0
+    }
+    let index = bounded(page, count - 1)
+    let percent = (index + 1).to_f64() / count.to_f64() * 100.0
+    out = MangaPosition {
+        progress: percent
+        last_page: index
+        pages_left: count - index - 1
+        finished: if percent >= threshold || index == count - 1 { 1 } else { 0 }
+    }
+    0
+}
+
+/// Bounded by visible page count, not a possibly huge configured lookahead.
+/// Current page first, then alternating ahead/behind until each side runs out.
+/// A backward look is nested under the ahead distance, matching the established
+/// pager/strip policy when behind > ahead. No duplicate work or image bytes here.
+/// A short output buffer is untouched and only receives its required length.
+@export("lnr_blood_page_prefetch")
+pub fn page_prefetch(page: i64, count: i64, ahead: i64, behind: i64,
+                     mut out: [i64], mut written: u64) -> u32 {
+    if count <= 0 { written = 0; return 0 }
+    let current = bounded(page, count - 1)
+    let forward = bounded(ahead, count - current - 1)
+    let back = bounded(if behind < ahead { behind } else { ahead }, current)
+    let size = (1 + forward + back).to_u64()
+    if size > out.len() { written = size; return 3 }
+    out[0] = current
+    let write: u64 = 1
+    let radius = if forward > back { forward } else { back }
+    for i in 0..radius.to_u64() {
+        let offset = i.to_i64() + 1
+        if offset <= forward { out[write] = current + offset; write += 1 }
+        if offset <= back { out[write] = current - offset; write += 1 }
+    }
+    written = write
+    0
+}

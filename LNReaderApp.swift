@@ -7,6 +7,9 @@ import SwiftUI
 @main
 struct LNReaderApp: App {
     init() {
+        #if LNREADER_BLOOD
+        BloodRuntime.validateLinkedCore()
+        #endif
 
         #if DEBUG
         MainThreadWatchdog.shared.start()

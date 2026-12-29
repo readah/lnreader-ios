@@ -17,12 +17,33 @@ enum DownloadState: String, Codable, CaseIterable, Sendable, Hashable {
     /// Gave up after retries; `DownloadItem.error` holds the reason.
     case failed
 
-    /// An interrupted transfer may run on the next allowed path, but an explicit
-    /// pause or retry that arrived while the old task stopped remains authoritative.
-    var afterInterruption: Self { self == .downloading ? .queued : self }
+    /// Event tags cross the Blood C boundary, not the SwiftData schema.
+    enum Event: UInt8 {
+        case interrupted = 1, retryFailed = 2, resume = 3, pause = 4
+        case claim = 5, installed = 6, failed = 7, missingFiles = 8
+    }
+
+    /// Reject a stale worker's terminal events after a pause/retry. Only an
+    /// actual missing manifest can move an already completed chapter to failed.
+    func next(_ event: Event) -> Self? {
+        #if LNREADER_BLOOD
+        return BloodDownloadPolicy.next(self, event)
+        #else
+        switch (self, event) {
+        case (.downloading, .interrupted), (.failed, .retryFailed), (.failed, .resume), (.paused, .resume): return .queued
+        case (.queued, .pause), (.downloading, .pause): return .paused
+        case (.queued, .claim): return .downloading
+        case (.downloading, .installed): return .completed
+        case (.downloading, .failed), (.completed, .missingFiles): return .failed
+        default: return nil
+        }
+        #endif
+    }
+
+    var afterInterruption: Self { next(.interrupted) ?? self }
 
     func shouldResume(includingPaused: Bool) -> Bool {
-        self == .failed || (includingPaused && self == .paused)
+        next(includingPaused ? .resume : .retryFailed) == .queued
     }
 
     var isTerminal: Bool {
@@ -53,9 +74,13 @@ enum DownloadConnectionAction: Equatable {
     case idle, resume, waitForNetwork, waitForWiFi
 
     static func evaluate(hasWork: Bool, connected: Bool, onWiFi: Bool, wifiOnly: Bool) -> Self {
+        #if LNREADER_BLOOD
+        return BloodDownloadPolicy.connection(work: hasWork, connected: connected, wifi: onWiFi, wifiOnly: wifiOnly)
+        #else
         guard hasWork else { return .idle }
         guard connected else { return .waitForNetwork }
         return wifiOnly && !onWiFi ? .waitForWiFi : .resume
+        #endif
     }
     var waitMessage: String? {
         switch self {

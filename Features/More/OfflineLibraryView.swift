@@ -16,6 +16,18 @@ struct OfflineLibraryView: View {
     @State private var storageBytes: Int64?
     @State private var confirmCancelAll = false
     @State private var confirmClearAll = false
+    @State private var removingTitle: Removal?
+
+    /// Freeze the explicit selection. Rows downloaded while the confirmation
+    /// is on screen are not part of it, nor is a different title's copy.
+    private struct Removal {
+        let entry: PersistentIdentifier
+        let title: String
+        let items: Set<PersistentIdentifier>
+    }
+    private var confirmingTitleRemoval: Binding<Bool> {
+        Binding(get: { removingTitle != nil }, set: { if !$0 { removingTitle = nil } })
+    }
     @State private var editMode: EditMode = .inactive
 
     /// Still to do, in the order they will run.
@@ -49,6 +61,21 @@ struct OfflineLibraryView: View {
             let scan = Task.detached(priority: .utility) { ChapterDownloadManager.storageBytes() }
             let bytes = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
             if !Task.isCancelled { storageBytes = bytes }
+        }
+        .appConfirmationDialog("Delete downloads for \(removingTitle?.title ?? "this title")?",
+                               isPresented: confirmingTitleRemoval, titleVisibility: .visible) {
+            if let selection = removingTitle {
+                Button("Delete \(selection.items.count) downloaded chapter\(selection.items.count == 1 ? "" : "s")",
+                       role: .destructive) {
+                    downloads.removeBatch(completed.filter {
+                        selection.items.contains($0.persistentModelID) && $0.chapter?.entry?.persistentModelID == selection.entry
+                    })
+                    removingTitle = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { removingTitle = nil }
+        } message: {
+            Text("This removes only the offline copies. Your library and reading progress are kept.")
         }
         .appConfirmationDialog("Cancel every pending download?", isPresented: $confirmCancelAll, titleVisibility: .visible) {
             Button("Cancel \(pending.count) downloads", role: .destructive) { downloads.cancelAll() }
@@ -129,8 +156,11 @@ struct OfflineLibraryView: View {
                 } label: {
                     LabeledContent(row.entry.displayTitle, value: "\(row.items.count)")
                 }
-                    .swipeActions {
-                        Button("Delete", role: .destructive) { downloads.removeBatch(row.items) }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("Delete", role: .destructive) {
+                            removingTitle = Removal(entry: row.entry.persistentModelID, title: row.entry.displayTitle,
+                                                    items: Set(row.items.map(\.persistentModelID)))
+                        }
                     }
             }
         }
@@ -369,8 +399,15 @@ private struct PerTitleUpdateRow: View {
 }
 
 extension UTType {
+    #if LNREADER_BLOOD
+    // The separate app imports the original reader's document types. Keep the
+    // same identifiers/extensions without competing to own them on the phone.
+    static var lnreaderBackup: UTType { UTType(importedAs: "com.lnreader.backup", conformingTo: .data) }
+    static var tachibkBackup: UTType { UTType(importedAs: "org.tachiyomi.tachibk", conformingTo: .data) }
+    #else
     static var lnreaderBackup: UTType { UTType(exportedAs: "com.lnreader.backup", conformingTo: .data) }
     static var tachibkBackup: UTType { UTType(exportedAs: "org.tachiyomi.tachibk", conformingTo: .data) }
+    #endif
 }
 struct LibraryBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.lnreaderBackup] }

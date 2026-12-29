@@ -52,6 +52,9 @@ struct LibraryView: View {
     /// sort has nothing to sort by, and showing it anyway reshuffles the grid
     /// the moment the counts arrive.
     @State private var hasLoadedCounts = false
+    #if LNREADER_BLOOD
+    private var bloodBadgePrefs = LibraryBadgePrefs()
+    #endif
     @State private var showOptionsSheet = false
     @State private var optionsTab: LibraryOptionsSheet.Tab = .sort
     /// Work `body` would otherwise redo on every pass: the preference stores,
@@ -192,6 +195,15 @@ struct LibraryView: View {
 
     @AppToolbarBuilder
     private var libraryToolbar: some AppToolbarContent {
+        #if LNREADER_BLOOD
+        AppToolbarItem(placement: .topBarTrailing) {
+            Button { refreshLibraryPage() } label: {
+                AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body)
+            }
+            .disabled(libraryManager.isUpdating || libraryIsEmpty)
+            .accessibilityLabel("Refresh library")
+        }
+        #endif
         LibraryToolbar(
             isCustomised: activeFilter.isActive
                 || sortStore.hasOverride(for: selectedCategory?.name)
@@ -306,22 +318,24 @@ struct LibraryView: View {
     private func libraryPage(_ kind: LibraryKindFilter) -> some View {
         let items = pageItems(for: kind)
 
-        return ScrollView {
-            if classic { pageSearch.field }
-            if !categories.isEmpty {
-                CategoryTabView(
-                    categories: categories,
-                    selectedCategory: Binding(get: { selectedCategory }, set: { category in
-                        changeLibrarySelection { selectedCategory = category }
-                    }),
-                    isUpdating: libraryManager.isUpdating,
-                    onUpdate: updateCategory,
-                    onToggleUpdates: toggleUpdates
-                )
-                .padding(.horizontal)
-                .progressiveTopBlur()
+        #if LNREADER_BLOOD
+        return VStack(spacing: 0) {
+            libraryPageHeader
+            if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if items.isEmpty {
+                emptyPage(kind).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                BloodLibraryRows(entries: items, display: displayMode, counts: filterCounts, onOpen: { entry in
+                    resultDissolve.cancel()
+                    guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
+                    navigationPath.append(SavedBookOpen(entry: entry))
+                }, onRemove: handleDelete)
             }
-
+        }
+        #else
+        return ScrollView {
+            libraryPageHeader
             VStack(spacing: 0) {
                 if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
                     // Waiting for the first counts is not an empty library.
@@ -342,13 +356,30 @@ struct LibraryView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .immediateScrollTouches()
-        .appRefreshable("Refresh library", enabled: !libraryManager.isUpdating) {
-            // The update outlives the pull; its existing banner owns progress.
-            let context = modelContext, sources = sourceManager, category = selectedCategory?.name
-            Task {
-                await libraryManager.updateLibrary(context: context, sourceManager: sources, category: category)
-            }
+        .appRefreshable("Refresh library", enabled: !libraryManager.isUpdating) { refreshLibraryPage() }
+        #endif
+    }
+
+    @ViewBuilder private var libraryPageHeader: some View {
+        if classic { pageSearch.field }
+        if !categories.isEmpty {
+            CategoryTabView(
+                categories: categories,
+                selectedCategory: Binding(get: { selectedCategory }, set: { category in
+                    changeLibrarySelection { selectedCategory = category }
+                }),
+                isUpdating: libraryManager.isUpdating,
+                onUpdate: updateCategory,
+                onToggleUpdates: toggleUpdates
+            )
+            .padding(.horizontal)
+            .progressiveTopBlur()
         }
+    }
+
+    private func refreshLibraryPage() {
+        let context = modelContext, sources = sourceManager, category = selectedCategory?.name
+        Task { await libraryManager.updateLibrary(context: context, sourceManager: sources, category: category) }
     }
 
     /// An empty page is normal when only one kind is in the library, so say
@@ -518,7 +549,11 @@ struct LibraryView: View {
 
         let filter = activeFilter
         if filter.isActive {
+            #if LNREADER_BLOOD
+            result = BloodLibraryPolicy.filter(result, by: filter) { facts(for: $0, filter: filter) }
+            #else
             result = result.filter { filter.matches(facts(for: $0, filter: filter)) }
+            #endif
         }
 
         return sortedNovels(result)
@@ -569,13 +604,19 @@ struct LibraryView: View {
     /// Sorting by unread, total or a chapter date reads chapter data too, so it
     /// needs the background count pass just as a chapter-based filter does.
     private var needsChapterCounts: Bool {
-        activeFilter.needsChapterCounts || activeSort.needsChapterCounts
+        #if LNREADER_BLOOD
+        if bloodBadgePrefs.settings.needsChapterCounts || displayMode == .list { return true }
+        #endif
+        return activeFilter.needsChapterCounts || activeSort.needsChapterCounts
     }
 
     /// The optional counts this screen reads. Total and unread are always
     /// counted; these are one extra query per entry each.
     private var countExtras: LibraryChapterCounts.Extras {
         var extras = activeSort.countExtras
+        #if LNREADER_BLOOD
+        extras.formUnion(bloodBadgePrefs.extras)
+        #endif
         if activeFilter.needsDownloads { extras.insert(.downloads) }
         if activeFilter.newChapters != .off { extras.insert(.newCount) }
         return extras
@@ -733,6 +774,9 @@ struct LibraryEntryQuickActions: View {
     let entry: Entry
     var onOpen: (() -> Void)? = nil
     var onRemove: () -> Void
+    // A native menu runs immediately. A sheet dismisses before starting
+    // navigation, a destructive confirmation or another presentation.
+    var perform: (@escaping () -> Void) -> Void = { $0() }
 
     @Environment(\.modelContext) private var modelContext
     @Environment(SourceManager.self) private var sourceManager
@@ -745,13 +789,13 @@ struct LibraryEntryQuickActions: View {
 
     var body: some View {
         Button {
-            continueReading()
+            perform(continueReading)
         } label: {
             AppMenuLabel("Continue reading", systemImage: "arrow.right.circle")
         }
 
         Button {
-            markAllRead()
+            perform(markAllRead)
         } label: {
             AppMenuLabel(pagedSource != nil ? "Mark saved chapters as read" : "Mark as read", systemImage: "checkmark.circle")
         }
@@ -759,18 +803,20 @@ struct LibraryEntryQuickActions: View {
         if !entry.isLocal {
             let fetching = libraryManager.fetchingDownloadDirectories.contains(entry.persistentModelID)
             Button {
-                if let source = pagedSource {
-                    Task {
-                        do {
-                            try await libraryManager.downloadUnreadDirectory(entry: entry, source: source, context: modelContext)
-                            Haptics.shared.notify(.success)
-                        } catch {
-                            ChapterDownloadManager.shared.message = error.localizedDescription
-                            Haptics.shared.notify(.error)
+                perform {
+                    if let source = pagedSource {
+                        Task {
+                            do {
+                                try await libraryManager.downloadUnreadDirectory(entry: entry, source: source, context: modelContext)
+                                Haptics.shared.notify(.success)
+                            } catch {
+                                ChapterDownloadManager.shared.message = error.localizedDescription
+                                Haptics.shared.notify(.error)
+                            }
                         }
+                    } else {
+                        ChapterDownloadManager.shared.enqueueUnread(nil, in: entry)
                     }
-                } else {
-                    ChapterDownloadManager.shared.enqueueUnread(nil, in: entry)
                 }
             } label: {
                 AppMenuLabel(fetching ? "Loading complete chapter list…" : "Download unread", systemImage: "arrow.down.circle")
@@ -786,7 +832,7 @@ struct LibraryEntryQuickActions: View {
 
         Divider()
 
-        AppMenuButton("Remove from library", systemImage: "trash", role: .destructive, action: onRemove)
+        AppMenuButton("Remove from library", systemImage: "trash", role: .destructive) { perform(onRemove) }
     }
 
     /// No source means no link: a local EPUB/PDF has no page to point at.

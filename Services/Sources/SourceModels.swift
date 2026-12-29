@@ -185,9 +185,14 @@ struct ChapterFeedSpan: Equatable, Sendable {
     }
 
     mutating func include(_ other: Range<Int>) -> Bool {
+        #if LNREADER_BLOOD
+        guard let expanded = BloodLibraryPolicy.including(other, in: self) else { return false }
+        range = expanded
+        #else
         guard other.lowerBound >= 0, other.upperBound <= total,
               other.lowerBound <= range.upperBound, range.lowerBound <= other.upperBound else { return false }
         range = min(range.lowerBound, other.lowerBound)..<max(range.upperBound, other.upperBound)
+        #endif
         return true
     }
 
@@ -197,6 +202,11 @@ struct ChapterFeedSpan: Equatable, Sendable {
     func resizedForLocalTotal(_ newTotal: Int) -> ChapterFeedSpan {
         precondition(newTotal >= 0)
         if newTotal == total { return self }
+        #if LNREADER_BLOOD
+        if let resized = BloodLibraryPolicy.resized(self, to: newTotal) {
+            return ChapterFeedSpan(range: resized, total: newTotal)
+        }
+        #endif
         let upper = range.upperBound == total ? newTotal : min(range.upperBound, newTotal)
         let lower = min(range.lowerBound, max(0, upper - min(range.count, upper)))
         return ChapterFeedSpan(range: lower..<upper, total: newTotal)
@@ -204,8 +214,12 @@ struct ChapterFeedSpan: Equatable, Sendable {
 
     /// The position contiguous with the visible trailing or leading edge.
     func nextPosition(ascending: Bool) -> Int? {
+        #if LNREADER_BLOOD
+        return BloodLibraryPolicy.adjacent(self, ascending: ascending)
+        #else
         let position = ascending ? range.upperBound : range.lowerBound - 1
         return position >= 0 && position < total ? position : nil
+        #endif
     }
 
     func previousPosition(ascending: Bool) -> Int? { nextPosition(ascending: !ascending) }

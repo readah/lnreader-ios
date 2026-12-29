@@ -21,3 +21,26 @@ The compiler-generated `LNReaderBlood.h` defines layouts and exact prototypes. I
 Statuses are `0` success, `1` invalid input, `2` no further feed position, `3` output too small (only required count is written), `4` unsupported snapshot version, `5` snapshot exceeds limit. A runtime trap is separate from these statuses and can return zero, which is why the host must check it independently. Reported snapshot counts cover recognized data; they do not validate an Apple property list or authorize an import.
 
 From `experimental/blood`, run `./verify.sh` with Blood v0.0.26, Clang 16+, and a C11 compiler. `BLOOD`, `BLOOD_CC`, and `CC` may be set to explicit executables. This runs the real VM and native tests, compiles the static library and generated header, and links and runs the C smoke without GitHub or a provider.
+
+### Live library in the experimental iOS build
+
+The experimental target consumes the chapter ABI in the production
+`ChapterDirectorySession` and `ChapterFeedSpan` paths. The selected entry and
+all writes still belong to SwiftData. Blood also selects the continue-reading
+position and orders/filters the live shelf in whole batches:
+
+* `lnr_blood_chapter_resume` reads oldest-first unread flags and a last-opened
+  index. A missing last-opened row is `UINT64_MAX`; an empty list returns status 2.
+* `lnr_blood_library_filter` accepts fact bits in order: downloaded, unread,
+  new, started, completed, tracked. Include and exclude masks cannot overlap.
+  It emits the original offsets, in order, into a caller-owned array.
+* `lnr_blood_library_sort` orders numeric date/count ranks in either direction;
+  missing/empty values can go last independently. Swift preserves locale-aware
+  alphabetical collation for titles and ties, without rewriting stored text.
+
+Run `./core/tests/verify-library-flow.sh` from this directory with Blood 0.0.26
+and Swift 6.2+. It compiles the actual app policy adapters and chapter session
+against the generated static archive. Deterministic metadata exercises every
+filter combination, numeric orders, resume and pagination without contacting
+providers or touching a library. This does not verify SwiftUI, SwiftData or
+physical-device rendering.

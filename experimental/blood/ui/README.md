@@ -1,6 +1,6 @@
 # LNReader’s Blood UI
 
-An isolated native UI slice, not a replacement iOS build. The shipping SwiftUI target, library store, bundles, adapters and release jobs are untouched. Source and toolchain: [Blood v0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26), commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. The workspace lock pins all ten official packages. No renderer sources or prebuilt artifacts are vendored.
+For the **real LNReader app** with your own books and real source catalogs, use the [full product installer](../app/README.md). `product/` owns the live Blood surfaces. The rest of this page describes the **older standalone fixture** retained for regression tests, not the product. Source and toolchain: [Blood v0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26), commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. The workspace lock pins all ten official packages. No renderer sources or prebuilt artifacts are vendored.
 
 ## What is implemented
 
@@ -25,7 +25,7 @@ Tests use original synthetic entries. They drive real Blood scene layout, access
 
 `preview/` is a separate package (`lnreader.preview`); the reusable views do not export the fixture ABI. It has two synthetic novels, a local source and 120 chapters per novel. It implements the four callbacks required by upstream’s `BloodViewController`, with independent main-thread handles, strict versioned route restoration and a private preview cache. It does not read or write LNReader app data.
 
-#### Physical iPhone (fast local install)
+#### Physical iPhone (fixture only)
 
 Use an Apple Silicon Mac with Xcode 26 or newer, an iPhoneOS 26+ SDK, Python 3,
 and the [Blood 0.0.26 compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
@@ -35,11 +35,11 @@ Clone the pinned renderer source once (no CI or release workflow is used):
 git clone --depth 1 --branch v0.0.26 https://github.com/anomalyco/blood.git ~/blood-v0.0.26
 ```
 
-From the LNReader repository root, use the same physical-device workflow as
+To intentionally install the synthetic development fixture **instead of** the real Blood app, use the physical-device workflow from
 `./scripts/install-release.sh fast`:
 
 ```sh
-BLOOD_SOURCE="$HOME/blood-v0.0.26" ./experimental/blood/ui/preview/install-fast.sh
+BLOOD_SOURCE="$HOME/blood-v0.0.26" ./experimental/blood/ui/preview/install-fixture.sh
 ```
 
 This builds a Debug arm64 iPhone static library and links the actual tagged UIKit
@@ -70,7 +70,7 @@ or update the lockfile, or enable unverified local dependencies.
 To build without provisioning, signing or connecting a phone:
 
 ```sh
-BLOOD_SOURCE="$HOME/blood-v0.0.26" ./experimental/blood/ui/preview/install-fast.sh --ipa
+BLOOD_SOURCE="$HOME/blood-v0.0.26" ./experimental/blood/ui/preview/install-fixture.sh --ipa
 ```
 
 Output: `LNReaderBloodPreview-unsigned.ipa` in the repository root. The packer checks

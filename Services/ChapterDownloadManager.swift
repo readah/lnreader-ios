@@ -85,7 +85,7 @@ final class ChapterDownloadManager {
             var completed: [(id: PersistentIdentifier, sourceKey: String, entryURL: String, chapterURL: String)] = []
             for item in try context.fetch(FetchDescriptor<DownloadItem>()) {
                 guard let chapter = item.chapter, let entry = chapter.entry else { context.delete(item); continue }
-                if item.state == .downloading { set(item, .queued) }
+                if let next = item.state.next(.interrupted) { set(item, next) }
                 if let key = key(item) { cache(item.state, for: key) }
                 if item.state == .completed {
                     completed.append((item.persistentModelID, entry.sourceKey, entry.url, chapter.url))
@@ -102,8 +102,8 @@ final class ChapterDownloadManager {
                 }.value
                 guard let self, let context = self.context, !missing.isEmpty else { return }
                 for id in missing {
-                    guard let item = context.model(for: id) as? DownloadItem, item.state == .completed else { continue }
-                    self.set(item, .failed)
+                    guard let item = context.model(for: id) as? DownloadItem, let next = item.state.next(.missingFiles) else { continue }
+                    self.set(item, next)
                     item.error = "Offline files are missing. Retry this download."
                     self.countsChanged(for: item)
                 }
@@ -160,7 +160,8 @@ final class ChapterDownloadManager {
     }
     private var finishedCount: Int { stateCounts[.completed, default: 0] + stateCounts[.failed, default: 0] }
     func pause(_ item: DownloadItem) {
-        set(item, .paused)
+        guard let next = item.state.next(.pause) else { return }
+        set(item, next)
         if active == item.persistentModelID {
             let stopping = worker
             stopping?.cancel()
@@ -296,13 +297,16 @@ final class ChapterDownloadManager {
                     // No save here: `configure` requeues stale `.downloading` rows, and the
                     // outcome below is saved. Coalescing saves (batches of 3 or at queue end)
                     // avoids re-running every `@Query` in the app after every single chapter.
-                    active = item.persistentModelID; set(item, .downloading); item.error = nil
+                    guard let claimed = item.state.next(.claim) else { continue }
+                    active = item.persistentModelID; set(item, claimed); item.error = nil
                     do {
                         try await download(chapter, entry: entry, item: item, sources: sources)
                         try Task.checkCancellation()
                         guard item.modelContext != nil else { continue }
-                        set(item, .completed); item.progress = 1
-                        countsChanged(for: item)
+                        if let finished = item.state.next(.installed) {
+                            set(item, finished); item.progress = 1
+                            countsChanged(for: item)
+                        }
                         if let key = key(item) { liveProgress[key] = nil }
                     } catch {
                         guard item.modelContext != nil else { continue }
@@ -310,7 +314,7 @@ final class ChapterDownloadManager {
                             let state = item.state.afterInterruption
                             if item.state != state { set(item, state) }
                         }
-                        else { set(item, .failed); item.error = error.localizedDescription }
+                        else if let failed = item.state.next(.failed) { set(item, failed); item.error = error.localizedDescription }
                     }
                     if item.modelContext != nil, let key = key(item) { liveProgress[key] = nil }
                     active = nil

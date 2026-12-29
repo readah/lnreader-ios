@@ -1,0 +1,123 @@
+namespace lnreader.productui
+
+@derive(std.Json)
+pub struct Row {
+    id: u64
+    title: str
+    subtitle: str
+    cover: bool
+    showsTitle: bool
+    supportsOptions: bool
+}
+
+/// A complete display projection from the authoritative Swift view model. IDs are scoped to
+/// one surface. They identify rows, never positions. No persistence/network ownership here.
+@derive(std.Json)
+pub struct Projection {
+    rows: Vec<Row> = []
+    columns: u64 = 1
+    grid: bool = false
+    tabs: bool = false
+    selected: u64 = 0
+    status: str = ""
+    hasMore: bool = false
+    options: bool = false
+    dark: bool = true
+    scale: f32 = 1.0
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Action { kind: u32, id: u64 }
+
+const TAP: u32 = 1
+const OPTIONS: u32 = 2
+const NEXT: u32 = 3
+const ART: u32 = 4
+const EVICT: u32 = 5
+
+@derive(Copy)
+pub struct Artwork { image: u32, width: u32, height: u32 }
+
+@derive(Copy, Eq)
+pub enum Message { Tap(u64), Options(u64) }
+
+pub struct Model {
+    projection: Projection = Projection {}
+    keys: Set<u64> = []
+    art: Map<u64, Artwork> = []
+    visible: Vec<u64> = []
+    requestedNext: bool = false
+    actions: Vec<Action> = []
+    offset: f32 = 0.0
+    viewport: f32 = 800.0
+}
+
+pub fn Model.replace(mut m: Model, move p: Projection) -> bool {
+    if p.columns == 0 || p.columns > 8 || p.rows.len() > 100000 || !std.f32.is_finite(p.scale)
+        || p.scale < 0.8 || p.scale > 2.5 { return false }
+    let keys: Set<u64> = []
+    for row in p.rows {
+        if row.id == 0 || row.title.is_empty() || !keys.insert(row.id) { return false }
+    }
+    if p.tabs && p.rows.len() != 5 { return false }
+
+    // Any previously queued UI action refers to the old visible projection.
+    m.actions.clear()
+    for id in m.visible {
+        if !keys.contains(id) {
+            let _ = m.art.remove(id)
+            m.actions.push(Action { kind: EVICT, id })
+        }
+    }
+    m.keys = move keys
+    m.projection = move p
+    m.requestedNext = false
+    true
+}
+
+pub fn Model.click(mut m: Model, msg: Message) {
+    let (kind, id) = match msg { .Tap(id) => (TAP, id), .Options(id) => (OPTIONS, id) }
+    if !m.keys.contains(id) { return }
+    if kind == OPTIONS {
+        if !m.projection.options { return }
+        for row in m.projection.rows {
+            if row.id == id && !row.supportsOptions { return }
+        }
+    }
+    m.actions.push(Action { kind, id })
+}
+
+pub fn Model.artwork(mut m: Model, id: u64, image: u32, width: u32, height: u32) -> bool {
+    if image == 0 {
+        let _ = m.art.remove(id)
+        return true
+    }
+    if !m.keys.contains(id) || width == 0 || height == 0 || !m.visible.contains(id) { return false }
+    m.art.insert(id, Artwork { image, width, height })
+    true
+}
+
+pub fn Model.visibility(mut m: Model, move wanted: Vec<u64>, atEnd: bool) {
+    for id in m.visible {
+        if !wanted.contains(id) {
+            let _ = m.art.remove(id)
+            m.actions.push(Action { kind: EVICT, id })
+        }
+    }
+    for id in wanted {
+        if !m.visible.contains(id) {
+            m.actions.push(Action { kind: ART, id })
+        }
+    }
+    m.visible = move wanted
+    if atEnd && m.projection.hasMore && !m.requestedNext {
+        m.requestedNext = true
+        m.actions.push(Action { kind: NEXT, id: 0 })
+    }
+}
+
+pub fn Model.take(mut m: Model) -> Option<Action> {
+    if m.actions.is_empty() { return .None }
+    let value = m.actions.remove(0) catch { std.NotFound { .. } => return .None }
+    .Some(value)
+}

@@ -86,7 +86,7 @@ class BootstrapTests(unittest.TestCase):
 
     def invoke(self, **extra_env):
         self.calls.write_text("")
-        result = subprocess.run([str(self.preview / "install-fast.sh"), "--ipa"],
+        result = subprocess.run([str(self.preview / "install-fixture.sh"), "--ipa"],
                                 cwd=self.workspace, env=dict(self.env, **extra_env),
                                 text=True, capture_output=True)
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]

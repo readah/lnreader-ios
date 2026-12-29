@@ -300,11 +300,17 @@ struct ReaderView: View {
             if isLoading {
                 LoadingView(message: "Loading chapter...")
             } else if let error = errorMessage {
-                ContentUnavailableView(
-                    "Couldn't load chapter",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(error)
-                )
+                ContentUnavailableView {
+                    Label("Couldn't load chapter", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try again") {
+                        isLoading = true
+                        startChapterLoad()
+                    }
+                    .appBorderedButtonStyle()
+                }
             } else {
                 ReaderContent(
                     htmlContent: htmlContent,

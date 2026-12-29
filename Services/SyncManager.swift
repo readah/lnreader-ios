@@ -136,9 +136,14 @@ final class SyncManager {
     }
 
     func requestPasswordReset(email: String) async {
+        #if LNREADER_BLOOD
+        let redirect = "\(EntryLink.scheme)://reset-password"
+        #else
+        let redirect = "lnreader://reset-password"
+        #endif
         await run("Password reset email requested") {
             try await requestRaw(path: "/api/auth/request-password-reset", method: "POST", bodyData: try jsonData([
-                "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "redirectTo": "lnreader://reset-password",
+                "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "redirectTo": redirect,
             ]))
         }
     }
@@ -151,7 +156,18 @@ final class SyncManager {
         }
     }
 
+    #if LNREADER_BLOOD
+    static let uploadUnavailable = "Cloud upload is unavailable in LNReader Blood because the server cannot protect a newer cloud copy from being overwritten. You can still download your library or export a local backup."
+    #endif
+
     func push(profile: UserProfile, sources: [any CatalogSource], context: ModelContext) async {
+        #if LNREADER_BLOOD
+        // The v2 backend's PUT is unconditional. A check before it cannot prevent
+        // a concurrent production-device edit. Refuse before staging *any* blob.
+        guard !isWorking else { return }
+        lastMessage = nil
+        lastError = Self.uploadUnavailable
+        #else
         await run("Uploaded library, books and bookmarks", title: "Syncing up") {
             try context.save()
             struct Meta: Decodable { let syncVersion: Int? }
@@ -197,6 +213,7 @@ final class SyncManager {
             guard result.ok, let date = SyncWire.date(from: result.updatedAt) else { throw SyncError.requestFailed("The backend did not confirm the upload.") }
             lastSyncedAt = date
         }
+        #endif
     }
 
     func restore(into context: ModelContext) async {

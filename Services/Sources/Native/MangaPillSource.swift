@@ -70,7 +70,12 @@ struct MangaPillSource: MangaSource {
         let status: String
         if case .option(let selected) = filters["status"] { status = selected }
         else { status = "" }
+        #if LNREADER_BLOOD
+        guard let path = BloodCatalogRoutes.path(.mangaPillSearch, page: page, query: title, type: type, status: status)
+        else { throw SourceError.parseFailed("MangaPill catalog URL") }
+        #else
         let path = "/search?q=\(title.queryEscaped)&type=\(type.queryEscaped)&status=\(status.queryEscaped)&page=\(page)"
+        #endif
         let document = try await load(path)
         guard try document.select("form[action=/search]").first() != nil else {
             throw SourceError.parseFailed("MangaPill search form")

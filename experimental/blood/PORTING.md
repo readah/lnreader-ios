@@ -2,6 +2,8 @@
 
 This is an experimental port of LNReader, not a replacement iOS release. Its baseline is [LNReader 4fd1c74](https://github.com/readah/lnreader-ios/tree/4fd1c74dd9f32b288184c7f177277a1f05854cbf) (2.6.0, build 38, iOS 26). Keep the shipping target, store, signing, AltStore feed and release jobs unchanged until the replacement passes on Apple hardware.
 
+The isolated `Blood` configuration now implements a [full-target hybrid device build](app/README.md). The sections below are design rationale and validation gates, not a claim that the integrated app has passed an Apple hardware test.
+
 ## What can actually run
 
 Use [Blood v0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), source commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. Its [target table](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md) supports static archives and LLVM IR for arm64 iPhones and arm64 iOS simulators (17.4 floor). These are **different platforms**, not two interchangeable arm64 archives. There's no supported iOS app-executable output or Intel iOS simulator in that table. An Xcode app must host the Blood archive and own signing, lifecycle, entitlements and resources.

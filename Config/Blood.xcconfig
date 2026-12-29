@@ -1,0 +1,19 @@
+// Development-only device configuration. The regular Debug/Release configurations
+// never import these modules or link these archives. Borrow the developer's team,
+// not their production bundle identifier, name, entitlements or signing profile.
+#include "Signing.xcconfig"
+
+PRODUCT_NAME = LNReaderBloodPreview
+PRODUCT_MODULE_NAME = LNReader
+DISPLAY_NAME = LNReader Blood
+PRODUCT_BUNDLE_IDENTIFIER = org.readah.lnreader.bloodpreview
+CODE_SIGN_ENTITLEMENTS =
+ENABLE_DEBUG_DYLIB = NO
+
+BLOOD_APP_BUILD_DIR = $(SRCROOT)/.build/blood-app
+INFOPLIST_FILE = $(BLOOD_APP_BUILD_DIR)/Info.plist
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LNREADER_BLOOD
+SWIFT_INCLUDE_PATHS = $(inherited) "$(BLOOD_APP_BUILD_DIR)/core" "$(BLOOD_APP_BUILD_DIR)/ui"
+HEADER_SEARCH_PATHS = $(inherited) "$(BLOOD_APP_BUILD_DIR)/core" "$(BLOOD_APP_BUILD_DIR)/ui"
+LIBRARY_SEARCH_PATHS = $(inherited) "$(BLOOD_APP_BUILD_DIR)"
+OTHER_LDFLAGS = $(inherited) -lLNReaderBlood -lLNReaderBloodUI -lLNReaderBloodRenderer -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface

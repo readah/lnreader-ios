@@ -95,10 +95,10 @@ pub fn DownloadQueue.from_stored(epoch: u64, rows: [StoredDownload]) -> Result<D
     for row in rows {
         if queue.phases.contains(row.key) { return .Err(.DuplicateChapter) }
         let .Some(stored) = DownloadPhase.from_raw(row.raw_phase) else { return .Err(.UnknownPhase) }
-        let restored: DownloadPhase = match stored {
-            .Downloading => .Queued,
-            .Completed if row.manifest_missing => .Failed,
-            _ => stored,
+        let restored = stored
+        if stored.next(.Interrupted) is .Some(next) { restored = next }
+        else if row.manifest_missing {
+            if stored.next(.MissingFiles) is .Some(next) { restored = next }
         }
         queue.set_phase(row.key, .Some(restored))
     }
@@ -118,20 +118,22 @@ pub fn DownloadQueue.enqueue(mut queue: DownloadQueue, key: lnreader.core.Chapte
 }
 
 pub fn DownloadQueue.retry(mut queue: DownloadQueue, key: lnreader.core.ChapterKey, including_paused: bool) -> bool {
-    let phase = queue.phase(key)
-    if !(phase is .Some(.Failed)) && !(including_paused && phase is .Some(.Paused)) { return false }
-    queue.set_phase(key, .Some(.Queued))
+    let .Some(phase) = queue.phase(key) else { return false }
+    let event: DownloadEvent = if including_paused { .Resume } else { .RetryFailed }
+    let .Some(next) = phase.next(event) else { return false }
+    queue.set_phase(key, .Some(next))
     true
 }
 
 pub fn DownloadQueue.claim(mut queue: DownloadQueue, key: lnreader.core.ChapterKey, path: Connection) -> Option<TransferID> {
     if path != .Allowed || queue.worker is .Some(_) || queue.attempt == std.u64.MAX { return .None }
-    if !(queue.phase(key) is .Some(.Queued)) { return .None }
+    let .Some(phase) = queue.phase(key) else { return .None }
+    let .Some(next) = phase.next(.Claim) else { return .None }
     queue.attempt += 1
     queue.worker = .Some(key.clone())
     queue.stopping = false
     queue.measured = .None
-    queue.set_phase(key, .Some(.Downloading))
+    queue.set_phase(key, .Some(next))
     .Some(TransferID { epoch: queue.epoch, attempt: queue.attempt })
 }
 
@@ -160,9 +162,10 @@ priv fn DownloadQueue.stop_worker_for(mut queue: DownloadQueue, key: lnreader.co
 }
 
 pub fn DownloadQueue.pause(mut queue: DownloadQueue, key: lnreader.core.ChapterKey) -> bool {
-    if !(queue.phase(key) is .Some(.Queued) | .Some(.Downloading)) { return false }
+    let .Some(phase) = queue.phase(key) else { return false }
+    let .Some(next) = phase.next(.Pause) else { return false }
     queue.stop_worker_for(key)
-    queue.set_phase(key, .Some(.Paused))
+    queue.set_phase(key, .Some(next))
     true
 }
 

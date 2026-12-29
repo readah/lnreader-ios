@@ -19,6 +19,11 @@ enum PagePrefetchPlan {
         ahead: Int = 6,
         behind: Int = 1
     ) -> [Int] {
+        #if LNREADER_BLOOD
+        if let order = BloodReading.prefetchOrder(current: current, count: pageCount, ahead: ahead, behind: behind) {
+            return order
+        }
+        #endif
         guard pageCount > 0 else { return [] }
         let current = min(max(current, 0), pageCount - 1)
 

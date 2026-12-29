@@ -1,0 +1,58 @@
+namespace lnreader.jobs
+
+/// day is the start of the local-calendar day supplied by the host, not a
+/// truncated UTC timestamp. Zero is a valid date, so absence has its own tag.
+/// entry is a collision-free call-local book ID, or zero for an orphan.
+@repr(C) @derive(Copy)
+pub struct ReadingFeedKey { day: f64, entry: u64, dated: u8 }
+@repr(C) @derive(Copy)
+pub struct ReadingFeedSlot { index: u64, starts_day: u8, starts_run: u8 }
+
+@derive(Copy) priv struct RankedFeedKey { index: u64, key: ReadingFeedKey }
+priv fn day_order(a: ReadingFeedKey, b: ReadingFeedKey) -> std.Ordering {
+    if a.dated != b.dated { return b.dated.cmp(a.dated) }
+    if a.dated == 0 || a.day == b.day { return .Equal }
+    if a.day > b.day { .Less } else { .Greater }
+}
+
+priv fn feed_slot(index: u64, key: ReadingFeedKey, previous: Option<ReadingFeedKey>) -> ReadingFeedSlot {
+    let .Some(last) = previous else { return ReadingFeedSlot { index, starts_day: 1, starts_run: 1 } }
+    let fresh_day = day_order(last, key) != .Equal
+    ReadingFeedSlot { index, starts_day: if fresh_day { 1 } else { 0 },
+        starts_run: if fresh_day || key.entry == 0 || last.entry != key.entry { 1 } else { 0 } }
+}
+
+/// Full and Minimal History/Updates share this layout. Equal-day rows preserve
+/// their query order. Only back-to-back reads of the same entry collapse; runs
+/// never cross a day boundary and every orphan starts its own row.
+@export("lnr_blood_feed_layout")
+pub fn abi_reading_feed(keys: [ReadingFeedKey], mut slots: [ReadingFeedSlot]) -> u32 {
+    if slots.len() != keys.len() { return 1 }
+    let sorted = true
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if key.dated > 1 || !key.day.is_finite() { return 1 }
+        if i > 0 && day_order(keys[i - 1], key) == .Greater { sorted = false }
+    }
+    let previous: Option<ReadingFeedKey> = .None
+    if sorted {
+        // The production queries are newest first; no extra sort/allocation.
+        for i in 0..keys.len() {
+            slots[i] = feed_slot(i, keys[i], previous)
+            previous = .Some(keys[i])
+        }
+    } else {
+        let ranked: Vec<RankedFeedKey> = []
+        for i in 0..keys.len() { ranked.push(RankedFeedKey { index: i, key: keys[i] }) }
+        ranked.sort_by { (a: RankedFeedKey, b: RankedFeedKey) -> std.Ordering =>
+            let order = day_order(a.key, b.key)
+            if order == .Equal { a.index.cmp(b.index) } else { order }
+        }
+        for i in 0..ranked.len() {
+            let row = ranked[i]
+            slots[i] = feed_slot(row.index, row.key, previous)
+            previous = .Some(row.key)
+        }
+    }
+    0
+}

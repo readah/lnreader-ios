@@ -1,0 +1,54 @@
+namespace lnreader.jobs
+
+/// Commands operate on the durable row's *current* phase. A late completion may
+/// not resurrect a paused, retried or removed transfer. Bytes, cancellation and
+/// the single worker slot stay in the native host.
+@derive(Copy, Eq) pub enum DownloadEvent {
+    Interrupted, RetryFailed, Resume, Pause, Claim, Installed, Failed, MissingFiles,
+}
+
+pub fn DownloadPhase.next(phase: DownloadPhase, event: DownloadEvent) -> Option<DownloadPhase> {
+    match event {
+        .Interrupted if phase == .Downloading => .Some(.Queued),
+        .RetryFailed if phase == .Failed => .Some(.Queued),
+        .Resume if phase == .Failed || phase == .Paused => .Some(.Queued),
+        .Pause if phase == .Queued || phase == .Downloading => .Some(.Paused),
+        .Claim if phase == .Queued => .Some(.Downloading),
+        .Installed if phase == .Downloading => .Some(.Completed),
+        .Failed if phase == .Downloading => .Some(.Failed),
+        .MissingFiles if phase == .Completed => .Some(.Failed),
+        _ => .None,
+    }
+}
+
+/// Scalar tags are an ABI only: never write them into the SwiftData store.
+/// 1..5 = queued, downloading, paused, completed, failed; 0 = disallowed;
+/// 255 = unrecognised input. Events below have stable explicit tags.
+@export("lnr_blood_download_transition")
+pub fn abi_download_transition(state: u8, event: u8) -> u8 {
+    let phase: DownloadPhase = match state {
+        1 => .Queued, 2 => .Downloading, 3 => .Paused, 4 => .Completed, 5 => .Failed,
+        _ => { return 255 },
+    }
+    let command: DownloadEvent = match event {
+        1 => .Interrupted, 2 => .RetryFailed, 3 => .Resume, 4 => .Pause,
+        5 => .Claim, 6 => .Installed, 7 => .Failed, 8 => .MissingFiles,
+        _ => { return 255 },
+    }
+    match phase.next(command) {
+        .None => 0,
+        .Some(.Queued) => 1, .Some(.Downloading) => 2, .Some(.Paused) => 3,
+        .Some(.Completed) => 4, .Some(.Failed) => 5,
+    }
+}
+
+/// 0 idle / 1 resume / 2 wait for connection / 3 wait for Wi-Fi.
+@export("lnr_blood_download_connection")
+pub fn abi_download_connection(has_work: u8, connected: u8, wifi: u8, wifi_only: u8) -> u8 {
+    if has_work > 1 || connected > 1 || wifi > 1 || wifi_only > 1 { return 255 }
+    if has_work == 0 { return 0 }
+    let path: NetworkPath = if connected == 0 { .Offline } else if wifi == 1 { .WiFi } else { .Other }
+    match connection(path, wifi_only == 1) {
+        .Allowed => 1, .WaitForNetwork => 2, .WaitForWiFi => 3,
+    }
+}

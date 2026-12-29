@@ -16,6 +16,11 @@ struct SourceDetailView: View {
     @State private var searchText = ""
     @Environment(\.noLiquidGlass) private var classic
     @State private var listingRequest = SourceListingRequest<SourceEntry>()
+    #if LNREADER_BLOOD
+    @State private var catalogHandles = BloodCatalogHandles()
+    @State private var openEntry: SourceEntry?
+    @State private var activeBloodPage: SourceListingRequest<SourceEntry>.Page?
+    #endif
     private var pageSearch: AppPageSearch {
         AppPageSearch(text: $searchText, prompt: "Search \(title)") {
             let query = searchText
@@ -86,15 +91,20 @@ struct SourceDetailView: View {
     private var homepage: URL? { source?.homepage }
 
     var body: some View {
-        ScrollView {
-            if classic { pageSearch.field }
-            if entries.isEmpty {
-                // Keep the input tappable, including Retry and zero results.
-                // A full-page overlay would sit above the scrolling field.
-                listingStatus.frame(maxWidth: .infinity, minHeight: 300)
-            } else {
-                entriesLayout
+        Group {
+            #if LNREADER_BLOOD
+            bloodCatalog
+            #else
+            ScrollView {
+                if classic { pageSearch.field }
+                if entries.isEmpty {
+                    // Never put a full-page overlay above the input.
+                    listingStatus.frame(maxWidth: .infinity, minHeight: 300)
+                } else {
+                    entriesLayout
+                }
             }
+            #endif
         }
         .appNavigationTitle(title)
         .appPageSearch(pageSearch)
@@ -168,6 +178,77 @@ struct SourceDetailView: View {
             }
         }
     }
+
+    #if LNREADER_BLOOD
+    private var bloodCatalog: some View {
+        VStack(spacing: 0) {
+            if classic { pageSearch.field }
+            if entries.isEmpty {
+                listingStatus.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { geometry in
+                    // The source may repeat the last book of one page on the next.
+                    // Present just one row per provider identity, not per title.
+                    let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let rows = bloodCatalogRows
+                    let columns = columnCount >= LibraryGridColumns.range.lowerBound
+                        ? min(columnCount, LibraryGridColumns.range.upperBound)
+                        : max(1, Int((geometry.size.width + 12) / (LayoutConstants.gridItemMinSize + 12)))
+                    BloodRowsView(rows: rows, layout: displayMode == .list ? .list : .grid(columns: columns),
+                                  status: listingRequest.isAppending ? "Loading more…" : nil,
+                                  hasMore: listingRequest.hasMore, onTap: { id in
+                        guard let original = catalogHandles.key(for: id) else { return }
+                        openEntry = byID[original]
+                    }, onNearEnd: { claimBloodPage(retry: false) })
+                }
+                if let message = listingRequest.appendError {
+                    VStack(spacing: 3) {
+                        Text("Couldn’t load the next page").font(.headline)
+                        Text(message).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+                        Button("Retry") { claimBloodPage(retry: true) }
+                    }
+                    .padding(8)
+                }
+            }
+        }
+        .appBackdrop()
+        .appNavigationDestination(item: $openEntry) { entry in EntryDetailView(sourceEntry: entry) }
+        .task(id: activeBloodPage) { [request = activeBloodPage] in
+            guard let request, let source else { return }
+            do {
+                let next = try await fetchPage(request.number, from: source)
+                try Task.checkCancellation()
+                var seen = Set(entries.map(\.id))
+                let fresh = next.entries.filter { seen.insert($0.id).inserted }
+                if fresh.isEmpty, !next.entries.isEmpty, next.hasNextPage {
+                    // A bad pager must not spin on the same full page indefinitely.
+                    listingRequest.finish(request, failed: true, message: "The source repeated the previous page.")
+                } else {
+                    listingRequest.append(request, entries: fresh, hasMore: next.hasNextPage)
+                }
+            } catch {
+                listingRequest.finish(request, failed: !Task.isCancelled, message: error.localizedDescription)
+            }
+            if activeBloodPage == request { activeBloodPage = nil }
+        }
+        .onChange(of: listingRequest.revision) { _, _ in activeBloodPage = nil }
+        .onDisappear { activeBloodPage = nil }
+    }
+
+    private func claimBloodPage(retry: Bool) {
+        if let page = listingRequest.claimPage(retry: retry) { activeBloodPage = page }
+    }
+
+    private var bloodCatalogRows: [BloodUIRow] {
+        var seen = Set<String>()
+        return entries.compactMap { entry in
+            guard seen.insert(entry.id).inserted else { return nil }
+            let author = displayMode == .comfortable || displayMode == .list ? entry.author ?? "" : ""
+            return BloodUIRow(id: catalogHandles.id(for: entry.id), title: entry.title, subtitle: author,
+                              coverURL: entry.thumbnailURL, showsTitle: displayMode != .coverOnly)
+        }
+    }
+    #endif
 
     @ViewBuilder
     private var listingStatus: some View {

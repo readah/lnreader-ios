@@ -5,8 +5,13 @@ import UIKit
 import UserNotifications
 
 @MainActor enum LibraryMaintenance {
+    #if LNREADER_BLOOD
+    static let refreshID = "org.readah.lnreader.bloodpreview.library.refresh"
+    static let downloadID = "org.readah.lnreader.bloodpreview.chapter.downloads"
+    #else
     static let refreshID = "com.lnreader.library.refresh"
     static let downloadID = "com.lnreader.chapter.downloads"
+    #endif
     static var container: ModelContainer?
 
     /// Copy reads to same-numbered chapters from other scanlators, once, for

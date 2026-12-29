@@ -22,22 +22,13 @@ priv fn later(local: Option<f64>, incoming: Option<f64>) -> Option<f64> {
 }
 
 priv fn merge_part(mut local: Part, saved: Part) {
-    // These flags are additive for a backup import, not an authoritative
-    // user-initiated unbookmark/mark-unread edit.
-    local.read = local.read || saved.read
-    local.bookmark = local.bookmark || saved.bookmark
-    if saved.progress > local.progress {
-        local.progress = saved.progress
-        // Manga or an older client can advance a percentage without a novel
-        // cursor. Absence is not an instruction to erase the last known one.
-        if saved.paragraph is .Some(_) { local.paragraph = saved.paragraph }
-    } else if saved.progress == local.progress && local.paragraph is .None {
-        local.paragraph = saved.paragraph
-    }
-    if saved.page > local.page {
-        local.page = saved.page
-        local.pages_left = saved.pages_left
-    }
+    let mark = merged_mark(mark_from_part(local), mark_from_part(saved))
+    local.read = mark.read == 1
+    local.bookmark = mark.bookmark == 1
+    local.progress = mark.progress
+    local.paragraph = if mark.has_paragraph == 1 { .Some(mark.paragraph) } else { .None }
+    local.page = mark.page
+    local.pages_left = mark.pages_left
     if saved.last_read is .Some(_) {
         local.last_read = later(local.last_read, saved.last_read)
         local.time_read = later(local.time_read, saved.time_read)

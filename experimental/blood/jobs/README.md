@@ -1,6 +1,15 @@
 # Download jobs, library refresh, cloud upload
 
-`lnreader.jobs` contains pure Blood state transitions. The existing Swift app does not call them yet. There is no HTTP, Apple API, cloud login, filesystem, or database access in these files.
+`lnreader.jobs` contains pure Blood policy, not transport or a second database. The physical LNReader Blood app calls its download transition/network ABI from the native worker and its feed layout from both standard and Minimal History/Updates. Native SwiftData, actual chapter transfers and Apple background tasks remain the source of truth. The portable queue, refresh and cloud state-machine tests are not a claim that an Apple server or task has run.
+
+## Active app paths
+
+- Download claims, user pause/resume, retry-failed, interruption, missing manifests and terminal events all use the same transition rules as the headless queue. A stopped chapter cannot finish a different attempt. The real worker retains durable ordering and file operations.
+- The host passes the calendar's local start-of-day and per-call book identities to Blood. Blood returns stable day sections and consecutive history runs, without moving a SwiftData model. Empty/unknown dates and orphan records remain visible. Both tab styles preserve their cover/chapter actions and history controls.
+- Local backup restore delegates per-title chapter flags and reader cursors to `lnr_blood_merge_backup_marks`. Compare chapter URLs in Swift (source- and title-scoped); equal chapter numbers with different scanlators stay distinct. The host owns authentication, decryption, decompression, schema checks and explicit import.
+- The variant has a separate app container, foreground/continued/background task IDs and audio session ID. No shared keychain entitlement is needed. To bring data across, explicitly export/import a .lnbk (supply the original recovery key if encrypted) or use Sync download; ordinary offline source downloads aren't in that backup and may need downloading again.
+- Cloud restore remains available. The v2 endpoint cannot condition a whole-library PUT on the revision reviewed, so the experimental app refuses uploads before sending any blob or snapshot. The shipping app is unchanged.
+- Run `integration/storage/check.sh` for a real static-library + native Swift bridge check against synthetic display/backup values. It needs Swift and Blood but no Apple SDK. Actual SwiftData, background execution and iPhone File Picker/signing remain Apple-device tests.
 
 ## How to drive a download
 

@@ -1,0 +1,41 @@
+namespace lnreader.core
+
+test "library tri-state filtering batches raw tags and leaves output untouched on bad input" {
+    let out = [99u64, 99, 99, 99, 99]
+    let count = 77u64
+    assert library_filter([3u8, 10, 6, 2, 19], 2u8, 8u8, mut out, mut count) == 0
+    assert count == 4 && out == [0u64, 2, 3, 4, 99]
+    assert library_filter([3u8, 64], 2u8, 8u8, mut out, mut count) == 1
+    assert library_filter([3u8], 2u8, 2u8, mut out, mut count) == 1
+    assert count == 4 && out == [0u64, 2, 3, 4, 99]
+    assert library_filter([], 0u8, 0u8, mut out, mut count) == 0 && count == 0
+}
+
+test "library sort keeps zero counts at the tail when selected and preserves full width ranks" {
+    let rows = [
+        LibraryRank { key: 0, empty: 1 },
+        LibraryRank { key: std.u64.MAX - 1, empty: 0 },
+        LibraryRank { key: std.u64.MAX, empty: 0 },
+        LibraryRank { key: 0, empty: 0 },
+        LibraryRank { key: std.u64.MAX - 1, empty: 0 }
+    ]
+    let out = [99u64, 99, 99, 99, 99]
+    assert library_sort(rows, 1, 1, mut out) == 0 && out == [3u64,1,4,2,0]
+    assert library_sort(rows, 0, 1, mut out) == 0 && out == [2u64,1,4,3,0]
+    assert library_sort(rows, 1, 0, mut out) == 0 && out == [0u64,3,1,4,2]
+    assert library_sort([LibraryRank { key: 1, empty: 4 }], 1, 1, mut out) == 1
+    assert out == [0u64,3,1,4,2]
+}
+
+test "resume reopens unfinished chapters then advances past the latest read chapter" {
+    let last = std.u64.MAX
+    let position = 77u64
+    assert chapter_resume([], last, mut position) == 2 && position == 77
+    assert chapter_resume([1u8,0,1,1], 3, mut position) == 0 && position == 3
+    assert chapter_resume([1u8,0,1,1], 1, mut position) == 0 && position == 2
+    assert chapter_resume([1u8,0,1,0], last, mut position) == 0 && position == 0
+    assert chapter_resume([0u8,0,0], last, mut position) == 0 && position == 2
+    assert chapter_resume([1u8,1,1], last, mut position) == 0 && position == 0
+    assert chapter_resume([1u8,1], 2, mut position) == 1 && position == 0
+    assert chapter_resume([0u8,2], last, mut position) == 1 && position == 0
+}

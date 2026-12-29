@@ -1,0 +1,89 @@
+namespace lnreader.productui
+
+fn row(id: u64) -> Row {
+    Row { id, title: "Entry ${id}", subtitle: "Sample metadata", cover: true, showsTitle: true, supportsOptions: true }
+}
+
+fn projection(count: u64, grid: bool = false, tabs: bool = false) -> Projection {
+    let rows: Vec<Row> = []
+    for i in 1..count + 1 { rows.push(row(i)) }
+    Projection { rows, grid, columns: if grid { 3 } else { 1 }, options: true, hasMore: !tabs, tabs, selected: 1 }
+}
+
+fn wire(kind: u32, x: f32, y: f32, time: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: time }
+}
+
+fn tap(mut m: Model, mut scene: ui.Scene<Message>, id: ui.Id) {
+    let .Some(r) = scene.rect_of(id) else { assert false; return }
+    let x = r.x + 0.5 * r.w; let y = r.y + 0.5 * r.h
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_DOWN, x, y, 10), draw, on)
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_UP, x, y, 20), draw, on)
+}
+
+test "actual projection rejects duplicate IDs and preserves the previously valid row mapping" {
+    let m = Model {}
+    assert m.replace(projection(3))
+    let invalid = Projection { rows: [row(7), row(7)] }
+    assert !m.replace(move invalid)
+    assert m.projection.rows.len() == 3 && m.keys.contains(2) && !m.keys.contains(7)
+    m.click(.Tap(2))
+    m.click(.Tap(7))
+    assert m.take() == .Some(Action { kind: TAP, id: 2 })
+    assert m.take() is .None
+}
+
+test "actual grid cover and separate options target emit stable host row identities" {
+    let m = Model {}
+    assert m.replace(projection(20, true))
+    let scene = ui.Scene.open<Message>(256, 390.0, 844.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let card = ui.key("root").child("rows").child("line-0").child("row-1")
+    assert scene.a11y.speak(card.child("hit")).contains("Entry 1")
+    tap(mut m, mut scene, card.child("hit").child("cover"))
+    assert m.take() == .Some(Action { kind: TAP, id: 1 })
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    tap(mut m, mut scene, card.child("options"))
+    assert m.take() == .Some(Action { kind: OPTIONS, id: 1 })
+}
+
+test "real retained list realizes a bounded number of rows and issues one append at its measured edge" {
+    let m = Model {}
+    assert m.replace(projection(500))
+    let scene = ui.Scene.open<Message>(256, 390.0, 844.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    assert m.visible.len() < 40 && m.visible.len() > 0
+    let .Some(first) = m.take() else { assert false; return }
+    assert first.kind == ART && first.id == 1
+    while m.take() is .Some(_) {}
+    let list = ui.key("root").child("rows")
+    let .Some(range) = scene.scroll_range_of(list) else { assert false; return }
+    let .Some(rect) = scene.rect_of(list) else { assert false; return }
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_MOVE, rect.x + 8.0, rect.y + 8.0, 100), draw, on)
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_SCROLL, 0.0, -range.most, 110), draw, on)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let next: u64 = 0
+    while m.take() is .Some(a) { if a.kind == NEXT { next += 1 } }
+    assert next == 1 && m.visible.len() < 40 && m.visible.contains(500)
+}
+
+test "real selected tab remains a named button and tapping it emits reselect intent" {
+    let m = Model {}
+    assert m.replace(projection(5, false, true))
+    let scene = ui.Scene.open<Message>(128, 390.0, 56.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let tab = ui.key("root").child("tab-1")
+    assert scene.a11y.speak(tab) == "Entry 1, button, selected"
+    tap(mut m, mut scene, tab)
+    assert m.take() == .Some(Action { kind: TAP, id: 1 })
+}

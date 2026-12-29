@@ -1,3 +1,6 @@
+#if LNREADER_BLOOD
+typealias SourceListingRequest<Item> = BloodSourceListingRequest<Item>
+#else
 // The displayed books belong to one submitted source query + filter revision.
 // Starting, failing or clearing page one can never leave page two appendable
 // to a different listing. The native input owns the draft independently.
@@ -68,3 +71,4 @@ struct SourceListingRequest<Item> {
 
     mutating func leavePage() { pendingPage = nil }
 }
+#endif

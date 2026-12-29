@@ -1,0 +1,93 @@
+// Typed stand-ins only for the Apple model properties read by these bridges.
+// The C ABI, Swift adapters, DownloadState rules and runtime scope are real.
+import Foundation
+
+struct Entry { let persistentModelID: Int }
+struct Chapter {
+    let id: Int
+    var dateFetch: Date? = nil
+    var entry: Entry? = nil
+    var progress: Double = 0
+    var paragraphIndex: Int? = nil
+    var lastPageRead: Int = 0
+    var pagesLeft: Int = 0
+    var read = false
+    var bookmark = false
+}
+struct History { let lastRead: Date; let chapter: Chapter? }
+struct HistoryRun { let items: [History] }
+enum LibraryBackup {
+    struct Part {
+        let url: String
+        var progress: Double = 0
+        var paragraph: Int? = nil
+        var page = 0
+        var pagesLeft = 0
+        var read = false
+        var bookmark = false
+    }
+}
+extension Date {
+    var daySectionTitle: String { String(timeIntervalSinceReferenceDate) }
+}
+
+@main struct StorageBridgeChecks {
+    static func main() throws {
+        BloodRuntime.validateLinkedCore()
+
+        let states: [DownloadState] = [.queued, .downloading, .paused, .completed, .failed]
+        let events: [DownloadState.Event] = [.interrupted, .retryFailed, .resume, .pause, .claim, .installed, .failed, .missingFiles]
+        let allowed: [[DownloadState?]] = [
+            [nil, nil, nil, .paused, .downloading, nil, nil, nil],
+            [.queued, nil, nil, .paused, nil, .completed, .failed, nil],
+            [nil, nil, .queued, nil, nil, nil, nil, nil],
+            [nil, nil, nil, nil, nil, nil, nil, .failed],
+            [nil, .queued, .queued, nil, nil, nil, nil, nil]
+        ]
+        for (s, state) in states.enumerated() {
+            for (e, event) in events.enumerated() {
+                precondition(state.next(event) == allowed[s][e])
+            }
+        }
+        for work in [false, true] {
+            for connected in [false, true] {
+                for wifi in [false, true] {
+                    for only in [false, true] {
+                        let expected: DownloadConnectionAction = !work ? .idle : !connected ? .waitForNetwork : only && !wifi ? .waitForWiFi : .resume
+                        precondition(DownloadConnectionAction.evaluate(hasWork: work, connected: connected, onWiFi: wifi, wifiOnly: only) == expected)
+                    }
+                }
+            }
+        }
+        let a = Entry(persistentModelID: 71), b = Entry(persistentModelID: 53)
+        let day = Date(timeIntervalSince1970: 1_750_000_000), yesterday = day.addingTimeInterval(-86400)
+        let days = [yesterday, day, day, day, day, day, yesterday]
+        let books: [Entry?] = [a, a, a, b, nil, nil, b]
+        let reads = days.indices.map { History(lastRead: days[$0], chapter: Chapter(id: $0, entry: books[$0])) }
+        let runs = BloodReadingFeed.history(reads)!
+        precondition(runs.map { $0.items.map { $0.items.map { $0.chapter!.id } } } == [[[1,2],[3],[4],[5]], [[0],[6]]])
+        let updates = BloodReadingFeed.updates([Chapter(id: 0), Chapter(id: 1, dateFetch: yesterday), Chapter(id: 2, dateFetch: day), Chapter(id: 3, dateFetch: day)])!
+        precondition(updates.map { $0.items.map(\.id) } == [[2,3], [1], [0]])
+        precondition(updates.last?.key == "Unknown")
+        precondition(BloodReadingFeed.updates([])?.isEmpty == true && BloodReadingFeed.history([])?.isEmpty == true)
+
+        let count = 3956
+        let existing = ["/group-A": Chapter(id: 1, progress: 42.25, paragraphIndex: 12, lastPageRead: 4, pagesLeft: 8, bookmark: true),
+                        "/group-B": Chapter(id: 2, progress: 75, paragraphIndex: 8, lastPageRead: 6, pagesLeft: 10)]
+        var saved = [LibraryBackup.Part(url: "/group-A", progress: 63, page: 4, pagesLeft: 94, read: true),
+                     LibraryBackup.Part(url: "/group-B", progress: 21, paragraph: 99, page: 8, pagesLeft: 9)]
+        for i in 2..<count { saved.append(LibraryBackup.Part(url: "/new/\(i)", page: 0, pagesLeft: i)) }
+        let result = try BloodBackupMerge.marks(for: saved, existing: existing)
+        precondition(result.count == count)
+        precondition(result[0].progress == 63 && result[0].paragraph == 12 && result[0].has_paragraph == 1)
+        precondition(result[0].pages_left == 8 && result[0].bookmark == 1 && result[0].read == 1)
+        precondition(result[1].progress == 75 && result[1].paragraph == 8 && result[1].pages_left == 9 && result[1].page == 8)
+        precondition((2..<count).allSatisfy { result[$0].pages_left == $0 && result[$0].page == 0 && result[$0].has_paragraph == 0 })
+        saved[count - 1].progress = 101
+        do {
+            _ = try BloodBackupMerge.marks(for: saved, existing: existing)
+            preconditionFailure("malformed incoming bookmark accepted")
+        } catch CocoaError.fileReadCorruptFile {}
+        print("PASS: native Swift→Blood storage adapters: all 40 state / 16 path combinations, real feed planning and 3,956 merge marks")
+    }
+}

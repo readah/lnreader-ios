@@ -5,6 +5,11 @@ options:
     iOS: "26.0"
   xcodeVersion: "26.0"
 
+configs:
+  Debug: debug
+  Release: release
+  Blood: debug
+
 packages:
   SwiftSoup:
     url: https://github.com/scinfu/SwiftSoup.git
@@ -26,22 +31,29 @@ targets:
       - path: Extensions
       - path: Features
       - path: Models
-      - path: Resources
       - path: Services
       - path: Utilities
       - path: Assets.xcassets
       - path: AppIcon.icon
       - path: AppIconDebug.icon
+      - path: experimental/blood/app
+        includes: ["Host/*.swift", "Library/*.swift", "Reader/*.swift", "Catalog/*.swift", "Storage/*.swift"]
+      - path: experimental/blood/ui/product/apple
+        includes: ["*.swift"]
+      - path: experimental/blood/core/apple/ChapterOrdering.swift
     dependencies:
       - package: SwiftSoup
         product: SwiftSoup
       - package: Glur
         product: Glur
+      - package: Glur
+        product: GlurBackdrop
     # Team and bundle id come from Config/Signing.xcconfig, which includes the
     # git-ignored Config/Local.xcconfig (copy Local.xcconfig.example).
     configFiles:
       Debug: Config/Signing.xcconfig
       Release: Config/Signing.xcconfig
+      Blood: Config/Blood.xcconfig
     settings:
       base:
         PRODUCT_NAME: LNReader
@@ -57,6 +69,10 @@ targets:
         ENABLE_PREVIEWS: YES
       configs:
         Debug:
+          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
+        Blood:
+          PRODUCT_NAME: LNReaderBloodPreview
+          INFOPLIST_FILE: "$(SRCROOT)/.build/blood-app/Info.plist"
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
         Release:
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

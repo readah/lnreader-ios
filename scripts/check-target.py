@@ -25,7 +25,21 @@ def main():
 
     visit(root["mainGroup"], Path())
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*.swift", "*.metal"]).decode().split("\0")
-    expected = {p for p in tracked if p and Path(p).parts[0] not in {"tests", "scripts", "docs"}}
+    # Standalone fixtures, ABI test programs and Apple parity tools are not app
+    # entry points. The only experimental Swift files in the actual app target
+    # are its explicitly guarded host adapters.
+    feature_dirs = {"Host", "Library", "Reader", "Catalog", "Storage"}
+    def app_source(path):
+        parts = Path(path).parts
+        if not parts or parts[0] in {"tests", "scripts", "docs"}:
+            return False
+        if parts[0] != "experimental":
+            return True
+        return (path == "experimental/blood/core/apple/ChapterOrdering.swift"
+                or (len(parts) == 5 and parts[:3] == ("experimental", "blood", "app")
+                    and parts[3] in feature_dirs)
+                or parts[:-1] == ("experimental", "blood", "ui", "product", "apple"))
+    expected = {p for p in tracked if p and app_source(p)}
     sources = Counter()
     resources = set()
     for key in target["buildPhases"]:

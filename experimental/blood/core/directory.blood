@@ -75,20 +75,38 @@ pub fn observe_latest(entry: EntryKey, stored: [StoredSlot], complete: bool, pag
 @derive(Copy, Eq)
 pub enum ReaderStep { Position(u64), End(u64), Stale }
 
+/// Step relative to the matched chapter, never relative to an on-screen row.
+/// All additions below are bounded by the previously checked page extent.
+priv fn reader_step_at(offset: u64, count: u64, index: u64, total: u64, direction: i8) -> ReaderStep {
+    if (direction != 1 && direction != -1) || count > 500 || index >= count
+        || offset > total || count > total - offset { return .Stale }
+    let current = offset + index
+    if direction == 1 {
+        if current == total - 1 { return .End(current) }
+        return .Position(current + 1)
+    }
+    if current == 0 { return .End(0) }
+    .Position(current - 1)
+}
+
 pub fn reader_step(page: DirectoryPage, path: str, direction: i8) -> ReaderStep {
-    if (direction != 1 && direction != -1) || !page.valid() { return .Stale }
+    if !page.valid() { return .Stale }
     for i in 0..page.paths.len() {
-        if page.paths[i] == path {
-            let current = page.offset + i
-            if direction == 1 {
-                if current == page.total - 1 { return .End(current) }
-                return .Position(current + 1)
-            }
-            if current == 0 { return .End(0) }
-            return .Position(current - 1)
-        }
+        if page.paths[i] == path { return reader_step_at(page.offset, page.paths.len(), i, page.total, direction) }
     }
     .Stale
+}
+
+/// Swift has already matched the current URL using its native identity rules,
+/// preserving canonical equivalence without copying/normalizing 500 strings.
+/// 0 = traverse to out, 2 = boundary at out, 1 = stale (out untouched).
+@export("lnr_blood_reader_step")
+pub fn abi_reader_step(offset: u64, count: u64, index: u64, total: u64, direction: i8, mut out: u64) -> u32 {
+    match reader_step_at(offset, count, index, total, direction) {
+        .Stale => 1
+        .End(current) => { out = current; 2 }
+        .Position(next) => { out = next; 0 }
+    }
 }
 
 pub fn saved_neighbor(stored: [StoredSlot], path: str, position: u64, direction: i8) -> Option<str> {
@@ -114,19 +132,15 @@ pub struct ResumeRow { path: str, unread: bool }
 
 /// Rows must already be visible and arranged oldest first. Never skip an unread last-opened chapter.
 pub fn resume_position(rows: [ResumeRow], last_opened: Option<str>) -> Option<u64> {
-    if rows.len() == 0 { return .None }
-    let first_unread: Option<u64> = .None
-    let after_latest_read: Option<u64> = .None
+    let unread: Vec<u8> = []
+    let reopened = std.u64.MAX
     for i in 0..rows.len() {
-        if rows[i].unread {
-            if last_opened is .Some(path) { if rows[i].path == path { return .Some(i) } }
-            if first_unread is .None { first_unread = .Some(i) }
-            if after_latest_read is .None { after_latest_read = .Some(i) }
-        } else { after_latest_read = .None }
+        unread.push(if rows[i].unread { 1u8 } else { 0u8 })
+        if reopened == std.u64.MAX && last_opened is .Some(path) {
+            if rows[i].path == path { reopened = i }
+        }
     }
-    if after_latest_read is .Some(i) { return .Some(i) }
-    if first_unread is .Some(i) { return .Some(i) }
-    .Some(rows.len() - 1)
+    select_resume(unread.view_of(), reopened)
 }
 
 /// Display saved rows by source ordinal; reader order is ascending even when the UI

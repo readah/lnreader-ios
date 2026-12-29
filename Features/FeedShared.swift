@@ -8,6 +8,20 @@ import SwiftData
 /// rows before they are listed — History collapses a run of reads of the same
 /// book, Updates keeps each chapter. Undated items trail under "Unknown".
 enum DaySections {
+    static func history(_ items: [History]) -> [(key: String, items: [HistoryRun])] {
+        #if LNREADER_BLOOD
+        if let sections = BloodReadingFeed.history(items) { return sections }
+        #endif
+        return of(items, date: { $0.lastRead }, rows: HistoryRun.runs(of:))
+    }
+
+    static func updates(_ items: [Chapter]) -> [(key: String, items: [Chapter])] {
+        #if LNREADER_BLOOD
+        if let sections = BloodReadingFeed.updates(items) { return sections }
+        #endif
+        return of(items, date: \.dateFetch, rows: { $0 })
+    }
+
     static func of<Item, Row>(
         _ items: [Item],
         date: (Item) -> Date?,

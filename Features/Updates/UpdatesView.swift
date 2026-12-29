@@ -160,6 +160,6 @@ struct UpdatesView: View {
 
     /// Group chapters by the day they were fetched.
     private var groupedUpdates: [(key: String, items: [Chapter])] {
-        DaySections.of(recentChapters, date: \.dateFetch, rows: { $0 })
+        DaySections.updates(recentChapters)
     }
 }

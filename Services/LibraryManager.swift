@@ -441,9 +441,40 @@ final class LibraryManager {
     ) {
         ChapterDownloadManager.shared.chapterOpened(chapter)
         let incognito = IncognitoMode.shared.isOn
+        let wasRead = chapter.read
+        #if LNREADER_BLOOD
+        if let position = BloodReading.novelPosition(
+            previous: chapter.progress, wasRead: wasRead, paragraph: paragraphIndex,
+            percent: percent, incognito: incognito, threshold: Int(Chapter.finishedThreshold)
+        ) {
+            if chapter.progress != position.progress { chapter.progress = position.progress }
+            if chapter.read != position.read { chapter.read = position.read }
+            chapter.paragraphIndex = position.paragraph
+        } else {
+            // Leave no gap in a reading session on an unavailable Blood result.
+            applyNativePosition(to: chapter, paragraphIndex: paragraphIndex, percent: percent, incognito: incognito)
+        }
+        #else
+        applyNativePosition(to: chapter, paragraphIndex: paragraphIndex, percent: percent, incognito: incognito)
+        #endif
+
+        // A chapter flipping to read is the one change the library cares about.
+        if chapter.read != wasRead {
+            if let entry = chapter.entry { LibraryChapterCounts.shared.invalidate([entry.persistentModelID]) }
+            if chapter.read {
+                ChapterTwins.fanOut(from: chapter, read: true)
+                ChapterDownloadManager.shared.chapterFinished(chapter)
+                if let entry = chapter.entry { tracking?.readStateChanged(entry: entry) }
+            }
+        }
+
+        if !incognito { touchTimestamps(chapter) }
+        scheduleProgressSave(context)
+    }
+
+    private func applyNativePosition(to chapter: Chapter, paragraphIndex: Int, percent: Int, incognito: Bool) {
         let finished = chapter.read && chapter.progress >= 100
         let clamped = min(max(percent, 0), 100)
-        let wasRead = chapter.read
 
         if finished {
             chapter.paragraphIndex = clamped >= Int(Chapter.finishedThreshold) ? 0 : paragraphIndex
@@ -458,19 +489,6 @@ final class LibraryManager {
             chapter.progress = Double(clamped)
             chapter.paragraphIndex = paragraphIndex
         }
-
-        // A chapter flipping to read is the one change the library cares about.
-        if chapter.read != wasRead {
-            if let entry = chapter.entry { LibraryChapterCounts.shared.invalidate([entry.persistentModelID]) }
-            if chapter.read {
-                ChapterTwins.fanOut(from: chapter, read: true)
-                ChapterDownloadManager.shared.chapterFinished(chapter)
-                if let entry = chapter.entry { tracking?.readStateChanged(entry: entry) }
-            }
-        }
-
-        if !incognito { touchTimestamps(chapter) }
-        scheduleProgressSave(context)
     }
 
     /// Refresh the "recently read" timestamps, but not on every scroll tick.

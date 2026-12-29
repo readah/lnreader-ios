@@ -90,6 +90,11 @@ enum ChapterOrder {
         lastOpenedPath: String?,
         isUnread: (T) -> Bool
     ) -> T? {
+        #if LNREADER_BLOOD
+        if let selected = BloodLibraryPolicy.resume(in: oldestFirst, lastPath: lastOpenedPath, isUnread: isUnread) {
+            return selected
+        }
+        #endif
         if let lastOpenedPath,
            let lastOpened = oldestFirst.first(where: { $0.orderIdentity == lastOpenedPath }),
            isUnread(lastOpened) {

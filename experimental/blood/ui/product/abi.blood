@@ -1,0 +1,58 @@
+namespace lnreader.productui
+
+pub struct Surface { model: Model, native: ui.ios.Surface<Message> }
+
+@export("lnr_product_ui_abi")
+pub fn abi() -> u32 { 1 }
+
+@export("lnr_product_open")
+pub fn open() -> u64 {
+    let s = Surface { model: Model {}, native: ui.ios.Surface.new<Message>(256, .Dark) }
+    match std.hot.try_box_new(move s) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+@export("lnr_product_close")
+pub fn close(h: u64) -> bool { std.hot.try_box_drop<Surface>(h) }
+
+@export("lnr_product_project")
+pub fn project(h: u64, bytes: [u8]) -> bool {
+    if bytes.len() > 16 * 1024 * 1024 { return false }
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return false }
+    let p = std.json.decode<Projection>(text) catch { std.json.Bad { .. } => return false }
+    let .Some(s) = std.hot.try_box_take<Surface>(h) else { return false }
+    let ok = s.model.replace(move p)
+    if ok { s.native.window.invalidate() }
+    if std.hot.try_box_put(h, move s) is .Some(_) { return false }
+    ok
+}
+
+@export("lnr_product_event")
+pub fn event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduced: bool) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Surface>(h) else { return 0 }
+    s.native.window.prefer(if reduced { .Reduced } else { .Full })
+    ui.ios.route_with(mut s.native.window, mut s.model, ui.engine.HostEvent { kind, mods, a, b, t_ns: now }, draw, on)
+    provide { ui.WindowHost } { s.native.frame_with(s.model, h, draw) }
+    observe(mut s.model, mut s.native.window)
+    let flags = s.native.requests(0, false)
+    if std.hot.try_box_put(h, move s) is .Some(_) { return 0 }
+    flags
+}
+
+@export("lnr_product_action")
+pub fn action(h: u64, mut out: Action) -> bool {
+    let .Some(s) = std.hot.try_box_take<Surface>(h) else { return false }
+    let next = s.model.take()
+    if std.hot.try_box_put(h, move s) is .Some(_) { return false }
+    let .Some(value) = next else { return false }
+    out = value
+    true
+}
+
+@export("lnr_product_artwork")
+pub fn artwork(h: u64, id: u64, image: u32, width: u32, height: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<Surface>(h) else { return false }
+    let ok = s.model.artwork(id, image, width, height)
+    if ok { s.native.window.invalidate() }
+    if std.hot.try_box_put(h, move s) is .Some(_) { return false }
+    ok
+}

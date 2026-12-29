@@ -1,0 +1,4 @@
+module LNReaderBlood {
+    header "LNReaderBlood.h"
+    export *
+}

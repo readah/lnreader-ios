@@ -77,3 +77,15 @@ test "saved sorting reverses ordinals but uses ascending URL tie break in both d
     order_saved_slots(mut rows, false)
     assert rows[0].path == "/a" && rows[1].path == "/b" && rows[2].path == "/c"
 }
+
+test "reader step ABI crosses adjacent pages and refuses malformed extents without overflow" {
+    let target = 999u64
+    assert abi_reader_step(0, 50, 49, 3956, 1, mut target) == 0 && target == 50
+    assert abi_reader_step(50, 50, 0, 3956, -1, mut target) == 0 && target == 49
+    assert abi_reader_step(0, 500, 499, 500, 1, mut target) == 2 && target == 499
+    assert abi_reader_step(0, 50, 0, 3956, -1, mut target) == 2 && target == 0
+    assert abi_reader_step(std.u64.MAX, 2, 1, std.u64.MAX, 1, mut target) == 1 && target == 0
+    assert abi_reader_step(0, 501, 0, 501, 1, mut target) == 1 && target == 0
+    assert abi_reader_step(0, 5, 5, 10, 1, mut target) == 1 && target == 0
+    assert abi_reader_step(0, 5, 0, 10, 0, mut target) == 1 && target == 0
+}

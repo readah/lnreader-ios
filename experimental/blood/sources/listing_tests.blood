@@ -1,0 +1,41 @@
+namespace lnreader.sources
+
+test "every real source listing rejects late search and cancelled pagination results" {
+    let s = CatalogCursor {}
+    assert catalog_step(mut s, 1, 0, 0, 1) == 0
+    assert catalog_step(mut s, 3, 0, 0, 0) == 0 && s.phase == 3 && s.attempt == 1
+    assert catalog_step(mut s, 7, 0, 0, 0) == 0
+    assert catalog_step(mut s, 3, 0, 0, 0) == 0 && s.attempt == 2
+    assert catalog_step(mut s, 5, 0, 1, 0) == 2 && s.phase == 3
+    assert catalog_step(mut s, 0, 0, 0, 0) == 0 && s.revision == 1 && s.phase == 0
+    assert catalog_step(mut s, 4, 0, 2, 0) == 2 && s.last_page == 0
+    assert catalog_step(mut s, 2, 1, 0, 0) == 0
+    assert catalog_step(mut s, 3, 1, 0, 0) == 2 && s.phase == 2
+}
+
+test "failed append retains page and retries exactly that page only on request" {
+    let s = CatalogCursor {}
+    assert catalog_step(mut s, 1, 0, 0, 1) == 0
+    assert catalog_step(mut s, 3, 0, 0, 0) == 0
+    assert catalog_step(mut s, 5, 0, 1, 0) == 0 && s.phase == 4 && s.last_page == 1 && s.more == 1
+    assert catalog_step(mut s, 3, 0, 0, 0) == 2
+    assert catalog_step(mut s, 8, 0, 0, 0) == 0 && s.attempt == 2
+    assert catalog_step(mut s, 8, 0, 0, 0) == 2
+    assert catalog_step(mut s, 4, 0, 1, 1) == 2 && s.last_page == 1
+    assert catalog_step(mut s, 4, 0, 2, 0) == 0 && s.last_page == 2 && s.phase == 1 && s.more == 0
+    assert catalog_step(mut s, 3, 0, 0, 0) == 2
+}
+
+test "page URL bridge writes caller-owned UTF-8 and preserves outputs on invalid input" {
+    let input: [u8; 3] = [65u8, 43u8, 66u8]
+    let out: [u8; 80] = [0u8; 80]
+    let needed = 456u64
+    assert catalog_request_path(0, 2, input, 1, 0, mut out, mut needed) == 0
+    assert std.text.from_utf8_slice(out[0..needed])? == "/search?q=A%2BB&type=manga&status=&page=2"
+    let short: [u8; 1] = [77u8]
+    assert catalog_request_path(3, 2, input, 0, 0, mut short, mut needed) == 3 && short[0] == 77
+    assert catalog_request_path(3, 2, input, 0, 0, mut out, mut needed) == 0
+    assert std.text.from_utf8_slice(out[0..needed])? == "/search?keyword=A%2BB&page=2"
+    assert catalog_request_path(3, 0, input, 0, 0, mut out, mut needed) == 1
+    assert catalog_request_path(0, 1, [255u8], 0, 0, mut out, mut needed) == 1
+}

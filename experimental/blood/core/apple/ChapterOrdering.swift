@@ -1,3 +1,4 @@
+#if canImport(LNReaderBlood)
 // Experimental host adapter, intentionally outside the LNReader Xcode target.
 import Foundation
 import LNReaderBlood
@@ -62,3 +63,4 @@ enum BloodChapterOrdering {
         }
     }
 }
+#endif

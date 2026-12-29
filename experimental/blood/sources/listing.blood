@@ -1,0 +1,84 @@
+namespace lnreader.sources
+
+// A zero-initialised cursor is waiting for the first page. The host retains
+// titles/artwork, the submitted query, and the errors' native descriptions.
+// Blood owns which async completion can commit, and whether the UI may retry.
+// Phase: 0 first, 1 ready, 2 first failed, 3 append running, 4 append failed.
+@repr(C) @derive(Copy, Eq)
+pub struct CatalogCursor {
+    revision: u64 = 0
+    attempt: u64 = 0
+    last_page: u64 = 0
+    phase: u8 = 0
+    more: u8 = 0
+}
+
+// 0 submit new query/filter; 1 first success; 2 first failure; 3 claim next;
+// 4 append success; 5 append failure; 6 cancel that attempt; 7 leave screen;
+// 8 explicitly retry a failed append. "more" means nonempty AND provider has next.
+@export("lnr_blood_catalog_step")
+pub fn catalog_step(mut s: CatalogCursor, action: u8, revision: u64, attempt: u64, more: u8) -> u32 {
+    if s.phase > 4 || s.more > 1 || more > 1 || action > 8 { return 1 }
+    // 2 means stale/not applicable. Rejected events leave all fields untouched.
+    if action == 0 {
+        if s.revision == 18446744073709551615u64 { return 1 }
+        s = CatalogCursor { revision: s.revision + 1 }
+        return 0
+    }
+    if revision != s.revision { return 2 }
+    match action {
+        1 | 2 => {
+            if s.phase != 0 { return 2 }
+            if action == 2 { s.phase = 2 }
+            else { s.phase = 1; s.last_page = 1; s.more = more }
+        }
+        3 | 8 => {
+            let allowed = if action == 3 { s.phase == 1 } else { s.phase == 4 }
+            if !allowed || s.more == 0 { return 2 }
+            if s.attempt == 18446744073709551615u64 || s.last_page >= 9223372036854775807u64 { return 1 }
+            s.attempt += 1
+            s.phase = 3
+        }
+        4 | 5 | 6 => {
+            if s.phase != 3 || attempt != s.attempt { return 2 }
+            if action == 4 {
+                if s.last_page >= 9223372036854775807u64 { return 1 }
+                s.last_page += 1
+                s.more = more
+            }
+            s.phase = if action == 5 { 4 } else { 1 }
+        }
+        7 => { if s.phase == 3 { s.phase = 1 } }
+        _ => return 1
+    }
+    0
+}
+
+// User-entered catalog text is borrowed only for this call. Never use it as
+// an entry ID; upstream source keys and stored URLs pass through unchanged.
+// 0 = MangaPill search, 1/2/3 = NovGo popular/latest/search.
+@export("lnr_blood_catalog_request_path")
+pub fn catalog_request_path(mode: u8, page: u64, query: [u8], format: u8, status: u8,
+                            mut output: [u8], mut needed: u64) -> u32 {
+    if page == 0 || page >= 9223372036854775807u64 { return 1 }
+    let q = std.text.from_utf8_slice(query) catch { std.Malformed { .. } => return 1 }
+    let path = ""
+    if mode == 0 {
+        let kind: ComicType = match format {
+            0 => .All, 1 => .Manga, 2 => .OneShot, 3 => .Manhua, 4 => .OriginalEnglish, 5 => .Doujinshi, _ => return 1,
+        }
+        let publication: Publication = match status {
+            0 => .Any, 1 => .Publishing, 2 => .Finished, 3 => .OnHiatus, 4 => .Discontinued, _ => return 1,
+        }
+        path = mangapill_search_path(q, page, kind, publication) catch { CatalogError.InvalidPage | CatalogError.UnexpectedPage | CatalogError.InvalidEntry | CatalogError.MissingSearchForm | CatalogError.MalformedListing => return 1 }
+    } else {
+        if format != 0 || status != 0 { return 1 }
+        let browse: NovelBrowse = match mode { 1 => .Popular, 2 => .Latest, 3 => .Search(q.clone()), _ => return 1 }
+        let req = novgo_request(browse, page) catch { CatalogError.InvalidPage | CatalogError.UnexpectedPage | CatalogError.InvalidEntry | CatalogError.MissingSearchForm | CatalogError.MalformedListing => return 1 }
+        path = req.path
+    }
+    needed = path.len
+    if output.len() < needed { return 3 }
+    for i in 0..needed { output[i] = path.byte(i) }
+    0
+}

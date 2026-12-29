@@ -1,0 +1,26 @@
+namespace lnreader.persistence
+
+test "app restore preserves newer page metadata, flags and nonempty paragraph; new page-zero retains pages left" {
+    let known = BackupMark { progress: 60.0, paragraph: 7, has_paragraph: 1, page: 4, pages_left: 8, read: 1, bookmark: 0, present: 1 }
+    let incoming = BackupMark { progress: 75.0, paragraph: 0, has_paragraph: 0, page: 2, pages_left: 12, read: 0, bookmark: 1, present: 1 }
+    let fresh = incoming
+    fresh.page = 0; fresh.pages_left = 18; fresh.paragraph = 23; fresh.has_paragraph = 1
+    let missing = known
+    missing.present = 0
+    let out = [known, known]
+    assert abi_merge_backup_marks([known, missing], [incoming, fresh], mut out) == 0
+    assert out[0].progress == 75.0 && out[0].has_paragraph == 1 && out[0].paragraph == 7
+    assert out[0].page == 4 && out[0].pages_left == 8 && out[0].read == 1 && out[0].bookmark == 1
+    assert out[1].page == 0 && out[1].pages_left == 18 && out[1].paragraph == 23
+}
+
+test "bad archive marks cannot partially rewrite the caller's output" {
+    let mark = BackupMark { progress: 42.0, paragraph: 0, has_paragraph: 0, page: 0, pages_left: 3, read: 0, bookmark: 0, present: 1 }
+    let invalid = mark
+    invalid.progress = 101.0
+    let sentinel = mark
+    sentinel.progress = 88.0
+    let out = [sentinel, sentinel]
+    assert abi_merge_backup_marks([mark, mark], [mark, invalid], mut out) == 1
+    assert out[0].progress == 88.0 && out[1].progress == 88.0
+}

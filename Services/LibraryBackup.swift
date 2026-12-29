@@ -239,18 +239,32 @@ enum LibraryBackup {
                 if let category = categories[name] { entry.categories.append(category) }
             }
             let saved = Dictionary(uniqueKeysWithValues: entry.chapters.map { ($0.url, $0) })
-            for part in book.chapters {
+            #if LNREADER_BLOOD
+            let marks = try BloodBackupMerge.marks(for: book.chapters, existing: saved)
+            #endif
+            for partIndex in book.chapters.indices {
+                let part = book.chapters[partIndex]
                 let chapter = saved[part.url] ?? Chapter(url: part.url, name: part.name, chapterNumber: part.number, sourceOrder: part.order)
                 if saved[part.url] == nil {
                     context.insert(chapter); chapter.entry = entry; chapter.scanlator = part.scanlator
                     chapter.dateUpload = part.uploaded; chapter.dateFetch = part.fetched; chapter.memo = part.memo
                     summary.chapters += 1
                 }
+                #if LNREADER_BLOOD
+                let mark = marks[partIndex]
+                chapter.read = mark.read != 0
+                chapter.bookmark = mark.bookmark != 0
+                chapter.progress = mark.progress
+                chapter.paragraphIndex = mark.has_paragraph == 0 ? nil : Int(mark.paragraph)
+                chapter.lastPageRead = Int(mark.page)
+                chapter.pagesLeft = Int(mark.pages_left)
+                #else
                 chapter.read = chapter.read || part.read; chapter.bookmark = chapter.bookmark || part.bookmark
                 if part.progress > chapter.progress {
                     chapter.progress = part.progress; chapter.paragraphIndex = part.paragraph
                 }
                 if part.page > chapter.lastPageRead { chapter.lastPageRead = part.page; chapter.pagesLeft = part.pagesLeft }
+                #endif
                 if let date = part.lastRead {
                     if chapter.history == nil {
                         let history = History(chapterURL: part.url, lastRead: date)

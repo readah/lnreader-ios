@@ -1,0 +1,45 @@
+namespace lnreader.reader
+
+test "novel progress finishes only when permitted and rereads keep a completed chapter" {
+    let result = NovelPosition { progress: 0.0, paragraph: 0, read: 0 }
+    assert novel_progress(18.0, 0, 5, 94, 0, 95, mut result) == 0
+    assert result.progress == 94.0 && result.paragraph == 5 && result.read == 0
+    assert novel_progress(result.progress, 0, 5, 95, 1, 95, mut result) == 0
+    assert result.progress == 100.0 && result.paragraph == 0 && result.read == 0
+    assert novel_progress(result.progress, 0, 6, 137, 0, 95, mut result) == 0
+    assert result.progress == 100.0 && result.paragraph == 0 && result.read == 1
+    assert novel_progress(100.0, 1, 10, 22, 1, 95, mut result) == 0
+    assert result.progress == 100.0 && result.paragraph == 10 && result.read == 1
+    assert novel_progress(32.0, 0, 9, -5, 1, 95, mut result) == 0
+    assert result.progress == 0.0 && result.paragraph == 9 && result.read == 0
+    assert novel_progress(0.0, 2, 5, 95, 0, 95, mut result) == 1
+    assert result.progress == 0.0 && result.paragraph == 9 && result.read == 0
+}
+
+test "manga reading uses the displayed page in both layouts and clamps edge cards" {
+    let result = MangaPosition { progress: 0.0, last_page: 0, pages_left: 0, finished: 0 }
+    assert manga_progress(0, 0, 95.0, mut result) == 0
+    assert result.progress == 0.0 && result.finished == 0
+    assert manga_progress(-1, 20, 95.0, mut result) == 0
+    assert result.last_page == 0 && result.pages_left == 19 && result.finished == 0
+    assert manga_progress(18, 20, 95.0, mut result) == 0
+    assert result.progress == 95.0 && result.last_page == 18 && result.pages_left == 1 && result.finished == 1
+    assert manga_progress(378, 1, 95.0, mut result) == 0
+    assert result.progress == 100.0 && result.last_page == 0 && result.pages_left == 0 && result.finished == 1
+    assert manga_progress(3, -1, 0.0, mut result) == 1 && result.finished == 1
+}
+
+test "prefetch schedules only real panels, current first and ahead before behind" {
+    let slots: [i64; 6] = [-1, -1, -1, -1, -1, -1]
+    let n = 9u64
+    assert page_prefetch(3, 7, 3, 2, mut slots[..], mut n) == 0
+    assert n == 6 && slots[0] == 3 && slots[1] == 4 && slots[2] == 2
+    assert slots[3] == 5 && slots[4] == 1 && slots[5] == 6
+    assert page_prefetch(-1, 6, 1, 18, mut slots[..], mut n) == 0
+    assert n == 2 && slots[0] == 0 && slots[1] == 1
+    assert page_prefetch(3, 5, 0, 5, mut slots[..], mut n) == 0
+    assert n == 1 && slots[0] == 3
+    assert page_prefetch(5, 6, 25, 10, mut slots[..1], mut n) == 3
+    assert n == 6 && slots[0] == 3
+    assert page_prefetch(1, 0, 2, 1, mut slots[..1], mut n) == 0 && n == 0
+}
