@@ -1,4 +1,4 @@
-// Fixture-only simulator host. It gets its own bundle/container and never opens an LNReader store.
+// Fixture-only native iOS host. It gets its own bundle/container and never opens an LNReader store.
 #import <UIKit/UIKit.h>
 #import "BloodApp.h"
 #import "BloodViewController.h"

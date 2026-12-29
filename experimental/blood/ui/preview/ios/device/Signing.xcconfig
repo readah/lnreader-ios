@@ -1,0 +1,4 @@
+// Only the preview target uses this file. The target fixes its own bundle ID and has no entitlements.
+// The local, ignored project config may supply the user's Apple development team.
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"

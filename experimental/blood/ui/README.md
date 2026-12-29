@@ -25,13 +25,65 @@ Tests use original synthetic entries. They drive real Blood scene layout, access
 
 `preview/` is a separate package (`lnreader.preview`); the reusable views do not export the fixture ABI. It has two synthetic novels, a local source and 120 chapters per novel. It implements the four callbacks required by upstream’s `BloodViewController`, with independent main-thread handles, strict versioned route restoration and a private preview cache. It does not read or write LNReader app data.
 
-On an Apple Silicon Mac with Xcode and an iOS 26+ Simulator SDK, set `BLOOD_SOURCE` to a **clean checkout of the exact upstream commit above**. After fetching dependencies:
+#### Physical iPhone (fast local install)
+
+Use an Apple Silicon Mac with Xcode 26 or newer, an iPhoneOS 26+ SDK, Python 3,
+and the [Blood 0.0.26 compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
+Clone the pinned renderer source once (no CI or release workflow is used):
 
 ```sh
-BLOOD_SOURCE=/path/to/blood ./preview/build-simulator.sh
-# The script prints the new, isolated .app path. To use a simulator you already booted:
-xcrun simctl install booted /the/printed/LNReaderBloodPreview.app
-xcrun simctl launch booted org.readah.lnreader.bloodpreview
+git clone --depth 1 --branch v0.0.26 https://github.com/anomalyco/blood.git ~/blood-v0.0.26
 ```
 
-The recipe links the tagged UIKit controller/Metal renderer, uses a separate bundle ID, and builds/signs only the local simulator bundle. It does not boot, install, launch, push, run CI, sign for distribution or publish. On the available Linux host, the Blood callback library and C client were built and executed. The ObjC app, Apple archive/link, real device rendering, Dynamic Type, VoiceOver rotor/navigation, touch inertia, long-text layout, memory pressure and on-device reader parity still require Apple validation. This snapshot is deliberately not production-ready.
+From the LNReader repository root, use the same physical-device workflow as
+`./scripts/install-release.sh fast`:
+
+```sh
+BLOOD_SOURCE="$HOME/blood-v0.0.26" ./experimental/blood/ui/preview/install-fast.sh
+```
+
+This builds a Debug arm64 iPhone static library and links the actual tagged UIKit
+controller and Metal renderer into a **separate** development-signed app. It uses
+the existing paired-device picker, automatically provisions through Xcode, installs
+and launches `org.readah.lnreader.bloodpreview`. The shipping app and its data are
+not touched. Unlock and trust the iPhone, enable Developer Mode, and sign into your
+Apple development account in Xcode. Your existing ignored `Config/Local.xcconfig`
+may supply `DEVELOPMENT_TEAM` (or pass it in the environment). No new app capability
+or distribution certificate is needed. If multiple devices are paired, the picker
+asks; `--device "iPhone name"` chooses one and `--no-launch` skips opening it.
+The script fetches locked packages and retains its isolated build directories for
+incremental builds. Set `BLOOD=/absolute/path/to/compiler` if Blood is not on PATH.
+
+#### Unsigned IPA (AltStore / SideStore)
+
+To build without provisioning, signing or connecting a phone:
+
+```sh
+BLOOD_SOURCE="$HOME/blood-v0.0.26" ./experimental/blood/ui/preview/install-fast.sh --ipa
+```
+
+Output: `LNReaderBloodPreview-unsigned.ipa` in the repository root. The packer checks
+the separate bundle ID, source version, iPhoneOS metadata and the executable's actual
+arm64 Mach-O device platform and deployment target. The archive uses a deterministic
+`Payload/LNReaderBloodPreview.app/` layout; the packer rejects provisioning/signature
+resources. Import it into AltStore or SideStore to apply your personal signing
+identity and provisioning profile. An unsigned IPA cannot install by itself.
+
+#### Optional simulator recipe
+
+On an Apple Silicon Mac with Xcode and an iOS 26+ Simulator SDK, the existing
+`preview/build-simulator.sh` recipe remains available when run from this UI directory
+with the same pinned `BLOOD_SOURCE`. It builds only the isolated simulator app.
+
+#### Verification
+
+The Blood callback library and C client were built and executed on Linux. The
+physical-device packaging tests can run independently with
+`python3 preview/pack_device_test.py` from this UI directory: they exercise metadata,
+synthetic Mach-O headers, deterministic ZIP output, and rejection of simulator or
+signed/provisioned inputs. These tests do not create runnable iPhone binaries.
+
+The Objective-C Apple link, on-device signing and install, actual iPhone rendering,
+Dynamic Type, VoiceOver rotor/navigation, touch inertia, long-text layout, memory
+pressure and reader parity remain Apple-device validation gates. This snapshot is
+deliberately not production-ready.

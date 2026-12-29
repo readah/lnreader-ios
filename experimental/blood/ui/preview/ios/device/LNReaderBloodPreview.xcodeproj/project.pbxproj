@@ -1,0 +1,62 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        A10000000000000000000001 = {isa = PBXProject; buildConfigurationList = A10000000000000000000003; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000005; productRefGroup = A10000000000000000000006; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000002); };
+        A10000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000004; buildPhases = (A10000000000000000000007, A10000000000000000000008); buildRules = (); dependencies = (); name = LNReaderBloodPreview; productName = LNReaderBloodPreview; productReference = A10000000000000000000009; productType = "com.apple.product-type.application"; };
+        A10000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+        A10000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000014); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+        A10000000000000000000005 = {isa = PBXGroup; children = (A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000C, A1000000000000000000000D, A1000000000000000000000E, A1000000000000000000000F, A10000000000000000000006); sourceTree = "<group>"; };
+        A10000000000000000000006 = {isa = PBXGroup; children = (A10000000000000000000009); name = Products; sourceTree = "<group>"; };
+        A10000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000010, A10000000000000000000011, A10000000000000000000012); runOnlyForDeploymentPostprocessing = 0; };
+        A10000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000015); runOnlyForDeploymentPostprocessing = 0; };
+        A10000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LNReaderBloodPreview.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        A1000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+        A1000000000000000000000B = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = toolkit/ios/BloodViewController.m; sourceTree = "<group>"; };
+        A1000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = toolkit/mac/metal_mac.m; sourceTree = "<group>"; };
+        A1000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        A1000000000000000000000E = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = Preview.a; sourceTree = "<group>"; };
+        A1000000000000000000000F = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+        A10000000000000000000010 = {isa = PBXBuildFile; fileRef = A1000000000000000000000A; };
+        A10000000000000000000011 = {isa = PBXBuildFile; fileRef = A1000000000000000000000B; };
+        A10000000000000000000012 = {isa = PBXBuildFile; fileRef = A1000000000000000000000C; };
+        A10000000000000000000015 = {isa = PBXBuildFile; fileRef = A1000000000000000000000E; };
+        A10000000000000000000013 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A1000000000000000000000F;
+            name = Debug;
+            buildSettings = {
+                SDKROOT = iphoneos;
+                SUPPORTED_PLATFORMS = iphoneos;
+                ARCHS = arm64;
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+                CLANG_ENABLE_OBJC_ARC = YES;
+                CLANG_ENABLE_MODULES = YES;
+                GCC_C_LANGUAGE_STANDARD = c23;
+                GCC_OPTIMIZATION_LEVEL = 0;
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ONLY_ACTIVE_ARCH = NO;
+            };
+        };
+        A10000000000000000000014 = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                PRODUCT_NAME = LNReaderBloodPreview;
+                PRODUCT_BUNDLE_IDENTIFIER = org.readah.lnreader.bloodpreview;
+                INFOPLIST_FILE = Info.plist;
+                GENERATE_INFOPLIST_FILE = NO;
+                CODE_SIGN_STYLE = Automatic;
+                CODE_SIGN_ENTITLEMENTS = "";
+                ENABLE_DEBUG_DYLIB = NO;
+                HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)", "$(PROJECT_DIR)/toolkit", "$(PROJECT_DIR)/toolkit/ios", "$(PROJECT_DIR)/toolkit/mac");
+                OTHER_LDFLAGS = ("$(inherited)", "-framework", Foundation, "-framework", UIKit, "-framework", Metal, "-framework", QuartzCore, "-framework", CoreText, "-framework", CoreGraphics, "-framework", ImageIO, "-framework", UniformTypeIdentifiers, "-framework", CoreVideo, "-framework", IOSurface);
+                DEAD_CODE_STRIPPING = YES;
+            };
+        };
+    };
+    rootObject = A10000000000000000000001;
+}
