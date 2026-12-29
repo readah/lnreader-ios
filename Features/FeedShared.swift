@@ -19,8 +19,8 @@ enum DaySections {
     }
 }
 
-/// The feed queries, built once: a page's `init` runs whenever its container
-/// rebuilds, and building a `#Predicate` on every pass is not free.
+/// The native feed queries: Blood receives records grouped by local calendar
+/// day and reading run, while presentation and expansion stay in Blood.
 enum FeedQueries {
     /// New chapters, read or not: the feed is what was fetched, so a read
     /// chapter stays visible as read until Clear Updates removes its badge.
@@ -47,8 +47,11 @@ enum FeedQueries {
     }
 }
 
-/// A reference box: writing to it while `body` runs does not invalidate the
-/// view. Both feeds hold their last list while the reader covers them.
-final class HeldItems<Value> {
-    var items: [Value]?
+/// Back-to-back history records for one entry, newest first. The oldest
+/// persistent record anchors a run when a new chapter is read.
+struct HistoryRun: Identifiable {
+    let items: [History]
+    var head: History { items[0] }
+    var earlier: ArraySlice<History> { items.dropFirst() }
+    var id: PersistentIdentifier { items[items.count - 1].persistentModelID }
 }

@@ -74,7 +74,6 @@ struct MangaReaderView: View {
     @State private var currentIndex = 0
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @Namespace private var controlSpace
     @State private var chrome: ReaderChromeState = .control
     @State private var chromeOrigin: ReaderChromeOrigin?
     @State private var showChapterSheet = false
@@ -219,7 +218,7 @@ struct MangaReaderView: View {
         }
         .environment(\.coverTint, coverTint)
         .appSheet(isPresented: $showChapterSheet) {
-            chapterSheet.readerControlDestination(.chapters, in: controlSpace, reduceMotion: reduceMotion)
+            chapterSheet
         }
         .appSheet(isPresented: $showReaderSettings, systemBackground: true) {
             MangaReaderSettingsSheet(
@@ -227,7 +226,6 @@ struct MangaReaderView: View {
                 controls: $inputSettings
             )
             // One height: More settings opens its own sheet.
-            .readerControlDestination(.settings, in: controlSpace, reduceMotion: reduceMotion)
             .appPresentationDetents([MangaReaderSettingsSheet.compactDetent])
             .presentationDragIndicator(.hidden)
         }
@@ -392,44 +390,43 @@ struct MangaReaderView: View {
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chrome)
     }
 
-    private var topBar: some View {
-        ReaderBarHeader(bookTitle: storedBookTitle ?? chapterSourceEntry?.title ?? directory?.entry.title,
-                        chapterName: chapterName, onClose: { dismiss() },
-                        animateChapterChanges: mode == .pager) {
-            if mode == .webtoon {
-                ReaderBarButton(symbol: scroller.isAutoScrolling ? "pause.circle" : "play.circle",
-                                label: scroller.isAutoScrolling ? "Stop auto scroll" : "Start auto scroll",
-                                action: toggleAutoScroll)
-            }
-            ReaderBarButton(symbol: "slider.horizontal.3", label: "Reader settings") {
-                showReaderSettings = true
-            }
-            .readerControlSource(.settings, in: controlSpace)
-            ReaderBookmarkButton(chapter: toolbarChapter?.url == chapterURL ? toolbarChapter : nil)
+    private func readerProjection(includePages: Bool) -> BloodReaderProjection {
+        var p = BloodReaderProjection()
+        p.manga = true
+        p.title = storedBookTitle ?? chapterSourceEntry?.title ?? directory?.entry.title ?? ""
+        p.chapter = chapterName
+        p.autoscroll = mode == .webtoon; p.autoreading = scroller.isAutoScrolling
+        p.previous = !isLoading && hasChapter(offset: -1)
+        p.next = !isLoading && hasChapter(offset: 1)
+        if includePages {
+            p.pageCount = UInt64(pages.count)
+            p.page = UInt64(max(0, min(currentIndex, pages.count - 1)))
         }
+        return p
+    }
+
+    private var topBar: some View {
+        BloodReaderBar(top: true, data: readerProjection(includePages: false), chapter: toolbarChapter?.url == chapterURL ? toolbarChapter : nil,
+                       perform: readerCommand)
+            .id(chapterURL)
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 4) {
-            chapterButton(offset: -1, symbol: "chevron.backward", label: "Previous chapter")
-            ReaderDirectoryButton(chapterName: chapterName, controlSpace: controlSpace) { showChapterSheet = true }
-            if pages.count > 1 {
-                MangaPageSlider(index: Binding(get: { currentIndex }, set: seekPage), pageCount: pages.count)
-                    .frame(maxWidth: .infinity)
-            } else if pages.count == 1 {
-                Text("1/1").font(.caption.monospacedDigit()).foregroundStyle(AppTheme.mutedForeground)
-                    .accessibilityLabel("Page 1 of 1")
-            }
-            chapterButton(offset: 1, symbol: "chevron.forward", label: "Next chapter")
-        }
-        .readerBar(edge: .top)
+        BloodReaderBar(top: false, data: readerProjection(includePages: true), perform: readerCommand)
+            .id(chapterURL)
     }
 
-    private func chapterButton(offset: Int, symbol: String, label: String) -> some View {
-        ReaderBarButton(symbol: symbol, label: label) {
-            Task { await moveChapter(by: offset) }
+    private func readerCommand(_ command: BloodCommand) {
+        switch command.action {
+        case "reader.dismiss": dismiss()
+        case "reader.settings": showReaderSettings = true
+        case "reader.directory": showChapterSheet = true
+        case "reader.auto": if mode == .webtoon { toggleAutoScroll() }
+        case "reader.previous": Task { await moveChapter(by: -1) }
+        case "reader.next": Task { await moveChapter(by: 1) }
+        case "reader.seek": if let index = Int(exactly: command.id) { seekPage(index) }
+        default: break
         }
-        .disabled(isLoading || !hasChapter(offset: offset))
     }
 
     // MARK: - Loading
@@ -1107,42 +1104,15 @@ struct MangaReaderView: View {
     }
 
     private var chapterSheet: some View {
-        Group {
-            if !chapterChoices.isEmpty {
-                ChapterDirectoryView(
-                    entry: localEntry,
-                    chapters: directoryChapters,
-                    sourceKey: sourceKey,
-                    currentChapterPath: chapterURL,
-                    onSelect: { selected in
-                        guard let chapter = chapterChoices.first(where: { $0.url == selected.path }) else { return }
-                        showChapterSheet = false
-                        Task { await jumpToChapter(chapter) }
-                    },
-                    onClose: { showChapterSheet = false },
-                    sourceEntry: chapterSourceEntry
-                )
-            } else {
-                AppNavigationStack {
-                    Group {
-                        if isLoadingChapters {
-                            ProgressView("Loading chapters…")
-                        } else {
-                            VStack(spacing: 16) {
-                                ContentUnavailableView("Chapters unavailable", systemImage: "list.bullet",
-                                    description: Text(chapterListError ?? "This source has no chapters to show."))
-                                Button("Try again") { Task { await loadChapterChoices() } }
-                            }
-                        }
-                    }
-                    .appToolbar {
-                        AppToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showChapterSheet = false }
-                        }
-                    }
-                }
-            }
-        }
+        BloodReaderDirectory(entry: localEntry, chapters: directoryChapters, sourceKey: sourceKey,
+                             currentChapterPath: chapterURL, onSelect: { selected in
+            guard let chapter = chapterChoices.first(where: { $0.url == selected.path }) else { return }
+            showChapterSheet = false
+            Task { await jumpToChapter(chapter) }
+        }, onClose: { showChapterSheet = false }, sourceEntry: chapterSourceEntry,
+                             loading: isLoadingChapters,
+                             error: chapterChoices.isEmpty && !isLoadingChapters ? (chapterListError ?? "This source has no chapters to show.") : nil,
+                             retry: { Task { await loadChapterChoices() } })
         .environment(\.coverTint, coverTint)
         .task {
             // The reader holds the chapter list from when it opened; this is
@@ -1173,40 +1143,6 @@ struct MangaReaderView: View {
         chapterName = next.name
         currentIndex = 0
         await loadChapter()
-    }
-}
-
-/// A 44-point page scrubber on the shared `AppSlider`, so the reader matches
-/// every other slider in the app; the page numbers frame the track.
-private struct MangaPageSlider: View {
-    @Binding var index: Int
-    let pageCount: Int
-    // The pager briefly visits -1 / count for its chapter transition cards.
-    // Never bind an out-of-range value to the slider or display page 0 of N.
-    private var boundedIndex: Int { min(max(0, index), pageCount - 1) }
-    private var page: Binding<Double> {
-        Binding(get: { Double(boundedIndex) }, set: { index = Int($0.rounded()) })
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("\(boundedIndex + 1)/\(pageCount)")
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .foregroundStyle(AppTheme.mutedForeground)
-            AppSlider(value: page, in: 0...Double(max(pageCount - 1, 1)), step: 1)
-                .tint(AppTheme.selectionAccent)
-        }
-        .frame(minHeight: 44)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Page")
-        .accessibilityValue("\(boundedIndex + 1) of \(pageCount)")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: index = min(boundedIndex + 1, pageCount - 1)
-            case .decrement: index = max(boundedIndex - 1, 0)
-            @unknown default: break
-            }
-        }
     }
 }
 

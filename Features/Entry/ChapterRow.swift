@@ -643,7 +643,7 @@ struct ChapterSelectionToolbar: ViewModifier {
 
     @ViewBuilder private var audioSheet: some View {
         if let chapter = ordered.first(where: { selection.paths.contains($0.path) }) {
-            BookAudioDownloadsView(
+            BloodReaderAudioPanel(
                 bookId: TTSBookIdentity.make(pluginId: sourceKey, novelPath: bookPath),
                 bookTitle: entry?.displayTitle ?? chapter.name, sourceKey: sourceKey, entryURL: bookPath,
                 chapters: [TTSChapterChoice(chapter)], coverURL: entry?.displayThumbnailURL, initialChapter: chapter.path)

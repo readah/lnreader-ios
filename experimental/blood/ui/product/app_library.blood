@@ -1,0 +1,781 @@
+namespace lnreader.productui
+
+/// The host resolves real store IDs, locale-aware query ranking and background
+/// chapter counts. Selection, query text, menus, navigation and row expansion
+/// belong to the Blood screen (never a SwiftUI controller or duplicate view).
+@derive(std.Json, Eq)
+pub struct LibraryQuery {
+    category: u64 = 0
+    kind: str = "all"
+    search: str = ""
+    historySearch: str = ""
+}
+@derive(std.Json)
+pub struct LibraryCategoryData {
+    id: u64
+    title: str
+    excluded: bool = false
+}
+@derive(std.Json)
+pub struct LibraryOptionsData {
+    filter: Vec<str> = ["off","off","off","off","off","off"]
+    order: str = "Last Read"
+    direction: str = "Descending"
+    emptyLast: bool = false
+    sortOverride: bool = false
+    display: str = "Comfortable"
+    displayOverride: bool = false
+    columns: u64 = 0
+}
+@derive(std.Json)
+pub struct LibraryBookData {
+    row: Row
+    local: bool = false
+    paged: bool = false
+    canShare: bool = false
+    fetching: bool = false
+}
+@derive(std.Json, Eq)
+pub struct LibraryFeedRow {
+    id: u64 = 0
+    book: u64 = 0
+    chapter: u64 = 0
+    title: str = ""
+    name: str = ""
+    detail: str = ""
+    read: bool = false
+    transfer: str = ""
+    transferProgress: f32 = -1.0
+}
+@derive(std.Json, Eq)
+pub struct LibraryFeedRun {
+    id: u64
+    day: str = ""
+    rows: Vec<LibraryFeedRow> = []
+}
+@derive(std.Json)
+pub struct LibraryFailureData {
+    book: u64
+    title: str
+    source: str
+    detail: str
+}
+@derive(std.Json)
+pub struct LibraryNoticeData {
+    id: str = ""
+    headline: str = ""
+    detail: str = ""
+    fraction: f32 = -1.0
+    canStop: bool = false
+    failures: Vec<LibraryFailureData> = []
+}
+@derive(std.Json)
+pub struct LibraryData {
+    query: LibraryQuery = LibraryQuery {}
+    categories: Vec<LibraryCategoryData> = []
+    allTitle: str = "All"
+    confirmRemove: bool = true
+    books: Vec<LibraryBookData> = []
+    libraryCount: u64 = 0
+    summary: str = ""
+    mixed: bool = false
+    hasManga: bool = false
+    pickingRandom: bool = false
+    loading: bool = false
+    options: LibraryOptionsData = LibraryOptionsData {}
+    updating: bool = false
+    clearing: bool = false
+    updates: Vec<LibraryFeedRun> = []
+    history: Vec<LibraryFeedRun> = []
+    historyCount: u64 = 0
+    incognito: bool = false
+    notice: LibraryNoticeData = LibraryNoticeData {}
+    message: str = ""
+}
+pub struct LibraryLine {
+    heading: str = ""
+    row: LibraryFeedRow = LibraryFeedRow {}
+    run: u64 = 0
+    earlier: u64 = 0
+    child: bool = false
+}
+pub struct LibraryState {
+    data: LibraryData = LibraryData {}
+    query: LibraryQuery = LibraryQuery {}
+    loaded: bool = false
+    gridSubtitles: bool = false
+    expanded: Set<u64> = []
+    updateLines: Vec<LibraryLine> = []
+    historyLines: Vec<LibraryLine> = []
+    offset: f32 = 0.0
+    updateOffset: f32 = 0.0
+    historyOffset: f32 = 0.0
+    viewport: f32 = 500.0
+    updateViewport: f32 = 500.0
+    historyViewport: f32 = 500.0
+    optionTab: str = "Sort"
+    confirm: str = ""
+    confirmID: u64 = 0
+    confirmText: str = ""
+    receipt: Vec<LibraryFailureData> = []
+}
+fn library_lines(runs: Vec<LibraryFeedRun>, expanded: Set<u64>) -> Vec<LibraryLine> {
+    let lines: Vec<LibraryLine> = []
+    for run in runs {
+        if !run.day.is_empty() {
+            lines.push(LibraryLine { heading: run.day.clone() })
+        }
+        for index in 0..run.rows.len() {
+            if index > 0 && !expanded.contains(run.id) { break }
+            lines.push(LibraryLine {
+                row: run.rows[index].clone(), run: run.id, earlier: if index == 0 { run.rows.len().saturating_sub(1) } else { 0 },
+                child: index > 0
+            })
+        }
+    }
+    move lines
+}
+pub fn apply_library(mut m: Model, move data: LibraryData) {
+    // A rename retains the scope; removing that scope must select the synthetic
+    // All by id 0, never a category whose user-defined name happens to be All.
+    if !m.library.loaded {
+        m.library.query = data.query.clone()
+    }
+    if m.library.query.category != 0 {
+        let found = false
+        for cat in data.categories { if cat.id == m.library.query.category { found = true } }
+        if !found { m.library.query.category = 0 }
+    }
+    // Incoming snapshots are synchronous host echoes of the latest requested
+    // scope. Background count completions carry that same current scope.
+    if m.library.loaded && m.library.query != data.query { return }
+    if !m.library.loaded || m.library.data.updates != data.updates {
+        m.library.updateLines = library_lines(data.updates, [])
+    }
+    if !m.library.loaded || m.library.data.history != data.history {
+        let expanded: Set<u64> = []
+        for run in data.history { if m.library.expanded.contains(run.id) { expanded.insert(run.id) } }
+        m.library.expanded = move expanded
+        m.library.historyLines = library_lines(data.history, m.library.expanded)
+    }
+    m.library.gridSubtitles = false
+    for book in data.books { if !book.row.subtitle.is_empty() { m.library.gridSubtitles = true; break } }
+    m.library.data = move data
+    m.library.loaded = true
+}
+fn library_query(mut m: Model) {
+    m.emit("library.query", 0, std.json.encode(m.library.query))
+}
+fn library_confirm(mut m: Model, action: str, id: u64, text: str) {
+    m.library.confirm = action.clone()
+    m.library.confirmID = id
+    m.library.confirmText = text.clone()
+    m.push_route("library-confirm", id, 0)
+}
+pub fn library_event(mut m: Model, action: str, id: u64, value: str) {
+    match action {
+        "library.category" => {
+            let valid = id == 0
+            for category in m.library.data.categories { if category.id == id { valid = true } }
+            if valid && m.library.query.category != id {
+                m.library.query.category = id; m.library.data.books.clear(); m.library.data.loading = true
+                library_query(mut m)
+            }
+            if m.route().kind == "library-categories" { m.pop_route() }
+        }
+        "library.kind" => {
+            if value == "all" || value == "novels" || value == "manga" {
+                m.library.query.kind = value.clone()
+                m.library.data.books.clear(); m.library.data.loading = true
+                library_query(mut m)
+            }
+        }
+        "library.search" => { m.library.query.search = value.clone(); m.library.data.books.clear(); m.library.data.loading = true; library_query(mut m) }
+        "library.history.search" => { m.library.query.historySearch = value.clone(); m.library.historyLines.clear(); library_query(mut m) }
+        "library.options" => {
+            m.library.optionTab = value.clone()
+            m.push_route("library-options", 0, 0)
+        }
+        "library.options.tab" => { m.library.optionTab = value.clone() }
+        "library.menu" => { m.push_route("library-menu", 0, 0) }
+        "library.categories" => { m.push_route("library-categories", 0, 0) }
+        "library.category.menu" => { m.push_route("library-category-options", id, 0) }
+        "library.book.menu" => { m.push_route("library-entry-options", id, 0) }
+        "library.book.open" => { m.push_route("entry", id, 0) }
+        "library.book.remove" => {
+            for book in m.library.data.books {
+                if book.row.id!=id {continue}
+                if m.library.data.confirmRemove {library_confirm(mut m,"library.book.remove.confirm",id,"Remove ${book.row.title} from your library?")}
+                else {m.pop_route();m.emit("library.book.remove.confirm",id,"")}
+                return
+            }
+        }
+        "library.history.toggle" => {
+            if m.library.expanded.contains(id) { let _ = m.library.expanded.remove(id) }
+            else { m.library.expanded.insert(id) }
+            m.library.historyLines = library_lines(m.library.data.history, m.library.expanded)
+        }
+        "library.history.menu" => { m.push_route("library-history-options", id, 0) }
+        "library.download.menu" => { m.push_route("library-download-options", id, 0) }
+        "library.notice.receipt" => {
+            if value == m.library.data.notice.id && !m.library.data.notice.failures.is_empty() {
+                m.library.receipt = m.library.data.notice.failures.clone()
+                m.push_route("library-receipt", 0, 0)
+            }
+        }
+        "library.updates.clear" => { library_confirm(mut m, "library.updates.clear.confirm", 0, "Clear all updates? Chapters remain in your library.") }
+        "library.history.clear" => { library_confirm(mut m, "library.history.clear.confirm", 0, "Clear all reading history? Reading progress is kept.") }
+        "library.history.delete" => { library_confirm(mut m, "library.history.delete.confirm", id, "Remove this recorded reading session? Progress is kept.") }
+        "library.history.deleteRun" => { library_confirm(mut m, "library.history.deleteRun.confirm", id, "Remove all sessions in this reading group? Progress is kept.") }
+        "library.book.remove.confirmPrompt" => { library_confirm(mut m, "library.book.remove.confirm", id, "Remove this title from your library?") }
+        "library.confirm" => {
+            if m.route().kind!="library-confirm" || m.route().id!=m.library.confirmID || m.library.confirm.is_empty(){return}
+            let command = m.library.confirm
+            let target = m.library.confirmID
+            m.pop_route()
+            if m.route().kind=="library-entry-options" || m.route().kind=="library-history-options" {m.pop_route()}
+            m.emit(command, target, "")
+        }
+        "library.explore" => m.select_root("browse")
+        "library.minimal" => {m.pop_route();m.set_minimal(true)}
+        "library.kind.swipe" => {
+            if m.library.data.mixed {
+                let modes=["all","novels","manga"]
+                let index=0u64
+                for i in 0..3 {if modes[i]==m.library.query.kind {index=i}}
+                let next=if value=="next"{std.num.min(2u64,index+1)}else{index.saturating_sub(1)}
+                if next!=index {
+                    m.library.query.kind=modes[next].clone(); m.library.data.books.clear();m.library.data.loading=true
+                    library_query(mut m)
+                }
+            }
+        }
+        "library.import" => {if m.route().kind=="library-menu"{m.pop_route()};m.emit(action,id,value)}
+        "library.random" => {if m.route().kind=="library-menu"{m.pop_route()};m.emit(action,id,value)}
+        "library.book.resume" => {m.pop_route();m.emit(action,id,value)}
+        "library.book.readAll" => {m.pop_route();m.emit(action,id,value)}
+        "library.book.downloadUnread" => {m.pop_route();m.emit(action,id,value)}
+        "library.download.next" => {m.pop_route();m.emit(action,id,value)}
+        "library.download.pause" => {m.pop_route();m.emit(action,id,value)}
+        "library.download.retry" => {m.pop_route();m.emit(action,id,value)}
+        "library.download.remove" => {m.pop_route();m.emit(action,id,value)}
+        _ => { m.emit(action, id, value) }
+    }
+}
+fn lib_ink(m: Model, size: f32, muted: bool, mut v: ui.View<Message>) -> ui.StyleId {
+    let t = palette(m.projection.dark)
+    v.style(ui.Style { color: .Some(if muted { t.muted } else { t.text }), font: ui.Font.sized(size * m.projection.scale, ui.FACE_MEDIUM), clip_children: true })
+}
+fn lib_text(m: Model, key: str, text: str, size: f32, muted: bool, mut v: ui.View<Message>) {
+    let ink = lib_ink(m, size, muted, mut v)
+    v.text_box(key, text, .Fill, .Hug, ink)
+}
+fn lib_button(m: Model, key: str, label: str, action: str, id: u64, value: str,
+              selected: bool, width: ui.Sizing, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { t.surface } else { t.bg }), pressed_bg: .Some(t.surface),
+        color: .Some(if selected { t.accent } else { t.text }), radius: 5.0,
+        font: ui.Font.sized(14.0 * m.projection.scale, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
+        text_align: .Some(.Center), animate: true, clip_children: true
+    })
+    v.button_box(key, label, width, .Fixed(std.f32.max(44.0, 32.0 * m.projection.scale)), st,
+        .App(action.clone(), id, value.clone()))
+    if selected { v.describe(ui.SELECTED, "") }
+}
+fn library_options_count(o: LibraryOptionsData) -> u64 {
+    let count: u64 = 0
+    for s in o.filter { if s != "off" { count += 1 } }
+    count
+}
+fn library_category_rail(m: Model, mut v: ui.View<Message>) {
+    let data = m.library.data
+    if data.categories.is_empty() { return }
+    v.row("categories", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        lib_button(m, "category-all", data.allTitle, "library.category", 0, "", m.library.query.category == 0, .Fill, mut v)
+        let shown: u64 = 0
+        for category in data.categories {
+            if shown >= 2 { break }
+            // Keep the chosen category visible even if a long user list needs
+            // the complete picker; all actual categories are in that picker.
+            if data.categories.len() > 2 && m.library.query.category != 0 && category.id != m.library.query.category { continue }
+            lib_button(m, "cat-${category.id}", if category.excluded { "${category.title} ⏸" } else { category.title },
+                "library.category", category.id, "", m.library.query.category == category.id, .Fill, mut v)
+            v.on_right_click(.App("library.category.menu", category.id, ""))
+            shown += 1
+        }
+        lib_button(m, "category-picker", "Categories", "library.categories", 0, "", false, .Fill, mut v)
+    }
+}
+fn library_columns(m: Model, width: f32) -> u64 {
+    if m.library.data.options.display == "List" || m.projection.scale > 1.4 { return 1 }
+    let n = m.library.data.options.columns
+    if n >= 2 && n <= 8 { return n }
+    let min = if width >= 600.0 { 138.0 } else { 101.0 }
+    std.f32.clamp((width - 40.0 + 11.0) / (min + 11.0), 1.0, 8.0).to_u64()
+}
+fn library_grid(m: Model) -> bool { m.library.data.options.display != "List" && m.projection.scale <= 1.4 }
+fn library_pitch(m: Model, width: f32) -> f32 {
+    if !library_grid(m) { return std.f32.max(90.0, 64.0 * m.projection.scale) + 1.0 }
+    let cell = tile_width(width - 40.0, library_columns(m, width))
+    let text = if m.library.data.options.display != "Cover Only" {
+        6.0 + 34.0 * m.projection.scale + if m.library.gridSubtitles { 17.0 * m.projection.scale } else { 0.0 }
+    } else { 0.0 }
+    cell * 1.4 + text + 17.0
+}
+fn library_window(m: Model, width: f32) -> (u64, u64) {
+    let pitch = library_pitch(m, width)
+    let columns = library_columns(m, width)
+    let start = (std.f32.max(0.0, m.library.offset) / pitch).to_u64().saturating_sub(2)
+    let end = ((m.library.offset + m.library.viewport) / pitch).to_u64() + 3
+    (std.num.min(start * columns, m.library.data.books.len()), std.num.min(end * columns, m.library.data.books.len()))
+}
+fn library_card(m: Model, entry: LibraryBookData, width: f32, height: f32, mut v: ui.View<Message>) {
+    let row = entry.row
+    let title = lib_ink(m, 14.0, false, mut v)
+    let detail = lib_ink(m, 12.0, true, mut v)
+    let t = palette(m.projection.dark)
+    let label = if row.subtitle.is_empty() { row.title.clone() } else { "${row.title}, ${row.subtitle}" }
+    if row.unread >= 0 {label=if row.unread==0{"${label}, caught up"}else{"${label}, ${row.unread} unread"}}
+    if row.progress>=0.0 {label="${label}, ${(row.progress*100.0).to_u64()} percent read"}
+    if library_grid(m) {
+        v.stack("book-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+            v.col("hit", ui.Box { h: .Fill }) { mut v =>
+                app_art(m, row.id, width, width * 1.4, true, mut v)
+                if row.showsTitle {
+                    v.spacer("title-gap", .Fill, .Fixed(6.0))
+                    v.text_box("name", row.title, .Fill, .Fixed(34.0 * m.projection.scale), title)
+                    v.decorative()
+                    if !row.subtitle.is_empty() { v.text_box("detail", row.subtitle, .Fill, .Fixed(17.0 * m.projection.scale), detail); v.decorative() }
+                }
+            }
+            v.on_click(.App("library.book.open", row.id, ""))
+            v.on_right_click(.App("library.book.menu", row.id, ""))
+            v.describe_label(label)
+            cover_states(row, width, true, m.projection.dark, t, mut v)
+            v.row("tools", ui.Box { h: .Fixed(44.0), justify: .End }) { mut v =>
+                lib_button(m, "more", "⋯", "library.book.menu", row.id, "", false, .Fixed(44.0), mut v)
+                v.describe_label("Options for ${row.title}")
+            }
+        }
+    } else {
+        v.row("book-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: 10.0, align: .Center }) { mut v =>
+            v.row("hit", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                app_art(m, row.id, 44.0, 62.0, true, mut v)
+                v.col("text", ui.Box { h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
+                    v.text_box("name", row.title, .Fill, .Fixed(34.0 * m.projection.scale), title)
+                    let meta = if row.unread > 0 { "${row.unread} unread · ${row.subtitle}" } else if row.unread == 0 { "Caught up · ${row.subtitle}" } else { row.subtitle }
+                    v.text_box("detail", meta, .Fill, .Fixed(30.0 * m.projection.scale), detail)
+                }
+            }
+            v.on_click(.App("library.book.open", row.id, ""))
+            v.on_right_click(.App("library.book.menu", row.id, ""))
+            v.describe_label(label)
+            lib_button(m, "more", "⋯", "library.book.menu", row.id, "", false, .Fixed(44.0), mut v); v.describe_label("Options for ${row.title}")
+        }
+    }
+}
+fn library_root_header(m: Model,title:str,subtitle:str,mut v:ui.View<Message>) {
+    app_header(m,title,subtitle,false,mut v)
+    let target=if m.app.minimal{"0"}else{"1"}
+    // Title only: this capture cannot steal row scrolling or card taps.
+    v.on_drag { ev =>
+        if ev.kind is .End && std.f32.abs(ev.dy)>32.0 && std.f32.abs(ev.dy)>1.5*std.f32.abs(ev.dx) {
+            return .Some(.App("shell.minimal",0,target.clone()))
+        }
+        .None
+    }
+    // The shared root shell owns the minimal navigation strip. The header
+    // only handles the documented title swipe; it never draws a second dock.
+}
+fn draw_shelf(m: Model, mut v: ui.View<Message>) {
+    let data = m.library.data
+    let width = std.f32.max(40.0, v.width())
+    library_root_header(m,"Library",data.summary,mut v)
+    v.row("toolbar", ui.Box { pad: ui.Insets.xy(20.0, 0.0), gap: 6.0 }) { mut v =>
+        lib_button(m,"menu","Library actions","library.menu",0,"",false,.Fill,mut v)
+        if data.updating {
+            lib_button(m,"refresh","Updating…","library.notice.stop",0,data.notice.id,false,.Fill,mut v)
+        } else if data.libraryCount>0 {
+            lib_button(m,"refresh","Refresh","library.refresh",m.library.query.category,"",false,.Fill,mut v)
+        }
+    }
+    v.col("scope", ui.Box { pad: ui.Insets.xy(20.0, 4.0), gap: 4.0 }) { mut v =>
+        app_text_field(m, "search", m.library.query.search, "Search library", "library.search", mut v)
+        library_category_rail(m, mut v)
+        v.row("filters", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            if data.mixed {
+                for mode in ["all","novels","manga"] {
+                    let caption = if mode == "all" { "All" } else if mode == "novels" { "Novels" } else { "Manga" }
+                    lib_button(m,"kind-${mode}",caption,"library.kind",0,mode,m.library.query.kind==mode,.Fill,mut v)
+                }
+            }
+            let active = library_options_count(data.options)
+            let label = if active > 0 { "${active} filters" } else if data.options.order == "Last Updated" { "Last Checked" } else { data.options.order }
+            lib_button(m,"options",label,"library.options",0,if active > 0 { "Filter" } else { "Sort" },false,.Fill,mut v)
+        }
+    }
+    if !data.message.is_empty() { lib_text(m, "message", data.message, 14.0, true, mut v) }
+    if data.books.is_empty() {
+        v.col("empty", ui.Box { h: .Fill, pad: ui.Insets.all(20.0), justify: .Center, gap: 16.0 }) { mut v =>
+            if !m.library.loaded || data.loading { lib_text(m,"state","Loading library…",17.0,true,mut v) }
+            else if data.libraryCount == 0 {
+                lib_text(m,"state","Your library is empty",20.0,false,mut v)
+                lib_button(m,"explore","Explore sources","library.explore",0,"",false,.Fill,mut v)
+                lib_button(m,"import","Import EPUB or PDF","library.import",0,"",false,.Fill,mut v)
+            } else { lib_text(m,"state","No titles match the current selection.",17.0,true,mut v) }
+        }
+    } else {
+        let columns = library_columns(m,width)
+        let pitch = library_pitch(m,width)
+        let (first,end) = library_window(m,width)
+        let cellWidth = if library_grid(m) { tile_width(width-40.0,columns) } else { width-40.0 }
+        v.scroll("shelf", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0,4.0) }) { mut v =>
+            let line = first / columns
+            if line > 0 { v.spacer("before", .Fill, .Fixed(line.to_f32()*pitch)) }
+            while line * columns < end {
+                let start = line*columns
+                v.row("line-${line}", ui.Box { h: .Fixed(pitch), gap: 11.0 }) { mut v =>
+                    for i in start..std.num.min(start+columns,end) { library_card(m,data.books[i],cellWidth,pitch-(if library_grid(m){17.0}else{1.0}),mut v) }
+                }
+                line += 1
+            }
+            let total = (data.books.len()+columns-1)/columns
+            if line<total { v.spacer("after",.Fill,.Fixed((total-line).to_f32()*pitch)) }
+        }
+    }
+}
+
+fn library_feed_height(line: LibraryLine, scale: f32) -> f32 {
+    if !line.heading.is_empty() { return std.f32.max(37.0, 26.0*scale) }
+    if line.child { return std.f32.max(78.0, 65.0*scale+8.0) }
+    std.f32.max(112.0, 100.0*scale+12.0)
+}
+fn library_feed_window(lines: Vec<LibraryLine>, offset:f32, viewport:f32, scale:f32) -> (u64,u64,f32,f32) {
+    let index: u64 = 0
+    let height = 0.0
+    let start = std.f32.max(0.0,offset-220.0)
+    let end = offset+viewport+220.0
+    while index<lines.len() && height+library_feed_height(lines[index],scale)<start {
+        height += library_feed_height(lines[index],scale); index += 1
+    }
+    let first=index
+    let before=height
+    while index<lines.len() && height<end { height+=library_feed_height(lines[index],scale); index+=1 }
+    let last=index
+    let after=0.0
+    while index<lines.len() { after+=library_feed_height(lines[index],scale); index+=1 }
+    (first,last,before,after)
+}
+fn library_feed_card(m: Model, line: LibraryLine, history: bool, mut v: ui.View<Message>) {
+    let h=library_feed_height(line,m.projection.scale)
+    if !line.heading.is_empty() {
+        let ink=lib_ink(m,15.0,true,mut v)
+        v.text_box("heading-${line.heading}",line.heading,.Fill,.Fixed(h),ink)
+        return
+    }
+    let row=line.row
+    let title=lib_ink(m,15.0,false,mut v)
+    let detail=lib_ink(m,12.0,true,mut v)
+    let chapter=lib_ink(m,14.0,row.read,mut v)
+    let t=palette(m.projection.dark)
+    let rule=v.style(ui.Style { bg:.Some(t.border) })
+    v.col("feed-${row.id}",ui.Box { h:.Fixed(h) }) { mut v =>
+        v.row("body",ui.Box { h:.Fill,gap:10.0,align:.Center }) { mut v =>
+            if !line.child && row.book != 0 {
+                v.col("cover-hit",ui.Box { w:.Fixed(44.0),h:.Fixed(62.0) }) { mut v =>
+                    app_art(m,row.book,44.0,62.0,true,mut v)
+                }
+                v.on_click(.App("library.book.open",row.book,""))
+                v.describe_label("Open ${row.title}")
+            } else { v.spacer("indent",.Fixed(44.0),.Fixed(1.0)) }
+            v.col("chapter-hit",ui.Box { h:.Fill,justify:.Center,gap:2.0 }) { mut v =>
+                if !line.child { v.text_box("title",row.title,.Fill,.Fixed(34.0*m.projection.scale),title); v.decorative() }
+                v.text_box("chapter",row.name,.Fill,.Fixed(30.0*m.projection.scale),chapter); v.decorative()
+                v.text_box("metadata",row.detail,.Fill,.Fixed(28.0*m.projection.scale),detail); v.decorative()
+            }
+            if row.chapter != 0 {
+                v.on_click(.App("library.chapter.open",row.chapter,""))
+                v.describe_label("${row.title}, ${row.name}, ${row.detail}, ${if row.read{"Read"}else{"Unread"}}")
+            }
+            if history {
+                v.on_right_click(.App("library.history.menu",row.id,""))
+                if !line.child && line.earlier>0 {
+                    lib_button(m,"expand",if m.library.expanded.contains(line.run) {"−${line.earlier}"}else{"+${line.earlier}"},
+                        "library.history.toggle",line.run,"",m.library.expanded.contains(line.run),.Fixed(44.0),mut v)
+                    v.describe_label(if m.library.expanded.contains(line.run) {"Hide earlier chapters"}else{"Show ${line.earlier} earlier chapters"})
+                }
+                lib_button(m,"options","⋯","library.history.menu",row.id,"",false,.Fixed(44.0),mut v)
+                v.describe_label("History options for ${row.name}")
+            } else if !row.transfer.is_empty() {
+                let symbol=if row.transfer=="none"{"↓"}else if row.transfer=="downloaded"{"✓"}else if row.transfer=="paused"{"Ⅱ"}else if row.transfer=="failed"{"!"}else if row.transferProgress>0.0{"${(row.transferProgress*100.0).to_u64()}%"}else{"…"}
+                lib_button(m,"transfer",symbol,if row.transfer=="none"{"library.download.start"}else{"library.download.menu"},row.chapter,"",false,.Fixed(44.0),mut v)
+                v.describe_label(if row.transfer=="none"{"Download chapter"}else{"Chapter download: ${row.transfer}"})
+            }
+        }
+        v.rect("rule",ui.Box { h:.Fixed(1.0),style:rule }); v.decorative()
+    }
+}
+fn draw_reading_feed(m:Model,history:bool,mut v:ui.View<Message>) {
+    let data=m.library.data
+    let lines=if history {m.library.historyLines}else{m.library.updateLines}
+    let offset=if history {m.library.historyOffset}else{m.library.updateOffset}
+    let viewport=if history {m.library.historyViewport}else{m.library.updateViewport}
+    library_root_header(m,if history {"History"}else{"Updates"},if history {"Your recent reading"}else{"New chapters from your library"},mut v)
+    v.row("toolbar",ui.Box { gap:6.0,pad:ui.Insets.xy(20.0,0.0) }) { mut v =>
+        if history {
+            lib_button(m,"incognito",if data.incognito {"Incognito on"}else{"Incognito off"},"library.incognito",0,"",data.incognito,.Fill,mut v)
+            lib_button(m,"refresh","Refresh","library.history.refresh",0,"",false,.Fill,mut v)
+            if data.historyCount>0 { lib_button(m,"clear","Clear","library.history.clear",0,"",false,.Fill,mut v) }
+        } else {
+            lib_button(m,"refresh",if data.updating {"Stop update"}else{"Check now"},if data.updating {"library.notice.stop"}else{"library.refresh"},0,data.notice.id,false,.Fill,mut v)
+            if !data.updates.is_empty() && !data.clearing { lib_button(m,"clear","Clear updates","library.updates.clear",0,"",false,.Fill,mut v) }
+        }
+    }
+    if history {
+        v.col("search",ui.Box { pad:ui.Insets.xy(20.0,4.0),gap:4.0 }) { mut v =>
+            app_text_field(m,"history-search",m.library.query.historySearch,"Search history","library.history.search",mut v)
+            if data.incognito { lib_text(m,"private","New reading sessions aren’t being recorded.",13.0,true,mut v) }
+        }
+    }
+    if !data.message.is_empty() {lib_text(m,"message",data.message,14.0,true,mut v)}
+    if lines.is_empty() {
+        v.col("empty",ui.Box { h:.Fill,pad:ui.Insets.all(20.0),justify:.Center,gap:10.0 }) { mut v =>
+            let label=if !m.library.loaded {"Loading…"}else if history { if m.library.query.historySearch.is_empty() {"No reading history"}else{"No matching history"} }else if data.updating {"Checking for updates…"}else{"No new chapters"}
+            lib_text(m,"state",label,19.0,true,mut v)
+        }
+    } else {
+        let (first,last,before,after)=library_feed_window(lines,offset,viewport,m.projection.scale)
+        v.scroll("feed",ui.Box { h:.Fill,pad:ui.Insets.xy(20.0,4.0) }) { mut v =>
+            if before>0.0 {v.spacer("before",.Fill,.Fixed(before))}
+            for i in first..last {library_feed_card(m,lines[i],history,mut v)}
+            if after>0.0 {v.spacer("after",.Fill,.Fixed(after))}
+        }
+    }
+}
+fn draw_library_options(m:Model,mut v:ui.View<Message>) {
+    let o=m.library.data.options
+    let scope=m.library.query.category
+    app_header(m,"Library options","Applies to this category",true,mut v)
+    v.row("option-tabs",ui.Box { gap:8.0,pad:ui.Insets.xy(20.0,4.0) }) { mut v =>
+        for tab in ["Filter","Sort","Display"] {lib_button(m,"tab-${tab}",tab,"library.options.tab",0,tab,m.library.optionTab==tab,.Fill,mut v)}
+    }
+    app_scroll("options",mut v) { mut v =>
+        if m.library.optionTab=="Filter" {
+            lib_text(m,"help","Any ignores a rule. Only keeps matches. Hide excludes matches.",13.0,true,mut v)
+            let labels=["Downloaded","Unread","New chapters","Started","Completed","Tracked"]
+            for i in 0..labels.len() {
+                let selected=if i<o.filter.len(){o.filter[i]}else{"off"}
+                v.col("filter-${i}",ui.Box { gap:4.0 }) { mut v =>
+                    lib_text(m,"title",labels[i],16.0,false,mut v)
+                    v.row("choices",ui.Box { gap:4.0 }) { mut v =>
+                        for value in ["off","include","exclude"] {
+                            let label=if value=="off"{"Any"}else if value=="include"{"Only"}else{"Hide"}
+                            lib_button(m,"state-${value}",label,"library.preference.filter",scope,"${i}:${value}",selected==value,.Fill,mut v)
+                            v.describe_label("${label} ${labels[i]}")
+                        }
+                    }
+                }
+            }
+            if library_options_count(o)>0 {app_button(m,"Reset filters","library.preference.reset",scope,"Filter",mut v)}
+        } else if m.library.optionTab=="Sort" {
+            lib_text(m,"help","Categories without their own sort use Settings › General.",13.0,true,mut v)
+            for order in ["Alphabetical","Last Read","Last Updated","Total Chapters","Unread","Date Added","Latest Chapter","Chapter Fetch Date"] {
+                lib_button(m,"sort-${order}",if order=="Last Updated"{"Last Checked"}else{order},"library.preference.order",scope,order,o.order==order,.Fill,mut v)
+            }
+            v.row("direction",ui.Box { gap:6.0 }) { mut v =>
+                let asc=if o.order=="Alphabetical"{"A to Z"}else if o.order=="Unread"||o.order=="Total Chapters"{"Fewest first"}else{"Oldest first"}
+                let desc=if o.order=="Alphabetical"{"Z to A"}else if o.order=="Unread"||o.order=="Total Chapters"{"Most first"}else{"Newest first"}
+                lib_button(m,"ascending",asc,"library.preference.direction",scope,"Ascending",o.direction=="Ascending",.Fill,mut v)
+                lib_button(m,"descending",desc,"library.preference.direction",scope,"Descending",o.direction=="Descending",.Fill,mut v)
+            }
+            if o.order!="Alphabetical"&&o.order!="Date Added" {lib_button(m,"empty-last","Empty ones last","library.preference.emptyLast",scope,if o.emptyLast{"false"}else{"true"},o.emptyLast,.Fill,mut v)}
+            if o.sortOverride {app_button(m,"Reset sort","library.preference.reset",scope,"Sort",mut v)}
+        } else {
+            for display in ["Compact","Comfortable","Cover Only","List"] {lib_button(m,"display-${display}",display,"library.preference.display",scope,display,o.display==display,.Fill,mut v)}
+            if o.display!="List" {
+                lib_text(m,"grid","Items per row (shared with Browse)",14.0,true,mut v)
+                for column in [0u64,2u64,3u64,4u64,5u64,6u64,7u64,8u64] {
+                    lib_button(m,"columns-${column}",if column==0{"Auto"}else{"${column}"},"library.preference.columns",0,"${column}",o.columns==column,.Fill,mut v)
+                }
+            }
+            if o.displayOverride {app_button(m,"Reset display","library.preference.reset",scope,"Display",mut v)}
+        }
+    }
+}
+fn draw_library_menu(m:Model,mut v:ui.View<Message>) {
+    app_header(m,"Library actions","",true,mut v)
+    app_scroll("menu",mut v) { mut v =>
+        app_button(m,"Filter, sort and display","library.options",0,"Sort",mut v)
+        app_button(m,"Import EPUB or PDF","library.import",0,"",mut v)
+        if m.library.data.hasManga&&!m.library.data.pickingRandom {app_button(m,"Open random unread manga","library.random",0,"",mut v)}
+        app_button(m,"Minimal mode","library.minimal",0,"",mut v)
+    }
+}
+fn draw_library_categories(m:Model,mut v:ui.View<Message>) {
+    app_header(m,"Categories","Your saved categories",true,mut v)
+    app_scroll("categories",mut v) { mut v =>
+        lib_button(m,"all",m.library.data.allTitle,"library.category",0,"",m.library.query.category==0,.Fill,mut v)
+        for cat in m.library.data.categories {
+            v.row("cat-${cat.id}",ui.Box { gap:6.0 }) { mut v =>
+                lib_button(m,"select",if cat.excluded{"${cat.title} · excluded"}else{cat.title},"library.category",cat.id,"",m.library.query.category==cat.id,.Fill,mut v)
+                lib_button(m,"options","⋯","library.category.menu",cat.id,"",false,.Fixed(44.0),mut v)
+                v.describe_label("Options for ${cat.title}")
+            }
+        }
+    }
+}
+fn draw_library_category_menu(m:Model,id:u64,mut v:ui.View<Message>) {
+    for cat in m.library.data.categories {
+        if cat.id != id { continue }
+        app_header(m,cat.title,"Category actions",true,mut v)
+        app_scroll("menu",mut v) { mut v =>
+            if !m.library.data.updating {app_button(m,"Update this category","library.refresh",cat.id,"",mut v)}
+            app_button(m,if cat.excluded{"Include in library updates"}else{"Exclude from library updates"},"library.category.exclude",cat.id,if cat.excluded{"false"}else{"true"},mut v)
+        }
+        return
+    }
+    app_header(m,"Category unavailable","It may have been removed.",true,mut v)
+}
+fn draw_library_book_menu(m:Model,id:u64,mut v:ui.View<Message>) {
+    for book in m.library.data.books {
+        if book.row.id!=id {continue}
+        app_header(m,book.row.title,"Library actions",true,mut v)
+        app_scroll("menu",mut v) { mut v =>
+            app_button(m,"Continue reading","library.book.resume",id,"",mut v)
+            app_button(m,if book.paged{"Mark saved chapters as read"}else{"Mark as read"},"library.book.readAll",id,"",mut v)
+            if !book.local&&!book.fetching {app_button(m,"Download unread","library.book.downloadUnread",id,"",mut v)}
+            if book.fetching {lib_text(m,"loading","Loading complete chapter list…",14.0,true,mut v)}
+            if book.canShare {app_button(m,"Share","library.book.share",id,"",mut v)}
+            app_button(m,"Remove from library","library.book.remove",id,"",mut v)
+        }
+        return
+    }
+    app_header(m,"Title unavailable","It may have been removed.",true,mut v)
+}
+fn draw_library_history_menu(m:Model,id:u64,mut v:ui.View<Message>) {
+    for run in m.library.data.history {
+        for row in run.rows {
+            if row.id!=id {continue}
+            app_header(m,row.name,row.title,true,mut v)
+            app_scroll("menu",mut v) { mut v =>
+                app_button(m,"Delete session","library.history.delete",id,"",mut v)
+                if run.rows.len()>1 && run.rows[0].id==id {app_button(m,"Delete all in group","library.history.deleteRun",run.id,"",mut v)}
+            }
+            return
+        }
+    }
+    app_header(m,"History item unavailable","",true,mut v)
+}
+fn draw_library_download_menu(m:Model,id:u64,mut v:ui.View<Message>) {
+    for run in m.library.data.updates {
+        for row in run.rows {
+            if row.chapter!=id {continue}
+            app_header(m,row.name,"Chapter download",true,mut v)
+            app_scroll("menu",mut v) { mut v =>
+                match row.transfer {
+                    "queued" => {app_button(m,"Download next","library.download.next",id,"",mut v);app_button(m,"Cancel download","library.download.remove",id,"",mut v)}
+                    "downloading" => {app_button(m,"Pause","library.download.pause",id,"",mut v);app_button(m,"Cancel download","library.download.remove",id,"",mut v)}
+                    "paused" => {app_button(m,"Resume","library.download.retry",id,"",mut v);app_button(m,"Cancel download","library.download.remove",id,"",mut v)}
+                    "failed" => {app_button(m,"Retry","library.download.retry",id,"",mut v);app_button(m,"Remove","library.download.remove",id,"",mut v)}
+                    "downloaded" => {app_button(m,"Delete download","library.download.remove",id,"",mut v)}
+                    "none" => {app_button(m,"Download chapter","library.download.start",id,"",mut v)}
+                    _ => {lib_text(m,"status","Download unavailable",14.0,true,mut v)}
+                }
+            }
+            return
+        }
+    }
+    app_header(m,"Download unavailable","",true,mut v)
+}
+pub fn draw_library_activity(m:Model,mut v:ui.View<Message>) {
+    let n=m.library.data.notice
+    if n.id.is_empty(){return}
+    let t=palette(m.projection.dark)
+    let panel=v.style(ui.Style { bg:.Some(t.surface),radius:7.0,fade_enter:true,fade_exit:true })
+    v.col("library-activity",ui.Box { style:panel,pad:ui.Insets.xy(14.0,6.0),gap:4.0 }) { mut v =>
+        v.row("notice",ui.Box { gap:6.0,align:.Center }) { mut v =>
+            v.col("status",ui.Box { gap:2.0 }) { mut v =>
+                lib_text(m,"headline",n.headline,15.0,false,mut v)
+                lib_text(m,"detail",n.detail,12.0,true,mut v)
+            }
+            if n.canStop {lib_button(m,"stop","Stop","library.notice.stop",0,n.id,false,.Fixed(54.0),mut v)}
+            lib_button(m,"dismiss","×","library.notice.dismiss",0,n.id,false,.Fixed(44.0),mut v)
+            v.describe_label("Dismiss update notification; update continues")
+        }
+        if n.fraction>=0.0&&n.fraction<=1.0 {
+            let fill=v.style(ui.Style {bg:.Some(t.accent),animate:true})
+            v.rect("progress",ui.Box { w:.Fixed(std.f32.max(0.0,v.width()-28.0)*n.fraction),h:.Fixed(3.0),style:fill })
+            v.decorative()
+        }
+        if !n.failures.is_empty() {app_button(m,"View failed updates","library.notice.receipt",0,n.id,mut v)}
+    }
+}
+fn draw_library_receipt(m:Model,mut v:ui.View<Message>) {
+    app_header(m,"Failed updates","Review affected titles",true,mut v)
+    app_scroll("receipt",mut v) { mut v =>
+        let index:u64=0
+        for failure in m.library.receipt {
+            v.col("failure-${index}",ui.Box {gap:4.0}) { mut v =>
+                lib_text(m,"title",failure.title,17.0,false,mut v)
+                lib_text(m,"source",failure.source,13.0,true,mut v)
+                lib_text(m,"detail",failure.detail,13.0,true,mut v)
+                if failure.book!=0 {app_button(m,"Open entry","library.book.open",failure.book,"",mut v)}
+            }
+            index+=1
+        }
+    }
+}
+pub fn draw_library(m:Model,mut v:ui.View<Message>) {
+    let route=m.route()
+    match route.kind {
+            "updates" => draw_reading_feed(m,false,mut v)
+            "history" => draw_reading_feed(m,true,mut v)
+            "minimal-updates" => draw_reading_feed(m,false,mut v)
+            "minimal-history" => draw_reading_feed(m,true,mut v)
+            "library-options" => draw_library_options(m,mut v)
+            "library-menu" => draw_library_menu(m,mut v)
+            "library-categories" => draw_library_categories(m,mut v)
+            "library-category-options" => draw_library_category_menu(m,route.id,mut v)
+            "library-entry-options" => draw_library_book_menu(m,route.id,mut v)
+            "library-history-options" => draw_library_history_menu(m,route.id,mut v)
+            "library-download-options" => draw_library_download_menu(m,route.id,mut v)
+            "library-receipt" => draw_library_receipt(m,mut v)
+            "library-confirm" => {
+                app_header(m,"Confirm","",true,mut v)
+                app_scroll("confirm",mut v) { mut v =>
+                    lib_text(m,"message",m.library.confirmText,17.0,false,mut v)
+                    app_button(m,"Confirm","library.confirm",0,"",mut v)
+                }
+            }
+        _ => draw_shelf(m,mut v)
+    }
+}
+pub fn observe_library(mut m:Model,mut scene:ui.Scene<Message>) {
+    let route=m.route().kind
+    let root=ui.key("root").child("viewport").child(route)
+    if route=="library"||route=="minimal-library" {
+        let id=root.child("shelf")
+        let .Some(range)=scene.scroll_range_of(id) else {return}
+        let .Some(rect)=scene.rect_of(id) else {return}
+        let old=library_window(m,rect.w)
+        m.library.offset=std.f32.clamp(scene.scroll_of(id),0.0,range.most)
+        m.library.viewport=range.height
+        let (first,end)=library_window(m,rect.w)
+        if old!=(first,end){scene.invalidate()}
+        for i in first..end {m.want_art(m.library.data.books[i].row.id)}
+    } else if route=="updates"||route=="history"||route=="minimal-updates"||route=="minimal-history" {
+        let id=root.child("feed")
+        let .Some(range)=scene.scroll_range_of(id) else{return}
+        let history=route=="history"||route=="minimal-history"
+        let lines=if history{m.library.historyLines}else{m.library.updateLines}
+        let offset=if history{m.library.historyOffset}else{m.library.updateOffset}
+        let viewport=if history{m.library.historyViewport}else{m.library.updateViewport}
+        let (oldFirst,oldEnd,_,_)=library_feed_window(lines,offset,viewport,m.projection.scale)
+        let now=std.f32.clamp(scene.scroll_of(id),0.0,range.most)
+        if history{m.library.historyOffset=now;m.library.historyViewport=range.height}else{m.library.updateOffset=now;m.library.updateViewport=range.height}
+        let (first,end,_,_)=library_feed_window(lines,now,range.height,m.projection.scale)
+        if oldFirst!=first||oldEnd!=end {scene.invalidate()}
+        for i in first..end {if !lines[i].child&&lines[i].row.book!=0{m.want_art(lines[i].row.book)}}
+    }
+}

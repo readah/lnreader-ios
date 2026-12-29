@@ -1,0 +1,63 @@
+namespace lnreader.productui
+
+/// Small presentation primitives shared across actual Blood domains, not a
+/// Swift-supplied screen schema.
+pub fn app_header(m:Model,title:str,subtitle:str,back:bool,mut v:ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let heading=v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(34.0*m.projection.scale,ui.FACE_SEMIBOLD)})
+    let sub=v.style(ui.Style{color:.Some(t.muted),font:ui.Font.sized(13.0*m.projection.scale,ui.FACE_REGULAR)})
+    v.col("header",ui.Box{pad:ui.Insets.xy(MARGIN,8.0),gap:5.0}) {mut v=>
+        if back{app_button(m,"‹ Back","shell.back",0,"",mut v)}
+        v.text_box("title",title,.Fill,.Hug,heading); v.describe_heading()
+        if !subtitle.is_empty(){v.text_box("subtitle",subtitle,.Fill,.Hug,sub)}
+    }
+}
+
+pub fn app_button(m:Model,label:str,action:str,id:u64,value:str,mut v:ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let style=v.style(ui.Style{bg:.Some(t.surface),color:.Some(t.text),font:ui.Font.sized(14.0*m.projection.scale,ui.FACE_MEDIUM),radius:7.0,pressed_opacity:.Some(0.74),pad:ui.Insets.xy(10.0,7.0)})
+    v.button_box("button-${action}-${id}-${value}", label,.Fill,.Fixed(std.f32.max(44.0,30.0*m.projection.scale)),style,.App(action.clone(),id,value.clone()))
+}
+
+@derive(std.Json)
+pub struct EditRequest { action:str,text:str,placeholder:str }
+
+pub fn app_text_field(m:Model,key:str,text:str,placeholder:str,action:str,mut v:ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let st=v.style(ui.Style{bg:.Some(t.surface),color:.Some(if text.is_empty(){t.muted}else{t.text}),font:ui.Font.sized(15.0*m.projection.scale,ui.FACE_REGULAR),radius:7.0,pad:ui.Insets.xy(14.0,6.0)})
+    let request=std.json.encode(EditRequest{action:action.clone(),text:text.clone(),placeholder:placeholder.clone()})
+    v.button_box(key,if text.is_empty(){placeholder}else{text},.Fill,.Fixed(std.f32.max(44.0,32.0*m.projection.scale)),st,.App("platform.edit",0,request))
+    v.describe_label(placeholder)
+}
+
+pub fn app_scroll(key:str,mut v:ui.View<Message>,content:|mut ui.View<Message>|->()) {
+    v.scroll(key,ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.xy(MARGIN,VERTICAL_INSET),gap:7.0}) {mut v=>content(mut v)}
+}
+
+pub fn app_art(m:Model,id:u64,width:f32,height:f32,fill:bool,mut v:ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let artStyle=v.style(ui.Style{bg:.Some(t.surface),radius:6.0,clip_children:true})
+    let placeholder=v.style(ui.Style{color:.Some(t.muted),font:ui.Font.sized(11.0,ui.FACE_MEDIUM)})
+    v.col("art-${id}",ui.Box{w:.Fixed(width),h:.Fixed(height),style:artStyle}){mut v=>
+        art_view(m.art.get_cloned(id),width,height,fill,"",artStyle,placeholder,mut v)
+    }
+}
+
+/// Alternative packs reuse the existing bundled icon assets. The host resolves
+/// the exact icon to its texture; unsupported members use the genuine symbol.
+pub fn app_symbol(m:Model,key:str,symbol:str,box:f32,point:f32,weight:u8,tint:ui.IconTint,mut v:ui.View<Message>){
+    for icon in m.app.icons {
+        if icon.symbol==symbol {
+            if m.art.get_cloned(icon.id) is .Some(a) {
+                let ratio=std.f32.min(box/a.width.to_f32(),box/a.height.to_f32())
+                v.row(key,ui.Box{w:.Fixed(box),h:.Fixed(box),align:.Center,justify:.Center}){mut v=>
+                    v.image("asset",ui.Size.new(a.width.to_f32()*ratio,a.height.to_f32()*ratio),ui.ImageId{raw:a.image})
+                    v.decorative()
+                }
+                return
+            }
+            break
+        }
+    }
+    v.system_symbol(key,symbol,box,point,weight,tint)
+}

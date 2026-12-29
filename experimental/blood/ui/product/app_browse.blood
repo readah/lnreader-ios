@@ -1,0 +1,447 @@
+namespace lnreader.productui
+
+/// Provider and persisted-record facts from the platform adapter. Presentation
+/// choices, drafts, active listing and all ordinary navigation live here.
+@derive(std.Json)
+pub struct BrowseSource {
+    id: u64
+    name: str
+    kind: str
+    detail: str
+    cover: bool = false
+    saved: u64 = 0
+    latest: bool = false
+    website: bool = false
+    login: bool = false
+}
+
+@derive(std.Json)
+pub struct BrowseOption { key: str, title: str }
+
+@derive(std.Json, Eq)
+pub struct BrowseValue {
+    field: u64
+    text: str = ""
+    selected: Vec<str> = []
+    excluded: Vec<str> = []
+    checked: bool = false
+    tri: u64 = 0
+    index: u64 = 0
+    ascending: bool = false
+}
+
+@derive(std.Json)
+pub struct BrowseFilter {
+    id: u64
+    title: str
+    kind: str
+    hint: str = ""
+    options: Vec<BrowseOption> = []
+    initial: BrowseValue
+}
+
+@derive(std.Json)
+pub struct BrowseRequest {
+    generation: u64
+    query: str = ""
+    listing: str = "Popular"
+    values: Vec<BrowseValue> = []
+    retry: bool = false
+}
+
+/// The bridge publishes independent, generation-stamped data streams. Missing
+/// fields are unused for that stream, never interpreted as a different screen.
+@derive(std.Json)
+pub struct BrowseData {
+    part: str
+    source: u64 = 0
+    generation: u64 = 0
+    sources: Vec<BrowseSource> = []
+    kind: str = "novel"
+    compact: bool = false
+    display: str = "Comfortable"
+    columns: u64 = 0
+    rows: Vec<Row> = []
+    busy: bool = false
+    hasMore: bool = false
+    error: str = ""
+    filters: Vec<BrowseFilter> = []
+    filterReady: bool = false
+    filterRemote: bool = false
+    filterStatus: str = ""
+    eligible: u64 = 0
+    failures: Vec<Row> = []
+    migration: BrowseMigrationData = BrowseMigrationData {}
+}
+
+pub struct BrowseState {
+    initialized: bool = false
+    sources: Vec<BrowseSource> = []
+    kind: str = "novel"
+    directoryText: str = ""
+    compact: bool = false
+    display: str = "Comfortable"
+    columns: u64 = 0
+    source: u64 = 0
+    generation: u64 = 0
+    listing: str = "Popular"
+    catalogDraft: str = ""
+    catalogQuery: str = ""
+    catalogRows: Vec<Row> = []
+    catalogBusy: bool = false
+    catalogMore: bool = false
+    catalogError: str = ""
+    filterReady: bool = false
+    filterRemote: bool = false
+    filterBusy: bool = false
+    filterStatus: str = ""
+    filters: Vec<BrowseFilter> = []
+    applied: Vec<BrowseValue> = []
+    draft: Vec<BrowseValue> = []
+    optionSearch: str = ""
+    globalKind: str = "novel"
+    globalDraft: str = ""
+    globalQuery: str = ""
+    globalRows: Vec<Row> = []
+    globalBusy: bool = false
+    globalEligible: u64 = 0
+    globalFailures: Vec<Row> = []
+    scrollOffset: f32 = 0.0
+    viewport: f32 = 640.0
+    scrollWidth: f32 = 393.0
+    scrollPitch: f32 = 0.0
+    scrollRoute: str = ""
+    resetScroll: bool = false
+    migration: BrowseMigrationState = BrowseMigrationState {}
+}
+
+fn browse_trim(raw: str) -> str {
+    let start = raw.len
+    let end = raw.len
+    for (at, c) in std.text.char_indices(raw) {
+        if !std.text.is_whitespace(c) {
+            if start == raw.len { start = at }
+            end = at + std.text.scalar_len(raw.byte(at))
+        }
+    }
+    raw[start..end].clone()
+}
+
+fn browse_matches(title: str, query: str) -> bool {
+    let term = std.text.ascii_lower_str(browse_trim(query))
+    term.is_empty() || std.text.contains(std.text.ascii_lower_str(title), term)
+}
+
+fn BrowseState.sourceInfo(b: BrowseState) -> Option<BrowseSource> {
+    for source in b.sources { if source.id == b.source { return .Some(source.clone()) } }
+    .None
+}
+
+fn BrowseState.directory(b: BrowseState) -> Vec<BrowseSource> {
+    let list: Vec<BrowseSource> = []
+    for source in b.sources {
+        if source.kind == b.kind && browse_matches(source.name, b.directoryText) { list.push(source.clone()) }
+    }
+    list
+}
+
+fn BrowseState.filter(b: BrowseState, id: u64) -> Option<BrowseFilter> {
+    for f in b.filters { if f.id == id { return .Some(f.clone()) } }
+    .None
+}
+
+fn browse_value(values: Vec<BrowseValue>, f: BrowseFilter) -> BrowseValue {
+    for value in values { if value.field == f.id { return value.clone() } }
+    f.initial.clone()
+}
+
+fn BrowseState.edit(mut b: BrowseState, move value: BrowseValue) {
+    value.selected.sort()
+    value.excluded.sort()
+    let values: Vec<BrowseValue> = []
+    for other in b.draft { if other.field != value.field { values.push(other.clone()) } }
+    if b.filter(value.field) is .Some(f) && value != f.initial { values.push(move value) }
+    values.sort_by(|a: BrowseValue, b: BrowseValue| -> std.Ordering { a.field.cmp(b.field) })
+    b.draft = move values
+}
+
+fn next_generation(mut b: BrowseState) -> u64 {
+    b.generation = b.generation.wrapping_add(1)
+    if b.generation == 0 { b.generation = 1 }
+    b.generation
+}
+
+fn browse_catalog_request(mut m: Model) {
+    if m.browse.source == 0 { return }
+    let generation = next_generation(mut m.browse)
+    m.browse.catalogRows = []
+    m.browse.catalogBusy = true
+    m.browse.catalogMore = false
+    m.browse.catalogError = ""
+    m.browse.scrollOffset = 0.0
+    m.browse.resetScroll = true
+    let request = BrowseRequest { generation, query: m.browse.catalogQuery.clone(), listing: m.browse.listing.clone(),
+        values: m.browse.applied.clone() }
+    m.emit("browse.catalog.load", m.browse.source, std.json.encode(request))
+}
+
+fn browse_next(mut m: Model, retry: bool) {
+    if m.browse.source == 0 || m.browse.catalogBusy { return }
+    if retry {
+        if m.browse.catalogRows.is_empty() { browse_catalog_request(mut m); return }
+        if m.browse.catalogError.is_empty() { return }
+    } else if !m.browse.catalogMore || !m.browse.catalogError.is_empty() { return }
+    m.browse.catalogBusy = true
+    m.browse.catalogMore = false
+    m.browse.catalogError = ""
+    let request = BrowseRequest { generation: m.browse.generation, retry }
+    m.emit("browse.catalog.next", m.browse.source, std.json.encode(request))
+}
+
+fn browse_global_request(mut m: Model, retry: bool) {
+    if retry && (m.browse.globalBusy || m.browse.globalFailures.is_empty()) { return }
+    let generation = next_generation(mut m.browse)
+    if !retry {
+        m.browse.globalRows = []
+        m.browse.resetScroll = true
+        m.browse.globalQuery = browse_trim(m.browse.globalDraft)
+    }
+    m.browse.globalFailures = []
+    m.browse.globalBusy = !m.browse.globalQuery.is_empty()
+    let request = BrowseRequest { generation, query: m.browse.globalQuery.clone(), listing: m.browse.globalKind.clone(), retry }
+    m.emit("browse.global.search", 0, std.json.encode(request))
+}
+
+fn apply_browse(mut m: Model, move data: BrowseData) {
+    match data.part {
+        "directory" => {
+            m.browse.sources = move data.sources
+            if !m.browse.initialized {
+                m.browse.kind = if data.kind == "manga" { "manga" } else { "novel" }
+                m.browse.compact = data.compact
+                m.browse.display = data.display
+                m.browse.initialized = true
+            } else {
+                // Other app settings share the persisted catalogue layout.
+                m.browse.display = data.display
+            }
+            m.browse.columns = data.columns
+        }
+        "catalog" => {
+            if data.source != m.browse.source || data.generation != m.browse.generation { return }
+            m.browse.catalogRows = move data.rows
+            m.browse.catalogBusy = data.busy
+            m.browse.catalogMore = data.hasMore
+            m.browse.catalogError = move data.error
+        }
+        "filters" => {
+            if data.source != m.browse.source { return }
+            m.browse.filters = move data.filters
+            m.browse.filterReady = data.filterReady
+            m.browse.filterRemote = data.filterRemote
+            m.browse.filterBusy = data.busy
+            m.browse.filterStatus = move data.filterStatus
+        }
+        "global" => {
+            if data.generation != m.browse.generation { return }
+            m.browse.globalRows = move data.rows
+            m.browse.globalBusy = data.busy
+            m.browse.globalEligible = data.eligible
+            m.browse.globalFailures = move data.failures
+        }
+        "migration" => m.browse.migration.accept(move data.migration)
+        _ => ()
+    }
+}
+
+fn browse_event(mut m: Model, action: str, id: u64, value: str) {
+    match action {
+        "browse.kind" => {
+            if value != "novel" && value != "manga" { return }
+            m.browse.kind = value.clone()
+            m.browse.resetScroll = true
+            m.emit("browse.preference.kind", 0, value)
+        }
+        "browse.directory.text" => { m.browse.directoryText = value.clone(); m.browse.resetScroll = true }
+        "browse.directory.clear" => { m.browse.directoryText = ""; m.browse.resetScroll = true }
+        "browse.menu" => m.push_route("browse-menu", 0, 0)
+        "browse.catalog.menu" => m.push_route("catalog-menu", m.browse.source, 0)
+        "browse.display" => m.push_route("catalog-display", 0, 0)
+        "browse.display.change" => {
+            if value != "Comfortable" && value != "Compact" && value != "Cover Only" && value != "List" { return }
+            m.browse.display = value.clone()
+            m.emit("browse.preference.display", 0, value)
+        }
+        "browse.display.columns" => {
+            if id != 0 && (id < 2 || id > 8) { return }
+            m.browse.columns = id
+            m.emit("browse.preference.columns", id, "${id}")
+        }
+        "browse.display.done" => {
+            m.pop_route()
+            if m.route().kind == "browse-menu" || m.route().kind == "catalog-menu" { m.pop_route() }
+        }
+        "browse.compact" => {
+            m.browse.compact = !m.browse.compact
+            m.emit("browse.preference.compact", 0, if m.browse.compact { "true" } else { "false" })
+        }
+        "browse.source" => {
+            let valid = false
+            for source in m.browse.sources { if source.id == id { valid = true } }
+            if !valid { return }
+            m.browse.source = id
+            m.browse.listing = "Popular"
+            m.browse.catalogDraft = ""
+            m.browse.catalogQuery = ""
+            m.browse.filters = []
+            m.browse.applied = []
+            m.browse.draft = []
+            m.browse.filterReady = false
+            m.browse.filterBusy = true
+            m.browse.filterRemote = false
+            m.browse.filterStatus = ""
+            m.push_route("source", id, 0)
+            m.emit("browse.filters.load", id, "")
+            browse_catalog_request(mut m)
+        }
+        "browse.catalog.text" => {
+            m.browse.catalogDraft = value.clone()
+            if value.is_empty() && !m.browse.catalogQuery.is_empty() {
+                m.browse.catalogQuery = ""
+                browse_catalog_request(mut m)
+            }
+        }
+        "browse.catalog.clear" => {
+            m.browse.catalogDraft = ""
+            if !m.browse.catalogQuery.is_empty() {
+                m.browse.catalogQuery = ""
+                browse_catalog_request(mut m)
+            }
+        }
+        "browse.catalog.submit" | "browse.catalog.text.submit" => {
+            m.browse.catalogQuery = browse_trim(m.browse.catalogDraft)
+            browse_catalog_request(mut m)
+        }
+        "browse.catalog.listing" => {
+            if value != "Popular" && value != "Latest" { return }
+            if m.browse.sourceInfo() is .Some(source) && value == "Latest" && !source.latest { return }
+            if m.browse.listing == value { return }
+            m.browse.listing = value.clone()
+            browse_catalog_request(mut m)
+        }
+        "browse.catalog.reload" => { m.pop_route(); browse_catalog_request(mut m) }
+        "browse.catalog.more" => browse_next(mut m, false)
+        "browse.catalog.retry" => browse_next(mut m, true)
+        "browse.catalog.website" | "browse.catalog.login" => {
+            m.pop_route()
+            m.emit(action, m.browse.source, "")
+        }
+        "browse.filters" => {
+            m.browse.draft = m.browse.applied.clone()
+            m.push_route("catalog-filters", m.browse.source, 0)
+        }
+        "browse.filters.reset" => m.browse.draft = []
+        "browse.filters.apply" => {
+            let changed = m.browse.draft != m.browse.applied
+            m.browse.applied = m.browse.draft.clone()
+            m.pop_route()
+            if changed { browse_catalog_request(mut m) }
+        }
+        "browse.filters.refresh" => {
+            if !m.browse.filterBusy && m.browse.filterRemote {
+                m.browse.filterBusy = true
+                m.emit("browse.filters.refresh", m.browse.source, "")
+            }
+        }
+        "browse.filter.open" => {
+            if m.browse.filter(id) is .Some(_) {
+                m.browse.optionSearch = ""
+                m.browse.resetScroll = true
+                m.push_route("catalog-filter-options", id, 0)
+            }
+        }
+        "browse.filter.query" => { m.browse.optionSearch = value.clone(); m.browse.resetScroll = true }
+        "browse.filter.checkbox" | "browse.filter.tri" | "browse.filter.direction" | "browse.filter.clear" => {
+            let .Some(f) = m.browse.filter(id) else { return }
+            let draft = browse_value(m.browse.draft, f)
+            match action {
+                "browse.filter.checkbox" => draft.checked = !draft.checked
+                "browse.filter.tri" => draft.tri = (draft.tri + 1) % 3
+                "browse.filter.direction" => draft.ascending = !draft.ascending
+                "browse.filter.clear" => { draft.selected = []; draft.excluded = [] }
+                _ => ()
+            }
+            m.browse.edit(move draft)
+        }
+        "browse.filter.text" => {
+            let .Some(f) = m.browse.filter(m.route().id) else { return }
+            if f.kind != "text" { return }
+            let draft = browse_value(m.browse.draft, f)
+            draft.text = value.clone()
+            m.browse.edit(move draft)
+        }
+        "browse.filter.choose" => {
+            let .Some(f) = m.browse.filter(id) else { return }
+            let draft = browse_value(m.browse.draft, f)
+            let found: Option<u64> = for i in 0..f.options.len() {
+                if f.options[i].key == value { break .Some(i) }
+            } else { .None }
+            let .Some(index) = found else { return }
+            match f.kind {
+                "select" => draft.text = value.clone()
+                "sort" => draft.index = index
+                "multi" | "exclude" => {
+                    let included = draft.selected.contains(value)
+                    let excluded = draft.excluded.contains(value)
+                    let selected: Vec<str> = []
+                    let removed: Vec<str> = []
+                    for item in draft.selected { if item != value { selected.push(item.clone()) } }
+                    for item in draft.excluded { if item != value { removed.push(item.clone()) } }
+                    if !included && !excluded { selected.push(value.clone()) }
+                    else if included && f.kind == "exclude" { removed.push(value.clone()) }
+                    draft.selected = move selected
+                    draft.excluded = move removed
+                }
+                _ => return
+            }
+            m.browse.edit(move draft)
+            if f.kind == "select" || f.kind == "sort" { m.pop_route() }
+        }
+        "browse.global" => {
+            if m.route().kind == "browse-menu" { m.pop_route() }
+            m.browse.globalKind = m.browse.kind.clone()
+            m.browse.globalDraft = ""
+            m.browse.globalQuery = ""
+            m.browse.globalRows = []
+            m.browse.globalFailures = []
+            m.browse.globalBusy = false
+            m.push_route("global-search", 0, 0)
+        }
+        "browse.global.text" => {
+            m.browse.globalDraft = value.clone()
+            if value.is_empty() && !m.browse.globalQuery.is_empty() { browse_global_request(mut m, false) }
+        }
+        "browse.global.clear" => {
+            m.browse.globalDraft = ""
+            browse_global_request(mut m, false)
+        }
+        "browse.global.submit" | "browse.global.text.submit" => browse_global_request(mut m, false)
+        "browse.global.retry" => browse_global_request(mut m, true)
+        "browse.global.failures" => m.push_route("global-failures", 0, 0)
+        "browse.entry" => {
+            let rows = if m.route().kind == "global-search" { m.browse.globalRows } else { m.browse.catalogRows }
+            for row in rows {
+                if row.id == id { m.push_route("entry", id, 0); return }
+            }
+        }
+        "browse.migrate" => {
+            for source in m.browse.sources {
+                if source.id == id && source.saved > 0 {
+                    m.push_route("browse-migrate-source", id, 0)
+                    return
+                }
+            }
+        }
+        _ => browse_migration_event(mut m, action, id, value)
+    }
+}

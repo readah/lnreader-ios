@@ -1,5 +1,11 @@
 import Foundation
 
+/// Existing preference key shared with the Blood root and Appearance settings.
+/// No schema migration or separate SwiftUI minimal-mode page is required.
+enum MinimalMode {
+    static let enabledKey = "appearance.minimalMode"
+}
+
 /// A drag is not a cover tap, even if it is too short to change pages or hits
 /// the first/last page. Keep release-time button callbacks suppressed briefly.
 final class LibrarySwipeInteraction {

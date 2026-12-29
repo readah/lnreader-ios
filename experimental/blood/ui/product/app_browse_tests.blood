@@ -1,0 +1,270 @@
+namespace lnreader.productui
+
+fn browse_test_model() -> Model {
+    let m = Model {}
+    assert m.start_route(Route { kind: "browse" })
+    apply_browse(mut m, BrowseData { part: "directory", sources: [
+        BrowseSource { id: 101, name: "Novel One", kind: "novel", detail: "EN · 2 in library", saved: 2, cover: true, latest: true },
+        BrowseSource { id: 102, name: "Manga Two", kind: "manga", detail: "EN · 0 in library", cover: true }
+    ] })
+    m.app.commands.clear()
+    m
+}
+
+fn browse_test_wire(kind: u32, x: f32, y: f32, time: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: time }
+}
+
+fn browse_test_tap(mut m: Model, mut scene: ui.Scene<Message>, id: ui.Id) {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return }
+    let x = rect.x + rect.w / 2.0
+    let y = rect.y + rect.h / 2.0
+    ui.ios.route_with(mut scene, mut m, browse_test_wire(ui.engine.EV_DOWN, x, y, scene.now_ns + 10), draw, on)
+    ui.ios.route_with(mut scene, mut m, browse_test_wire(ui.engine.EV_UP, x, y, scene.now_ns + 20), draw, on)
+}
+
+fn browse_test_route(kind: str) -> ui.Id { ui.key("root").child("viewport").child(kind) }
+
+fn browse_test_command(m: Model, action: str) -> Option<Command> {
+    for cmd in m.app.commands { if cmd.action == action { return .Some(cmd.clone()) } }
+    .None
+}
+
+fn browse_test_row(id: u64) -> Row {
+    Row { id, title: "Catalogue title ${id}", subtitle: "Novel One", cover: true, showsTitle: true, supportsOptions: false }
+}
+
+test "Blood browse directory uses real named source rows and full cover navigation" {
+    let m = browse_test_model()
+    let scene = ui.Scene.open<Message>(256, 393.0, 780.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let root = browse_test_route("browse")
+    let source = root.child("browse-rows").child("source-101").child("content")
+    let hit = source.child("hit")
+    assert scene.a11y.speak(hit).contains("Novel One") && scene.a11y.speak(hit).contains("2 in library")
+    let cover = hit.child("art-101")
+    let .Some(r) = scene.rect_of(cover) else { assert false; return }
+    assert r.w >= 44.0 && r.h >= 44.0
+    let target = source.child("migrate")
+    let .Some(t) = scene.rect_of(target) else { assert false; return }
+    assert t.h >= 44.0 && t.w >= 44.0
+    assert scene.a11y.speak(target).contains("Migrate entries from Novel One")
+    assert scene.rect_of(root.child("browse-rows").child("source-102")) is .None
+    browse_test_tap(mut m, mut scene, cover)
+    assert m.route().kind == "source" && m.route().id == 101
+    let .Some(command) = browse_test_command(m, "browse.catalog.load") else { assert false; return }
+    assert command.id == 101 && m.browse.catalogBusy
+    assert browse_test_command(m, "browse.filters.load") is .Some(_)
+}
+
+test "Blood filter draft retains all typed choices and only Apply changes live provider request" {
+    let m = browse_test_model()
+    browse_event(mut m, "browse.source", 101, "")
+    apply_browse(mut m, BrowseData { part: "filters", source: 101, filterReady: true, filters: [
+        BrowseFilter { id: 1, title: "Genres", kind: "exclude", options: [
+            BrowseOption { key: "action", title: "Action" }, BrowseOption { key: "romance", title: "Romance" }
+        ], initial: BrowseValue { field: 1 } },
+        BrowseFilter { id: 2, title: "Order", kind: "sort", options: [
+            BrowseOption { key: "recent", title: "Recent" }, BrowseOption { key: "name", title: "Name" }
+        ], initial: BrowseValue { field: 2 } },
+        BrowseFilter { id: 3, title: "Complete", kind: "checkbox", initial: BrowseValue { field: 3 } },
+        BrowseFilter { id: 4, title: "Author", kind: "text", initial: BrowseValue { field: 4 } },
+        BrowseFilter { id: 5, title: "Tag", kind: "tri", initial: BrowseValue { field: 5 } },
+        BrowseFilter { id: 6, title: "Language", kind: "select", options: [
+            BrowseOption { key: "en", title: "English" }, BrowseOption { key: "fr", title: "French" }
+        ], initial: BrowseValue { field: 6, text: "en" } },
+        BrowseFilter { id: 7, title: "Types", kind: "multi", options: [
+            BrowseOption { key: "a", title: "A" }, BrowseOption { key: "b", title: "B" }
+        ], initial: BrowseValue { field: 7, selected: ["a"] } }
+    ] })
+    m.app.commands.clear()
+    let scene = ui.Scene.open<Message>(256, 393.0, 780.0)
+    let sh = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert scene.rect_of(browse_test_route("source").child("listing").child("latest")) is .Some(_)
+    browse_test_tap(mut m, mut scene, browse_test_route("source").child("source-tools").child("filters"))
+    assert m.route().kind == "catalog-filters"
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    browse_test_tap(mut m, mut scene, browse_test_route("catalog-filters").child("browse-rows").child("filter-1"))
+    assert m.route().kind == "catalog-filter-options" && m.route().id == 1
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let option = browse_test_route("catalog-filter-options").child("browse-rows").child("choice-0")
+    browse_test_tap(mut m, mut scene, option)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    browse_test_tap(mut m, mut scene, option)
+    assert m.browse.draft[0].excluded.contains("action")
+    browse_event(mut m, "browse.filter.choose", 1, "romance")
+    assert m.browse.draft[0].selected.contains("romance")
+    m.pop_route()
+    browse_event(mut m, "browse.filter.open", 2, "")
+    browse_event(mut m, "browse.filter.choose", 2, "name")
+    browse_event(mut m, "browse.filter.direction", 2, "")
+    browse_event(mut m, "browse.filter.checkbox", 3, "")
+    browse_event(mut m, "browse.filter.open", 4, "")
+    browse_event(mut m, "browse.filter.text", 0, "Writer")
+    m.pop_route()
+    browse_event(mut m, "browse.filter.tri", 5, "")
+    browse_event(mut m, "browse.filter.open", 6, "")
+    browse_event(mut m, "browse.filter.choose", 6, "fr")
+    browse_event(mut m, "browse.filter.open", 7, "")
+    browse_event(mut m, "browse.filter.choose", 7, "b")
+    m.pop_route()
+    assert m.browse.applied.is_empty()
+    assert browse_test_command(m, "browse.catalog.load") is .None
+    browse_event(mut m, "browse.filters.apply", 0, "")
+    assert m.route().kind == "source" && m.browse.applied.len() == 7
+    let .Some(command) = browse_test_command(m, "browse.catalog.load") else { assert false; return }
+    let request = std.json.decode<BrowseRequest>(command.value) catch { std.json.Bad { .. } => { assert false; return } }
+    assert request.values.len() == 7 && request.values[0].excluded.contains("action")
+    assert request.values[1].index == 1 && request.values[1].ascending && request.values[2].checked
+    assert request.values[3].text == "Writer" && request.values[4].tri == 1 && request.values[5].text == "fr"
+    assert request.values[6].selected.contains("a") && request.values[6].selected.contains("b")
+    browse_event(mut m, "browse.filters", 0, "")
+    browse_event(mut m, "browse.filters.reset", 0, "")
+    m.pop_route()
+    assert m.browse.applied.len() == 7
+}
+
+test "manga global search keeps scope, partial failures, generation identity and successful results on retry" {
+    let m = browse_test_model()
+    browse_event(mut m, "browse.kind", 0, "manga")
+    browse_event(mut m, "browse.menu", 0, "")
+    browse_event(mut m, "browse.global", 0, "")
+    assert m.route().kind == "global-search" && m.browse.globalKind == "manga"
+    browse_event(mut m, "browse.global.text", 0, "  Title  ")
+    browse_event(mut m, "browse.global.submit", 0, "")
+    let generation = m.browse.generation
+    let .Some(command) = browse_test_command(m, "browse.global.search") else { assert false; return }
+    let request = std.json.decode<BrowseRequest>(command.value) catch { std.json.Bad { .. } => { assert false; return } }
+    assert request.listing == "manga" && request.query == "Title"
+    apply_browse(mut m, BrowseData { part: "global", generation, eligible: 2,
+        rows: [browse_test_row(777)], failures: [browse_test_row(888)] })
+    assert m.browse.globalRows.len() == 1 && m.browse.globalFailures.len() == 1
+    m.app.commands.clear()
+    browse_event(mut m, "browse.global.retry", 0, "")
+    let .Some(retry) = browse_test_command(m, "browse.global.search") else { assert false; return }
+    let next = std.json.decode<BrowseRequest>(retry.value) catch { std.json.Bad { .. } => { assert false; return } }
+    assert next.retry && next.generation != generation && next.query == "Title"
+    assert m.browse.globalRows.len() == 1
+    apply_browse(mut m, BrowseData { part: "global", generation, rows: [browse_test_row(999)] })
+    assert m.browse.globalRows[0].id == 777
+    browse_event(mut m, "browse.entry", 777, "")
+    assert m.route().kind == "entry" && m.route().id == 777
+}
+
+test "Blood catalogue virtualizes real pages, emits one append and retains rows on failure" {
+    let m = browse_test_model()
+    browse_event(mut m, "browse.source", 101, "")
+    let rows: Vec<Row> = []
+    for i in 1..501u64 { rows.push(browse_test_row(i + 1000)) }
+    let generation = m.browse.generation
+    apply_browse(mut m, BrowseData { part: "catalog", source: 101, generation, rows: rows.clone(), hasMore: true })
+    m.app.commands.clear()
+    let scene = ui.Scene.open<Message>(256, 393.0, 780.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    assert m.visible.len() > 0 && m.visible.len() < 60
+    let scroll = browse_test_route("source").child("browse-rows")
+    let .Some(range) = scene.scroll_range_of(scroll) else { assert false; return }
+    let .Some(rect) = scene.rect_of(scroll) else { assert false; return }
+    assert range.most > 2000.0
+    ui.ios.route_with(mut scene, mut m, browse_test_wire(ui.engine.EV_MOVE, rect.x + 8.0, rect.y + 8.0, 100), draw, on)
+    ui.ios.route_with(mut scene, mut m, browse_test_wire(ui.engine.EV_SCROLL, 0.0, -range.most, 110), draw, on)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let appends: u64 = 0
+    for command in m.app.commands { if command.action == "browse.catalog.next" { appends += 1 } }
+    assert appends == 1 && m.browse.catalogBusy && m.visible.contains(1500) && m.visible.len() < 60
+    apply_browse(mut m, BrowseData { part: "catalog", source: 101, generation, rows, error: "Temporary failure" })
+    assert m.browse.catalogRows.len() == 500 && !m.browse.catalogBusy
+    m.app.commands.clear()
+    browse_event(mut m, "browse.catalog.retry", 0, "")
+    let .Some(command) = browse_test_command(m, "browse.catalog.next") else { assert false; return }
+    let request = std.json.decode<BrowseRequest>(command.value) catch { std.json.Bad { .. } => { assert false; return } }
+    assert request.retry && request.generation == generation
+}
+
+test "migration is explicit, allows ordered destinations and enforces single-entry carry preview before apply" {
+    let m = browse_test_model()
+    browse_event(mut m, "browse.migrate", 101, "")
+    assert m.route().kind == "browse-migrate-source"
+    apply_browse(mut m, BrowseData { part: "migration", migration: BrowseMigrationData {
+        session: 1, originID: 101, source: 101, entries: 2, title: "Novel One",
+        destinations: [BrowseSource { id: 101, name: "Current", kind: "novel", detail: "" },
+            BrowseSource { id: 103, name: "A", kind: "novel", detail: "" },
+            BrowseSource { id: 104, name: "B", kind: "novel", detail: "" }], ordered: [101, 103, 104]
+    } })
+    browse_event(mut m, "browse.migration.destinations", 0, "")
+    browse_event(mut m, "browse.migration.dest.up", 104, "")
+    assert m.browse.migration.order == [101u64, 104, 103]
+    m.pop_route()
+    browse_event(mut m, "browse.migration.option", 0, "downloads")
+    browse_event(mut m, "browse.migration.match", 0, "")
+    assert m.route().kind == "browse-migration-review"
+    assert browse_test_command(m, "browse.migration.apply") is .None
+    apply_browse(mut m, BrowseData { part: "migration", migration: BrowseMigrationData {
+        session: 2, originID: 99, source: 101, single: true, entries: 1,
+        rows: [BrowseMigrationRow { id: 99, title: "Stored title", detail: "Match", status: "matched", ready: true, confident: true }]
+    } })
+    assert m.browse.migration.chosen == [99u64]
+    m.app.commands.clear()
+    browse_event(mut m, "browse.migration.apply", 0, "")
+    assert browse_test_command(m, "browse.migration.apply") is .None
+    apply_browse(mut m, BrowseData { part: "migration", migration: BrowseMigrationData {
+        session: 2, originID: 99, source: 101, single: true, entries: 1, previewReady: true, preview: "9 chapters. 3 carried.",
+        rows: [BrowseMigrationRow { id: 99, title: "Stored title", detail: "Match", status: "matched", ready: true, confident: true }]
+    } })
+    browse_event(mut m, "browse.migration.apply", 0, "")
+    let .Some(command) = browse_test_command(m, "browse.migration.apply") else { assert false; return }
+    let request = std.json.decode<BrowseMigrationRequest>(command.value) catch { std.json.Bad { .. } => { assert false; return } }
+    assert request.chosen == [99u64] && request.carryProgress && !request.deleteDownloads
+}
+
+test "shared display density remains changeable in Blood and source migration review stays windowed" {
+    let m = browse_test_model()
+    browse_event(mut m, "browse.menu", 0, "")
+    browse_event(mut m, "browse.display", 0, "")
+    browse_event(mut m, "browse.display.change", 0, "Cover Only")
+    browse_event(mut m, "browse.display.columns", 4, "")
+    assert m.browse.columns == 4 && m.browse.display == "Cover Only"
+    assert m.route().kind == "catalog-display"
+    let .Some(columns) = browse_test_command(m, "browse.preference.columns") else { assert false; return }
+    assert columns.id == 4 && columns.value == "4"
+    browse_event(mut m, "browse.display.done", 0, "")
+    assert m.route().kind == "browse"
+    browse_event(mut m, "browse.migrate", 101, "")
+    m.push_route("browse-migration-review", 0, 0)
+    let rows: Vec<BrowseMigrationRow> = []
+    for i in 1..201u64 {
+        rows.push(BrowseMigrationRow { id: i + 1000, title: "Saved title ${i}", detail: "Matched from source", status: "matched", ready: true, confident: true, cover: true })
+    }
+    apply_browse(mut m, BrowseData { part: "migration", migration: BrowseMigrationData {
+        session: 1, originID: 101, source: 101, title: "Novel One", entries: 200, rows
+    } })
+    let scene = ui.Scene.open<Message>(256, 393.0, 780.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    assert m.visible.len() > 0 && m.visible.len() < 40
+    let scroll = browse_test_route("browse-migration-review").child("browse-rows")
+    let .Some(range) = scene.scroll_range_of(scroll) else { assert false; return }
+    assert range.most > 10000.0
+    let select = scroll.child("review-1001").child("entry").child("selected")
+    assert scene.a11y.speak(select).contains("Will migrate")
+    browse_test_tap(mut m, mut scene, select)
+    assert !m.browse.migration.chosen.contains(1001) && m.browse.migration.chosen.len() == 199
+    assert browse_test_command(m, "browse.migration.apply") is .None
+}

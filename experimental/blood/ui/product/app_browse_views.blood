@@ -1,0 +1,459 @@
+namespace lnreader.productui
+
+fn browse_label(m: Model, key: str, text: str, small: bool, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let size = if small { 12.0 } else { 15.0 }
+    let st = v.style(ui.Style { color: .Some(if small { t.muted } else { t.text }),
+        font: ui.Font.sized(size * m.projection.scale, if small { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+fn browse_section(m: Model, key: str, label: str, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * m.projection.scale, ui.FACE_SEMIBOLD) })
+    v.text_box(key, label, .Fill, .Hug, st)
+    v.describe_heading()
+}
+
+fn browse_control(m: Model, key: str, title: str, action: str, id: u64, value: str,
+    selected: bool, w: ui.Sizing, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let st = v.style(ui.Style { bg: .Some(if selected { t.surface } else { t.bg }),
+        pressed_bg: .Some(t.border), border: .Some(t.border), border_w: 1.0, radius: 8.0,
+        color: .Some(if selected { t.accent } else { t.text }),
+        font: ui.Font.sized(14.0 * m.projection.scale, ui.FACE_SEMIBOLD), text_align: .Some(.Center),
+        clip_children: true })
+    v.button_box(key, title, w, .Fixed(std.f32.max(44.0, 28.0 * m.projection.scale)), st,
+        .App(action.clone(), id, value.clone()))
+    if selected { v.describe(ui.SELECTED, "") }
+}
+
+fn browse_search(m: Model, draft: str, prompt: str, change: str, submit: str, clear: str, mut v: ui.View<Message>) {
+    v.row("search", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        app_text_field(m, "query", draft, prompt, change, mut v)
+        if !draft.is_empty() {
+            browse_control(m, "clear", "×", clear, 0, "", false, .Fixed(44.0), mut v)
+            v.describe_label("Clear search")
+        }
+        if !submit.is_empty() { browse_control(m, "submit", "Search", submit, 0, "", false, .Fixed(78.0), mut v) }
+    }
+}
+
+fn browse_columns(m: Model, width: f32, global: bool) -> u64 {
+    if global || m.browse.display == "List" || m.projection.scale >= 1.5 { return 1 }
+    if m.browse.columns >= 2 && m.browse.columns <= 8 { return m.browse.columns }
+    let minimum = if width >= 600.0 { 160.0 } else { 132.0 }
+    std.num.min(8, std.num.max(1, ((std.f32.max(0.0, width - 40.0) + 11.0) / (minimum + 11.0)).to_u64()))
+}
+
+fn browse_pitch(m: Model, width: f32, cols: u64, global: bool) -> f32 {
+    let list = global || m.browse.display == "List" || m.projection.scale >= 1.5
+    if list { return std.f32.max(68.0, 41.0 * m.projection.scale + 20.0) + 1.0 }
+    let tile = tile_width(std.f32.max(32.0, width - 40.0), cols)
+    let title = if m.browse.display == "Cover Only" { 0.0 } else { 6.0 + 35.0 * m.projection.scale }
+    let detail = if m.browse.display == "Comfortable" { 17.0 * m.projection.scale } else { 0.0 }
+    cover_height(tile) + title + detail + 17.0
+}
+
+fn browse_bounds(m: Model, count: u64, pitch: f32, cols: u64) -> (u64, u64) {
+    let offset = if m.browse.scrollRoute == m.route().kind && !m.browse.resetScroll { m.browse.scrollOffset } else { 0.0 }
+    let viewport = std.f32.max(100.0, m.browse.viewport)
+    let first = (std.f32.max(0.0, offset - 4.0) / pitch).to_u64().saturating_sub(2)
+    let last = ((std.f32.max(0.0, offset) + viewport) / pitch).to_u64() + 3
+    (std.num.min(count, first * cols), std.num.min(count, last * cols))
+}
+
+fn browse_source_row(m: Model, source: BrowseSource, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let height = std.f32.max(if m.browse.compact { 52.0 } else { 68.0 }, 38.0 * m.projection.scale + 12.0)
+    let logo = if m.browse.compact { 34.0 } else { 46.0 }
+    let st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0 * m.projection.scale, ui.FACE_SEMIBOLD), clip_children: true })
+    let sub = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * m.projection.scale, ui.FACE_REGULAR), clip_children: true })
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.col("source-${source.id}", ui.Box { h: .Fixed(height), gap: 0.0 }) { mut v =>
+        v.row("content", ui.Box { h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.row("hit", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                if source.cover { app_art(m, source.id, logo, logo, false, mut v) }
+                v.col("titles", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 3.0 }) { mut v =>
+                    v.text_box("name", source.name, .Fill, .Fixed(20.0 * m.projection.scale), st)
+                    v.decorative()
+                    v.text_box("detail", source.detail, .Fill, .Fixed(16.0 * m.projection.scale), sub)
+                    v.decorative()
+                }
+                app_symbol(m,"chevron", "chevron.right", 14.0, 12.0, 1u8, .Color { color: t.muted },mut v)
+                v.decorative()
+            }
+            v.on_click(.App("browse.source", source.id, ""))
+            v.describe_label("${source.name}, ${source.detail}")
+            if source.saved > 0 {
+                v.on_right_click(.App("browse.migrate", source.id, ""))
+                browse_control(m, "migrate", "⋯", "browse.migrate", source.id, "", false, .Fixed(44.0), mut v)
+                v.describe_label("Migrate entries from ${source.name}")
+            }
+        }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
+        v.decorative()
+    }
+}
+
+fn browse_directory(m: Model, mut v: ui.View<Message>) {
+    app_header(m, "Browse", "Browse by source", false, mut v)
+    v.row("tools", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        if m.browse.kind == "novel" { browse_control(m, "global", "Global search", "browse.global", 0, "", false, .Fill, mut v) }
+        browse_control(m, "menu", "Options", "browse.menu", 0, "", false, .Fill, mut v)
+    }
+    v.row("kind", ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        browse_control(m, "novels", "Light novels", "browse.kind", 0, "novel", m.browse.kind == "novel", .Fill, mut v)
+        browse_control(m, "manga", "Manga", "browse.kind", 0, "manga", m.browse.kind == "manga", .Fill, mut v)
+    }
+    browse_search(m, m.browse.directoryText, "Search sources", "browse.directory.text", "", "browse.directory.clear", mut v)
+    let sources = m.browse.directory()
+    v.col("count", ui.Box { pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        browse_section(m, "sources-label", "SOURCES · ${sources.len()}", mut v)
+    }
+    v.scroll("browse-rows", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 4.0) }) { mut v =>
+        for source in sources { browse_source_row(m, source, mut v) }
+        if sources.is_empty() {
+            browse_label(m, "empty", if m.browse.directoryText.is_empty() { "No visible sources" } else { "No matching sources" }, true, mut v)
+        }
+    }
+}
+
+fn browse_result(m: Model, row: Row, width: f32, height: f32, list: bool, global: bool, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0 * m.projection.scale, ui.FACE_SEMIBOLD),
+        clip_children: true })
+    let detail = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * m.projection.scale, ui.FACE_REGULAR),
+        clip_children: true })
+    let badge = v.style(ui.Style { color: .Some(t.text), bg: .Some(t.surface), radius: 4.0,
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), text_align: .Some(.Center) })
+    let label = "${row.title}${if row.subtitle.is_empty() { "" } else { ", ${row.subtitle}" }}${if row.owned { ", in library" } else { "" }}"
+    if list {
+        v.row("book-${row.id}", ui.Box { h: .Fixed(height), w: .Fixed(width), gap: 12.0, align: .Center }) { mut v =>
+            app_art(m, row.id, 42.0, height - 10.0, true, mut v)
+            v.col("labels", ui.Box { w: .Fill, gap: 4.0, justify: .Center }) { mut v =>
+                v.text_box("title", row.title, .Fill, .Fixed(23.0 * m.projection.scale), title)
+                v.decorative()
+                if !row.subtitle.is_empty() { v.text_box("subtitle", row.subtitle, .Fill, .Fixed(18.0 * m.projection.scale), detail); v.decorative() }
+            }
+            if row.owned { app_symbol(m,"saved", "checkmark.circle.fill", 19.0, 16.0, 1u8, .Color { color: t.accent },mut v); v.decorative() }
+        }
+    } else {
+        v.col("book-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+            v.stack("art", ui.Box { w: .Fixed(width), h: .Fixed(cover_height(width)) }) { mut v =>
+                app_art(m, row.id, width, cover_height(width), true, mut v)
+                if m.browse.display == "Cover Only" && m.art.get_cloned(row.id) is .None {
+                    v.col("title-placeholder", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
+                        v.text_box("label", row.title, .Fill, .Hug, title)
+                    }
+                    v.decorative()
+                }
+                if row.owned {
+                    v.row("badge-lane", ui.Box { h: .Fixed(27.0), justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+                        v.text_box("badge", "✓", .Fixed(24.0), .Fixed(22.0), badge)
+                    }
+                    v.decorative()
+                }
+            }
+            if m.browse.display != "Cover Only" {
+                v.spacer("gap", .Fill, .Fixed(6.0))
+                v.text_box("name", row.title, .Fill, .Fixed(35.0 * m.projection.scale), title)
+                v.decorative()
+                if m.browse.display == "Comfortable" && !row.subtitle.is_empty() {
+                    v.text_box("byline", row.subtitle, .Fill, .Fixed(17.0 * m.projection.scale), detail)
+                    v.decorative()
+                }
+            }
+        }
+    }
+    v.on_click(.App("browse.entry", row.id, ""))
+    v.describe_label(label)
+}
+
+fn browse_results(m: Model, rows: Vec<Row>, status: str, global: bool, mut v: ui.View<Message>) {
+    let full = std.f32.max(40.0, v.width())
+    let width = std.f32.max(32.0, full - 40.0)
+    let columns = browse_columns(m, full, global)
+    let list = global || m.browse.display == "List" || m.projection.scale >= 1.5
+    let gap = if list { 1.0 } else { 17.0 }
+    let pitch = browse_pitch(m, full, columns, global)
+    let (first, end) = browse_bounds(m, rows.len(), pitch, columns)
+    let tile = tile_width(width, columns)
+    v.scroll("browse-rows", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 4.0) }) { mut v =>
+        if first > 0 { v.spacer("before", .Fill, .Fixed((first / columns).to_f32() * pitch)) }
+        let line = first / columns
+        while line * columns < end {
+            let start = line * columns
+            v.row("line-${line}", ui.Box { h: .Fixed(pitch), gap: 11.0 }) { mut v =>
+                for i in start..std.num.min(start + columns, end) {
+                    browse_result(m, rows[i], tile, pitch - gap, list, global, mut v)
+                }
+            }
+            line += 1
+        }
+        let total = (rows.len() + columns - 1) / columns
+        if line < total { v.spacer("after", .Fill, .Fixed((total - line).to_f32() * pitch)) }
+        if !status.is_empty() {
+            browse_label(m, "status", status, true, mut v)
+            v.describe_live_polite()
+        }
+    }
+}
+
+fn browse_catalog(m: Model, mut v: ui.View<Message>) {
+    let .Some(source) = m.browse.sourceInfo() else {
+        app_header(m, "Source unavailable", "This source is not visible.", true, mut v)
+        return
+    }
+    app_header(m, source.name, source.detail, true, mut v)
+    v.row("source-tools", ui.Box { h: .Hug, pad: ui.Insets.xy(20.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+        if source.cover { app_art(m, source.id, 44.0, 44.0, false, mut v) }
+        browse_control(m, "catalog-menu", "Options", "browse.catalog.menu", source.id, "", false, .Fill, mut v)
+        let hasFilters = for f in m.browse.filters { if f.kind != "header" { break true } } else { false }
+        if !m.browse.filterReady || m.browse.filterRemote || hasFilters {
+            let filterLabel = if m.browse.applied.is_empty() { "Filters" } else { "Filters · ${m.browse.applied.len()}" }
+            browse_control(m, "filters", filterLabel, "browse.filters", source.id, "", !m.browse.applied.is_empty(), .Fill, mut v)
+        }
+    }
+    browse_search(m, m.browse.catalogDraft, "Search ${source.name}", "browse.catalog.text", "browse.catalog.submit", "browse.catalog.clear", mut v)
+    if source.latest && m.browse.catalogQuery.is_empty() && m.browse.applied.is_empty() {
+        v.row("listing", ui.Box { pad: ui.Insets.xy(20.0, 0.0), gap: 6.0 }) { mut v =>
+            browse_control(m, "popular", "Popular", "browse.catalog.listing", source.id, "Popular", m.browse.listing == "Popular", .Fill, mut v)
+            browse_control(m, "latest", "Latest", "browse.catalog.listing", source.id, "Latest", m.browse.listing == "Latest", .Fill, mut v)
+        }
+    }
+    if !m.browse.catalogRows.is_empty() {
+        v.col("loaded", ui.Box { pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+            browse_section(m, "count", "${m.browse.catalogRows.len()} TITLES LOADED", mut v)
+        }
+    }
+    let status = if m.browse.catalogBusy { if m.browse.catalogRows.is_empty() { "Loading catalogue…" } else { "Loading more…" } }
+        else if !m.browse.catalogError.is_empty() { m.browse.catalogError.clone() }
+        else if m.browse.catalogRows.is_empty() { if m.browse.catalogQuery.is_empty() { "No titles yet." } else { "No matching titles." } }
+        else { "" }
+    browse_results(m, m.browse.catalogRows, status, false, mut v)
+    if !m.browse.catalogError.is_empty() {
+        browse_control(m, "retry", "Retry", "browse.catalog.retry", source.id, "", true, .Fill, mut v)
+    } else if m.browse.catalogMore && !m.browse.catalogBusy {
+        // Explicit accessible paging complements the measured near-end load.
+        browse_control(m, "more", "Load more", "browse.catalog.more", source.id, "", false, .Fill, mut v)
+    }
+}
+
+fn browse_global(m: Model, mut v: ui.View<Message>) {
+    let scope = if m.browse.globalKind == "manga" { "manga" } else { "novel" }
+    app_header(m, if scope == "novel" { "Global search" } else { "Manga search" }, "Search visible ${scope} sources", true, mut v)
+    browse_search(m, m.browse.globalDraft, "Search ${scope} sources", "browse.global.text", "browse.global.submit", "browse.global.clear", mut v)
+    let status = if m.browse.globalQuery.is_empty() { "Search your visible ${scope} sources." }
+        else if m.browse.globalBusy { "Searching ${scope} sources…" }
+        else if m.browse.globalEligible == 0 { "No visible ${scope} sources." }
+        else if !m.browse.globalRows.is_empty() { "" }
+        else if m.browse.globalFailures.len() == m.browse.globalEligible { "No sources could be reached." }
+        else if m.browse.globalFailures.is_empty() { "No titles matched." }
+        else { "No matches in the sources that responded." }
+    browse_results(m, m.browse.globalRows, status, true, mut v)
+    if !m.browse.globalFailures.is_empty() {
+        browse_control(m, "failures", "${m.browse.globalFailures.len()} sources unavailable", "browse.global.failures", 0, "", false, .Fill, mut v)
+        if !m.browse.globalBusy { browse_control(m, "retry-failed", "Retry failed", "browse.global.retry", 0, "", true, .Fill, mut v) }
+    }
+}
+
+fn browse_filter_summary(f: BrowseFilter, value: BrowseValue) -> str {
+    match f.kind {
+        "checkbox" => if value.checked { "On" } else { "Off" }
+        "tri" => if value.tri == 1 { "Include" } else if value.tri == 2 { "Exclude" } else { "Any" }
+        "multi" | "exclude" => if value.selected.is_empty() && value.excluded.is_empty() { "Any" } else { "${value.selected.len() + value.excluded.len()} selected" }
+        "select" => for option in f.options { if option.key == value.text { break option.title.clone() } } else { "Any" }
+        "sort" => if value.index < f.options.len() { "${f.options[value.index].title} · ${if value.ascending { "Ascending" } else { "Descending" }}" } else { "Default" }
+        "text" => if value.text.is_empty() { f.hint.clone() } else { value.text.clone() }
+        _ => ""
+    }
+}
+
+fn browse_filters(m: Model, mut v: ui.View<Message>) {
+    app_header(m, "Filters", "Apply to refresh the catalogue", true, mut v)
+    v.scroll("browse-rows", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 4.0), gap: 8.0 }) { mut v =>
+        if !m.browse.filterReady { browse_label(m, "loading", "Loading filters…", true, mut v) }
+        else if m.browse.filters.is_empty() { browse_label(m, "empty", "No filters available", true, mut v) }
+        for f in m.browse.filters {
+            if f.kind == "header" {
+                browse_section(m, "section-${f.id}", f.title, mut v)
+                continue
+            }
+            let value = browse_value(m.browse.draft, f)
+            let action = if f.kind == "checkbox" { "browse.filter.checkbox" } else if f.kind == "tri" { "browse.filter.tri" } else { "browse.filter.open" }
+            browse_control(m, "filter-${f.id}", "${f.title} · ${browse_filter_summary(f, value)}", action, f.id, "", value != f.initial, .Fill, mut v)
+            if f.kind == "sort" {
+                browse_control(m, "direction-${f.id}", if value.ascending { "Ascending" } else { "Descending" },
+                    "browse.filter.direction", f.id, "", value.ascending, .Fill, mut v)
+            }
+        }
+        if m.browse.filterRemote {
+            browse_label(m, "filter-status", m.browse.filterStatus, true, mut v)
+            if !m.browse.filterBusy {
+                browse_control(m, "refresh", "Refresh filter lists", "browse.filters.refresh", 0, "", false, .Fill, mut v)
+            }
+        }
+    }
+    if m.browse.filterReady {
+        v.row("apply", ui.Box { pad: ui.Insets.xy(20.0, 5.0), gap: 8.0 }) { mut v =>
+            browse_control(m, "reset", "Reset", "browse.filters.reset", 0, "", false, .Fill, mut v)
+            browse_control(m, "apply-now", "Apply", "browse.filters.apply", 0, "", true, .Fill, mut v)
+        }
+    }
+}
+
+fn browse_visible_options(m: Model, f: BrowseFilter) -> Vec<BrowseOption> {
+    let result: Vec<BrowseOption> = []
+    for option in f.options { if browse_matches(option.title, m.browse.optionSearch) { result.push(option.clone()) } }
+    result
+}
+
+fn browse_filter_options(m: Model, mut v: ui.View<Message>) {
+    let .Some(f) = m.browse.filter(m.route().id) else { app_header(m, "Filter unavailable", "", true, mut v); return }
+    let value = browse_value(m.browse.draft, f)
+    app_header(m, f.title, if f.kind == "exclude" { "Tap to include, exclude, then clear" } else { "Choose the value" }, true, mut v)
+    if f.kind == "text" {
+        v.col("field", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 4.0) }) { mut v =>
+            app_text_field(m, "value", value.text, f.hint, "browse.filter.text", mut v)
+        }
+        return
+    }
+    v.col("filter-search", ui.Box { pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        app_text_field(m, "query", m.browse.optionSearch, "Search choices", "browse.filter.query", mut v)
+    }
+    let choices = browse_visible_options(m, f)
+    let pitch = std.f32.max(44.0, 28.0 * m.projection.scale) + 6.0
+    let (first, end) = browse_bounds(m, choices.len(), pitch, 1)
+    v.scroll("browse-rows", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 4.0), gap: 6.0 }) { mut v =>
+        if first > 0 { v.spacer("before", .Fill, .Fixed(first.to_f32() * pitch - 6.0)) }
+        for i in first..end {
+            let option = choices[i]
+            let selected = if f.kind == "select" { value.text == option.key }
+                else if f.kind == "sort" { value.index < f.options.len() && f.options[value.index].key == option.key }
+                else { value.selected.contains(option.key) || value.excluded.contains(option.key) }
+            let label = if value.excluded.contains(option.key) { "${option.title} · Exclude" }
+                else if selected { "${option.title} · Selected" } else { option.title.clone() }
+            browse_control(m, "choice-${i}", label, "browse.filter.choose", f.id, option.key, selected, .Fill, mut v)
+        }
+        if end < choices.len() { v.spacer("after", .Fill, .Fixed((choices.len() - end).to_f32() * pitch - 6.0)) }
+        if choices.is_empty() { browse_label(m, "empty", "No matching choices", true, mut v) }
+    }
+    if f.kind == "multi" || f.kind == "exclude" {
+        browse_control(m, "clear-selection", "Clear selection", "browse.filter.clear", f.id, "", false, .Fill, mut v)
+    }
+}
+
+fn draw_browse(m: Model, mut v: ui.View<Message>) {
+    match m.route().kind {
+        "browse" => browse_directory(m, mut v)
+        "source" => browse_catalog(m, mut v)
+        "global-search" => browse_global(m, mut v)
+        "browse-menu" => {
+            app_header(m, "Browse options", "", true, mut v)
+            app_scroll("browse-rows", mut v) { mut v =>
+                browse_control(m, "compact", if m.browse.compact { "Compact source rows · On" } else { "Compact source rows · Off" },
+                    "browse.compact", 0, "", m.browse.compact, .Fill, mut v)
+                browse_control(m, "display", "Catalogue display", "browse.display", 0, "", false, .Fill, mut v)
+                if m.browse.kind == "manga" { browse_control(m, "search-manga", "Search manga sources", "browse.global", 0, "", false, .Fill, mut v) }
+            }
+        }
+        "catalog-menu" => {
+            app_header(m, "Catalogue options", "", true, mut v)
+            app_scroll("browse-rows", mut v) { mut v =>
+                browse_control(m, "display", "Display", "browse.display", 0, "", false, .Fill, mut v)
+                browse_control(m, "reload", "Reload", "browse.catalog.reload", 0, "", false, .Fill, mut v)
+                if m.browse.sourceInfo() is .Some(source) {
+                    if source.website { browse_control(m, "website", "Open website", "browse.catalog.website", 0, "", false, .Fill, mut v) }
+                    if source.login { browse_control(m, "login", "Log in", "browse.catalog.login", 0, "", false, .Fill, mut v) }
+                }
+            }
+        }
+        "catalog-display" => {
+            app_header(m, "Display", "Catalogue layout", true, mut v)
+            app_scroll("browse-rows", mut v) { mut v =>
+                browse_section(m, "layout-label", "LAYOUT", mut v)
+                for style in ["Comfortable", "Compact", "Cover Only", "List"] {
+                    browse_control(m, style, style, "browse.display.change", 0, style, m.browse.display == style, .Fill, mut v)
+                }
+                if m.browse.display != "List" {
+                    browse_section(m, "density-label", "ITEMS PER ROW", mut v)
+                    browse_control(m, "auto-columns", "Auto", "browse.display.columns", 0, "", m.browse.columns == 0, .Fill, mut v)
+                    for count in 2..9u64 {
+                        browse_control(m, "columns-${count}", "${count} per row", "browse.display.columns", count, "", m.browse.columns == count, .Fill, mut v)
+                    }
+                }
+            }
+            browse_control(m, "done-display", "Done", "browse.display.done", 0, "", true, .Fill, mut v)
+        }
+        "catalog-filters" => browse_filters(m, mut v)
+        "catalog-filter-options" => browse_filter_options(m, mut v)
+        "global-failures" => {
+            app_header(m, "Unavailable sources", "Other results are kept", true, mut v)
+            app_scroll("browse-rows", mut v) { mut v =>
+                for row in m.browse.globalFailures {
+                    browse_section(m, "source-${row.id}", row.title, mut v)
+                    browse_label(m, "error-${row.id}", row.subtitle, true, mut v)
+                }
+            }
+        }
+        _ => draw_browse_migration(m, mut v)
+    }
+}
+
+/// Observe only the real measured viewport; the catalog has an append-only
+/// window. The scroll engine can move content without rerunning all rows.
+fn observe_browse(mut m: Model, mut scene: ui.Scene<Message>) {
+    let kind = m.route().kind
+    let id = ui.key("root").child("viewport").child(kind).child("browse-rows")
+    let .Some(rect) = scene.rect_of(id) else { observe_browse_migration(mut m, mut scene); return }
+    let .Some(range) = scene.scroll_range_of(id) else { return }
+    if m.browse.resetScroll {
+        let _ = scene.eph.scroll_by(id, -scene.scroll_of(id) - range.most, range.most, scene.now_ns)
+        m.browse.resetScroll = false
+        m.browse.scrollOffset = 0.0
+        scene.invalidate()
+    }
+    let old = m.browse.scrollOffset
+    let oldWidth = m.browse.scrollWidth
+    let oldHeight = m.browse.viewport
+    let oldPitch = m.browse.scrollPitch
+    let changedRoute = m.browse.scrollRoute != kind
+    m.browse.scrollRoute = kind.clone()
+    m.browse.scrollOffset = std.f32.clamp(scene.scroll_of(id), 0.0, range.most)
+    m.browse.scrollWidth = rect.w
+    m.browse.viewport = range.height
+    if kind == "browse" {
+        for source in m.browse.directory() { if source.cover { m.want_art(source.id) } }
+    } else if kind == "source" || kind == "global-search" {
+        let global = kind == "global-search"
+        let rows = if global { m.browse.globalRows } else { m.browse.catalogRows }
+        let columns = browse_columns(m, rect.w, global)
+        let pitch = browse_pitch(m, rect.w, columns, global)
+        m.browse.scrollPitch = pitch
+        let (first, end) = browse_bounds(m, rows.len(), pitch, columns)
+        for i in first..end { if rows[i].cover { m.want_art(rows[i].id) } }
+        if !global {
+            if m.browse.sourceInfo() is .Some(source) && source.cover { m.want_art(source.id) }
+            if !rows.is_empty() && range.most - m.browse.scrollOffset < pitch * 1.5 {
+                if m.browse.catalogMore && !m.browse.catalogBusy {
+                    browse_next(mut m, false)
+                    scene.invalidate()
+                }
+            }
+        }
+        if changedRoute || oldWidth != rect.w || oldHeight != range.height || oldPitch != pitch ||
+            (old / pitch).to_u64() != (m.browse.scrollOffset / pitch).to_u64() { scene.invalidate() }
+    } else if kind == "catalog-filter-options" {
+        let pitch = std.f32.max(44.0, 28.0 * m.projection.scale) + 6.0
+        if changedRoute || oldHeight != range.height || (old / pitch).to_u64() != (m.browse.scrollOffset / pitch).to_u64() {
+            scene.invalidate()
+        }
+    } else if kind == "browse-migration-review" {
+        let pitch = migration_review_pitch(m)
+        m.browse.scrollPitch = pitch
+        observe_browse_migration(mut m, mut scene)
+        if changedRoute || oldHeight != range.height || oldPitch != pitch ||
+            (old / pitch).to_u64() != (m.browse.scrollOffset / pitch).to_u64() { scene.invalidate() }
+    } else { observe_browse_migration(mut m, mut scene) }
+}

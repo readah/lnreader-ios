@@ -1,0 +1,557 @@
+namespace lnreader.productui
+
+@derive(std.Json)
+pub struct EntryChapter {
+    id: u64
+    title: str
+    subtitle: str = ""
+    unread: bool = true
+    downloaded: bool = false
+    bookmarked: bool = false
+    downloadState: str = ""
+    position: u64 = 0
+}
+@derive(std.Json)
+pub struct EntryChoice { id: u64, title: str, active: bool = false, subtitle: str = "" }
+@derive(std.Json)
+pub struct EntryAudioPrepare { voices:Vec<u64>=[], from:str="1", through:str="1" }
+@derive(std.Json)
+pub struct EntryQuery { text: str = "", filter: str = "All", ascending: bool = false }
+@derive(std.Json)
+pub struct EntryData {
+    bookID: u64 = 0
+    title: str = ""
+    author: str = ""
+    source: str = ""
+    kind: str = ""
+    status: str = ""
+    summary: str = ""
+    shortSummary: str = ""
+    genres: Vec<str> = []
+    coverID: u64 = 0
+    saved: bool = false
+    local: bool = false
+    started: bool = false
+    finished: bool = false
+    resumeID: u64 = 0
+    resumeName: str = ""
+    resumePosition: i64 = -1
+    chapters: Vec<EntryChapter> = []
+    count: u64 = 0
+    total: u64 = 0
+    unread: u64 = 0
+    downloaded: u64 = 0
+    partial: bool = false
+    more: bool = false
+    earlier: bool = false
+    busy: bool = false
+    fetchStatus: str = ""
+    error: str = ""
+    categories: Vec<EntryChoice> = []
+    scanlators: Vec<EntryChoice> = []
+    priority: bool = false
+    ascending: bool = false
+    tracking: str = ""
+    trackLoggedIn: bool = false
+    trackResults: Vec<EntryChoice> = []
+    trackStatus: u64 = 0
+    trackProgress: str = ""
+    trackScore: str = ""
+    trackPrivate: bool = false
+    trackStarted:str=""
+    trackFinished:str=""
+    trackURL:str=""
+    audioVoices: Vec<EntryChoice> = []
+    audioRecords: Vec<EntryChoice> = []
+    audioCount:u64 = 0
+    audioRange:str = ""
+    audioProvider:str = "kaggle"
+    audioStatus:str = ""
+    audioPreparing:bool = false
+    audioInitial:u64=1
+    audioPreferred:u64=0
+    coverResults:Vec<EntryChoice>=[]
+    coverSearch:str=""
+    coverStatus:str=""
+}
+pub struct EntryState {
+    data: EntryData = EntryData {}
+    query: EntryQuery = EntryQuery {}
+    panel: str = ""
+    expanded: bool = false
+    selected: Set<u64> = []
+    menuChapter: u64 = 0
+    requestedMore: bool = false
+    trackSearch: str = ""
+    trackProgress: str = ""
+    trackScore: str = ""
+    trackStarted:str=""
+    trackFinished:str=""
+    trackDraft:u64=0
+    trackDraftPrivate:bool=false
+    selectionAnchor:u64=0
+    scrollTop: bool = false
+    chapterOffset:f32=0.0
+    chapterViewport:f32=852.0
+    chapterStart:f32=550.0
+    jumpID: u64 = 0
+    audioSelected:Set<u64>=[]
+    audioFrom:str="1"
+    audioThrough:str="1"
+    audioRecord:u64=0
+    audioInitialized:bool=false
+    coverQuery:str=""
+    coverURL:str=""
+}
+pub fn apply_entry(mut m:Model,move data:EntryData) {
+    if data.bookID == 0 || m.route().id != data.bookID {return}
+    if m.entry.data.bookID != data.bookID {
+        m.entry = EntryState {}
+        m.entry.query.ascending = data.ascending
+        m.entry.trackProgress = data.trackProgress.clone()
+        m.entry.trackScore = data.trackScore.clone()
+        m.entry.trackStarted=data.trackStarted.clone()
+        m.entry.trackFinished=data.trackFinished.clone()
+        m.entry.scrollTop = true
+        if m.route().kind=="entry-audio" {m.entry.panel="audio"}
+    }
+    if m.entry.panel=="audio" && !m.entry.audioInitialized && data.audioCount>0{
+        m.entry.audioFrom="${data.audioInitial}"
+        m.entry.audioThrough=m.entry.audioFrom.clone()
+        if data.audioPreferred!=0{let _=m.entry.audioSelected.insert(data.audioPreferred)}
+        m.entry.audioInitialized=true
+    }
+    let retained: Set<u64> = []
+    for ch in data.chapters {
+        if m.entry.selected.contains(ch.id) {retained.insert(ch.id)}
+    }
+    m.entry.selected = move retained
+    if m.entry.data.saved && !data.saved {m.entry.panel=""}
+    if m.entry.data.trackStatus != data.trackStatus {m.entry.trackProgress=data.trackProgress.clone();m.entry.trackScore=data.trackScore.clone()}
+    m.entry.requestedMore = false
+    m.entry.data = move data
+}
+fn entry_has(m:Model,id:u64)->bool {
+    for c in m.entry.data.chapters {if c.id==id {return true}}
+    false
+}
+fn entry_query(mut m:Model) {
+    m.entry.selected = []
+    m.entry.requestedMore = false
+    m.emit("entry.query",m.route().id,std.json.encode(m.entry.query))
+}
+fn entry_send_picks(mut m:Model,action:str) {
+    let picks:Vec<u64>=[]
+    for ch in m.entry.data.chapters {
+        if m.entry.selected.contains(ch.id) {picks.push(ch.id)}
+    }
+    if !picks.is_empty() {
+        m.emit(action,m.route().id,std.json.encode(picks))
+        m.entry.selected=[]
+        m.entry.panel=""
+    }
+}
+pub fn entry_event(mut m:Model,action:str,id:u64,value:str) {
+    let book=m.route().id
+    if book==0 || m.entry.data.bookID!=book {return}
+    match action {
+        "entry.search"=>{m.entry.query.text=value.clone();entry_query(mut m)}
+        "entry.filter"=>{m.entry.query.filter=value.clone();entry_query(mut m);m.entry.panel=""}
+        "entry.order"=>{m.entry.query.ascending=!m.entry.query.ascending;entry_query(mut m)}
+        "entry.summary"=>{m.entry.expanded=!m.entry.expanded}
+        "entry.panel"=>{
+            m.entry.panel=value.clone()
+            if value=="track" && m.entry.trackSearch.is_empty(){m.entry.trackSearch=m.entry.data.title.clone()}
+        }
+        "entry.close"=>{
+            if m.route().kind=="entry-audio"{m.emit("entry.audio-dismiss",book,"")}
+            else{m.entry.panel="";m.entry.menuChapter=0}
+        }
+        "entry.categories"=>{m.entry.panel="categories";if !m.entry.data.saved {m.emit("entry.add",book,"")}}
+        "entry.more"=>{
+            if m.entry.data.more && !m.entry.data.busy && !m.entry.requestedMore {
+                m.entry.requestedMore=true;m.emit("entry.more",book,"")
+            }
+        }
+        "entry.resume"=>{
+            if m.entry.data.resumeID!=0 {m.push_route("reader",book,m.entry.data.resumeID)}
+            else if m.entry.data.resumePosition>=0 {m.emit("entry.resume",book,"")}
+        }
+        "entry.chapter"=>{
+            if entry_has(m,id) {
+                if m.entry.selected.is_empty() {m.push_route("reader",book,id)}
+                else if m.entry.selected.contains(id) {let _=m.entry.selected.remove(id)}
+                else {let _=m.entry.selected.insert(id);m.entry.selectionAnchor=id}
+            }
+        }
+        "entry.chapter-menu"=>{if entry_has(m,id) {m.entry.menuChapter=id;m.entry.panel="chapter"}}
+        "entry.begin-select"=>{if entry_has(m,m.entry.menuChapter) {m.entry.selected.insert(m.entry.menuChapter);m.entry.selectionAnchor=m.entry.menuChapter};m.entry.panel=""}
+        "entry.hold"=>{if entry_has(m,id) {let _=m.entry.selected.insert(id);m.entry.selectionAnchor=id}}
+        "entry.select-below"=>{
+            let found=false
+            for ch in m.entry.data.chapters{
+                if ch.id==m.entry.selectionAnchor||m.entry.selected.contains(ch.id){found=true}
+                if found{let _=m.entry.selected.insert(ch.id)}
+            }
+            m.entry.panel=""
+        }
+        "entry.select-all"=>{for c in m.entry.data.chapters {m.entry.selected.insert(c.id)}}
+        "entry.invert"=>{for c in m.entry.data.chapters {if m.entry.selected.contains(c.id) {let _=m.entry.selected.remove(c.id)} else {m.entry.selected.insert(c.id)}}}
+        "entry.clear-select"=>{m.entry.selected=[];m.entry.panel=""}
+        "entry.mark-read" | "entry.mark-unread" | "entry.bookmark" | "entry.download-selected" | "entry.delete-selected" | "entry.mark-previous"=>{entry_send_picks(mut m,action)}
+        "entry.chapter-act"=>{
+            if entry_has(m,m.entry.menuChapter) {
+                m.emit(value,m.entry.menuChapter,"")
+                if value=="entry.audio-one" {
+                    m.entry.panel="audio";m.entry.audioInitialized=false;m.entry.audioFrom="1";m.entry.audioThrough="1"
+                }else{m.entry.panel=""}
+            }
+        }
+        "entry.cover"=>{
+            m.entry.panel="cover";m.entry.coverQuery=m.entry.data.title.clone()
+            m.emit("entry.cover-search",book,m.entry.coverQuery)
+        }
+        "entry.cover-query"=>{m.entry.coverQuery=value.clone()}
+        "entry.cover-url"=>{m.entry.coverURL=value.clone()}
+        "entry.cover-search"=>{m.emit(action,book,m.entry.coverQuery)}
+        "entry.cover-paste"=>{m.emit(action,book,m.entry.coverURL)}
+        "entry.audio"=>{
+            m.entry.panel="audio";m.entry.audioInitialized=false;m.entry.audioFrom="1";m.entry.audioThrough="1"
+            m.emit(action,book,"")
+        }
+        "entry.audio-from"=>{m.entry.audioFrom=value.clone()}
+        "entry.audio-through"=>{m.entry.audioThrough=value.clone()}
+        "entry.audio-voice"=>{
+            if m.entry.audioSelected.contains(id){let _=m.entry.audioSelected.remove(id)}
+            else{let _=m.entry.audioSelected.insert(id)}
+        }
+        "entry.audio-prepare"=>{
+            let voices:Vec<u64>=[]
+            for voice in m.entry.data.audioVoices{if m.entry.audioSelected.contains(voice.id){voices.push(voice.id)}}
+            m.emit(action,book,std.json.encode(EntryAudioPrepare{voices,from:m.entry.audioFrom.clone(),through:m.entry.audioThrough.clone()}))
+        }
+        "entry.audio-record"=>{m.entry.audioRecord=id;m.entry.panel="audio-record"}
+        "entry.audio-record-act"=>{
+            if m.entry.audioRecord!=0{m.emit(value,m.entry.audioRecord,"")}
+            m.entry.panel="audio"
+        }
+        "entry.migrate"=>{m.entry.panel="";m.push_route("browse-migrate-entry",book,0)}
+        "entry.track-draft"=>{m.entry.trackDraft=id;m.entry.trackDraftPrivate=false;m.entry.panel="track-draft"}
+        "entry.track-draft-private"=>{m.entry.trackDraftPrivate=!m.entry.trackDraftPrivate}
+        "entry.track-confirm"=>{
+            m.emit("entry.track-bind",m.entry.trackDraft,if m.entry.trackDraftPrivate{"private"}else{"public"})
+            m.entry.panel="track"
+        }
+        "entry.track-started"=>{m.entry.trackStarted=value.clone()}
+        "entry.track-finished"=>{m.entry.trackFinished=value.clone()}
+        "entry.track-save-started"=>{m.emit(action,book,m.entry.trackStarted)}
+        "entry.track-save-finished"=>{m.emit(action,book,m.entry.trackFinished)}
+        "entry.track-query"=>{m.entry.trackSearch=value.clone()}
+        "entry.track-search"=>{m.emit(action,book,m.entry.trackSearch)}
+        "entry.track-progress"=>{m.entry.trackProgress=value.clone()}
+        "entry.track-score"=>{m.entry.trackScore=value.clone()}
+        "entry.track-save"=>{let patch:Vec<str>=[m.entry.trackProgress.clone(),m.entry.trackScore.clone()];m.emit(action,book,std.json.encode(patch))}
+        "entry.scroll-resume"=>{m.entry.query.text="";m.entry.query.filter="All";m.entry.jumpID=m.entry.data.resumeID;m.emit("entry.scroll-resume",book,"")}
+        _=>{m.emit(action,id,value)}
+    }
+}
+fn entry_line(label:str,size:f32,color:ui.Color,bold:bool,key:str,mut v:ui.View<Message>) {
+    let text=v.style(ui.Style {color:.Some(color),font:ui.Font.sized(size,if bold {ui.FACE_SEMIBOLD}else{ui.FACE_REGULAR})})
+    v.text_box(key,label,.Fill,.Hug,text)
+}
+fn entry_controls(m:Model,mut v:ui.View<Message>) {
+    let d=m.entry.data
+    let id=d.bookID
+    match m.entry.panel {
+        "categories"=>{
+            for c in d.categories {app_button(m,if c.active {"✓  ${c.title}"}else{c.title.clone()},"entry.category",c.id,"",mut v)}
+            app_button(m,"Remove from library…","entry.panel",id,"remove-confirm",mut v)
+        }
+        "remove-confirm"=>{
+            app_button(m,"Confirm · keep chapters and history","entry.remove",id,"",mut v)
+            app_button(m,"Cancel","entry.panel",id,"categories",mut v)
+        }
+        "filter"=>{
+            app_button(m,if m.entry.query.ascending {"Oldest first · reverse"}else{"Newest first · reverse"},"entry.order",id,"",mut v)
+            for f in ["All","Unread","Downloaded","Bookmarked"] {app_button(m,if m.entry.query.filter==f {"✓  ${f}"}else{f.clone()},"entry.filter",id,f,mut v)}
+            if !d.scanlators.is_empty(){app_button(m,"Scanlators","entry.panel",id,"scanlators",mut v)}
+        }
+        "scanlators"=>{
+            app_button(m,if d.priority {"✓ Priority merge · disable"}else{"Merge duplicate numbers by priority"},"entry.priority",id,"",mut v)
+            app_button(m,"Show all","entry.scan-all",id,"show",mut v)
+            app_button(m,"Hide all","entry.scan-all",id,"hide",mut v)
+            for c in d.scanlators {
+                v.col("scan-${c.id}",ui.Box {gap:4.0}) {mut v=>
+                    app_button(m,if c.active {"✓  ${c.title}"}else{"Hidden · ${c.title}"},"entry.scan-toggle",c.id,"",mut v)
+                    if d.priority {
+                        v.row("move",ui.Box {gap:5.0}) {mut v=>
+                            app_button(m,"Raise priority","entry.scan-move",c.id,"up",mut v)
+                            app_button(m,"Lower priority","entry.scan-move",c.id,"down",mut v)
+                        }
+                    }
+                }
+            }
+        }
+        "downloads"=>{
+            for n in [1u64,5u64,10u64,25u64] {app_button(m,"Next ${n} unread","entry.download",id,"${n}",mut v)}
+            app_button(m,"Download all unread","entry.download",id,"unread",mut v)
+            app_button(m,"Download all chapters","entry.download",id,"all",mut v)
+            app_button(m,"Delete downloads…","entry.panel",id,"downloads-confirm",mut v)
+        }
+        "downloads-confirm"=>{app_button(m,"Confirm delete downloads","entry.delete-downloads",id,"",mut v)}
+        "chapter"=>{
+            app_button(m,"Select this chapter","entry.begin-select",id,"",mut v)
+            app_button(m,"Mark as read","entry.chapter-act",id,"entry.read-one",mut v)
+            app_button(m,"Mark as unread","entry.chapter-act",id,"entry.unread-one",mut v)
+            app_button(m,"Toggle bookmark","entry.chapter-act",id,"entry.bookmark-one",mut v)
+            if !d.local {
+                app_button(m,"Download / resume","entry.chapter-act",id,"entry.download-one",mut v)
+                app_button(m,"Pause download","entry.chapter-act",id,"entry.pause-one",mut v)
+                app_button(m,"Cancel / remove download","entry.chapter-act",id,"entry.remove-one",mut v)
+                app_button(m,"Download next","entry.chapter-act",id,"entry.promote-one",mut v)
+            }
+            if d.kind=="Light novel" {app_button(m,"Chapter audio","entry.chapter-act",id,"entry.audio-one",mut v)}
+        }
+        "selection"=>{
+            app_button(m,"Select loaded chapters","entry.select-all",id,"",mut v)
+            app_button(m,"Select loaded chapters below","entry.select-below",id,"",mut v)
+            app_button(m,"Invert selection","entry.invert",id,"",mut v)
+            app_button(m,"Mark previous as read","entry.mark-previous",id,"",mut v)
+            app_button(m,"Toggle bookmarks","entry.bookmark",id,"",mut v)
+            if !d.local {app_button(m,"Download selected","entry.download-selected",id,"",mut v);app_button(m,"Delete selected downloads","entry.delete-selected",id,"",mut v)}
+        }
+        "actions"=>{
+            app_button(m,"Copy title","entry.copy",id,"",mut v)
+            app_button(m,"Change cover","entry.cover",id,"",mut v)
+            if d.saved && !d.local {app_button(m,"Migrate","entry.migrate",id,"",mut v)}
+            if !d.local {
+                app_button(m,"Open source website","entry.website",id,"",mut v)
+                app_button(m,"Share link","entry.share",id,"",mut v)
+                app_button(m,"Refetch All","entry.refetch",id,"",mut v)
+            }
+            if d.downloaded>0 && d.kind=="Light novel" && !d.local {app_button(m,"Export EPUB","entry.export",id,"",mut v)}
+        }
+        "cover"=>{
+            let t=palette(m.projection.dark)
+            app_art(m,d.coverID,105.0,147.0,true,mut v)
+            app_button(m,"Restore source cover","entry.cover-source",id,"",mut v)
+            app_button(m,"Choose image from Photos","entry.cover-photo",id,"",mut v)
+            app_button(m,"Choose image from Files","entry.cover-file",id,"",mut v)
+            app_text_field(m,"cover-url",m.entry.coverURL,"Image URL","entry.cover-url",mut v)
+            app_button(m,"Use image URL","entry.cover-paste",id,"",mut v)
+            app_text_field(m,"cover-query",m.entry.coverQuery,"Search AniList","entry.cover-query",mut v)
+            app_button(m,"Search AniList","entry.cover-search",id,"",mut v)
+            if !d.coverStatus.is_empty(){entry_line(d.coverStatus,13.0,t.muted,false,"cover-status",mut v)}
+            for c in d.coverResults{
+                v.row("cover-candidate-${c.id}",ui.Box{gap:8.0,align:.Center}){mut v=>
+                    app_art(m,c.id,54.0,76.0,true,mut v)
+                    app_button(m,"${c.title} · ${c.subtitle}","entry.cover-pick",c.id,"",mut v)
+                }
+            }
+        }
+        "audio"=>{
+            let t=palette(m.projection.dark)
+            entry_line("Offline narration",20.0,t.text,true,"audio-heading",mut v)
+            entry_line("${d.audioCount} known chapters · ${d.audioRange}",13.0,t.muted,false,"audio-count",mut v)
+            if !d.audioStatus.is_empty(){entry_line(d.audioStatus,14.0,t.accent,false,"audio-state",mut v)}
+            app_button(m,if d.audioProvider=="kaggle" {"✓ Kaggle"}else{"Kaggle"},"entry.audio-provider",id,"kaggle",mut v)
+            app_button(m,if d.audioProvider=="colab" {"✓ Google Colab"}else{"Google Colab"},"entry.audio-provider",id,"colab",mut v)
+            app_text_field(m,"audio-from",m.entry.audioFrom,"From chapter (1-based)","entry.audio-from",mut v)
+            app_text_field(m,"audio-through",m.entry.audioThrough,"Through chapter (1-based)","entry.audio-through",mut v)
+            for voice in d.audioVoices{
+                app_button(m,if m.entry.audioSelected.contains(voice.id) {"✓ ${voice.title}"}else{voice.title.clone()},"entry.audio-voice",voice.id,"",mut v)
+                entry_line(voice.subtitle,12.0,t.muted,false,"voice-desc-${voice.id}",mut v)
+                app_button(m,if voice.id==d.audioPreferred{"Preferred voice"}else{"Use this voice for playback"},"entry.audio-prefer",voice.id,"",mut v)
+                app_button(m,"Listen to voice preview","entry.audio-preview",voice.id,"",mut v)
+            }
+            app_button(m,"Add your own voice","entry.audio-custom",id,"",mut v)
+            if d.audioPreparing{app_button(m,"Cancel preparation","entry.audio-cancel",id,"",mut v)}
+            else{app_button(m,"Prepare selected chapters","entry.audio-prepare",id,"",mut v)}
+            app_button(m,"Refresh audio status","entry.audio-refresh",id,"",mut v)
+            app_button(m,"Retry failed chapters","entry.audio-retry-all",id,"",mut v)
+            for item in d.audioRecords{
+                app_button(m,"${item.title} · ${item.subtitle}","entry.audio-record",item.id,"",mut v)
+            }
+        }
+        "audio-record"=>{
+            app_button(m,"Play available audio","entry.audio-record-act",id,"entry.audio-play",mut v)
+            app_button(m,"Retry / Resume download","entry.audio-record-act",id,"entry.audio-retry",mut v)
+            app_button(m,"Pause","entry.audio-record-act",id,"entry.audio-pause",mut v)
+            app_button(m,"Delete audio…","entry.panel",id,"audio-delete",mut v)
+            app_button(m,"Back to audio","entry.panel",id,"audio",mut v)
+        }
+        "audio-delete"=>{
+            app_button(m,"Confirm remove this rendition","entry.audio-record-act",id,"entry.audio-delete",mut v)
+            app_button(m,"Cancel","entry.panel",id,"audio-record",mut v)
+        }
+        "track"=>{
+            if !d.trackLoggedIn {app_button(m,"Connect AniList","entry.track-login",id,"",mut v)}
+            else if d.trackStatus==0 {
+                app_text_field(m,"tracking-search",m.entry.trackSearch,"Find on AniList","entry.track-query",mut v)
+                app_button(m,"Search","entry.track-search",id,"",mut v)
+                for r in d.trackResults {app_button(m,"${r.title} · ${r.subtitle}","entry.track-draft",r.id,"",mut v)}
+            }else{
+                let statuses=["Reading","Completed","On hold","Dropped","Plan to read","Rereading"]
+                for i in 0..statuses.len(){app_button(m,if d.trackStatus==i+1 {"✓ ${statuses[i]}"}else{statuses[i].clone()},"entry.track-status",i+1,"",mut v)}
+                app_text_field(m,"track-progress",m.entry.trackProgress,"Progress","entry.track-progress",mut v)
+                app_text_field(m,"track-score",m.entry.trackScore,"Score","entry.track-score",mut v)
+                app_button(m,"Save progress and score","entry.track-save",id,"",mut v)
+                app_text_field(m,"track-started",m.entry.trackStarted,"Started (YYYY-MM-DD)","entry.track-started",mut v)
+                app_button(m,"Save start date · blank clears","entry.track-save-started",id,"",mut v)
+                app_text_field(m,"track-finished",m.entry.trackFinished,"Finished (YYYY-MM-DD)","entry.track-finished",mut v)
+                app_button(m,"Save finish date · blank clears","entry.track-save-finished",id,"",mut v)
+                if !d.trackURL.is_empty(){app_button(m,"Open on AniList","entry.track-website",id,"",mut v)}
+                app_button(m,if d.trackPrivate {"Private · change"}else{"Public · change"},"entry.track-private",id,"",mut v)
+                app_button(m,"Unlink AniList…","entry.panel",id,"track-remove",mut v)
+            }
+        }
+        "track-draft"=>{
+            for r in d.trackResults{if r.id==m.entry.trackDraft{entry_line(r.title,18.0,palette(m.projection.dark).text,true,"draft-track",mut v)}}
+            app_button(m,if m.entry.trackDraftPrivate{"Private · change"}else{"Public · change"},"entry.track-draft-private",id,"",mut v)
+            app_button(m,"Confirm tracking","entry.track-confirm",id,"",mut v)
+            app_button(m,"Cancel","entry.panel",id,"track",mut v)
+        }
+        "track-remove"=>{app_button(m,"Unlink from app only","entry.track-remove",id,"local",mut v);app_button(m,"Remove from AniList and unlink","entry.track-remove",id,"remote",mut v)}
+        _=>{}
+    }
+}
+fn entry_pitch(m:Model)->f32{72.0*m.projection.scale+7.0}
+fn entry_window(m:Model)->(u64,u64){
+    let count=m.entry.data.chapters.len()
+    let first=std.f32.max(0.0,(m.entry.chapterOffset-m.entry.chapterStart)/entry_pitch(m)).to_u64()
+    let end=std.f32.max(0.0,(m.entry.chapterOffset+m.entry.chapterViewport-m.entry.chapterStart)/entry_pitch(m)).to_u64()+6
+    (std.num.min(count,first.saturating_sub(4)),std.num.min(count,end))
+}
+pub fn draw_entry(m:Model,mut v:ui.View<Message>) {
+    let d=m.entry.data
+    let id=m.route().id
+    let t=palette(m.projection.dark)
+    let rowClip=v.style(ui.Style{clip_children:true})
+    let cellText=v.style(ui.Style {color:.Some(t.text),font:ui.Font.sized(14.0*m.projection.scale,ui.FACE_MEDIUM),bg:.Some(t.bg),pressed_opacity:.Some(0.74)})
+    let iconText=v.style(ui.Style {color:.Some(t.accent),font:ui.Font.sized(16.0,ui.FACE_MEDIUM),text_align:.Some(.Center),radius:5.0,pressed_opacity:.Some(0.74)})
+    if d.bookID!=id {app_header(m,"Details","Loading…",false,mut v);return}
+    if !m.entry.panel.is_empty(){
+        app_header(m,"Details",d.title,false,mut v)
+        app_button(m,"Done","entry.close",id,"",mut v)
+        app_scroll("entry-panel",mut v,|mut v|{
+            if !d.error.is_empty(){entry_line(d.error,14.0,t.accent,false,"panel-error",mut v)}
+            entry_controls(m,mut v)
+        })
+        return
+    }
+    app_header(m,"Details",d.source,true,mut v)
+    v.row("entry-toolbar",ui.Box {gap:8.0}) {mut v=>
+        if !d.local {app_button(m,if d.busy {"Cancel"}else{"Refresh"},"entry.refresh",id,"",mut v)}
+        app_button(m,"More","entry.panel",id,"actions",mut v)
+    }
+    app_scroll("entry-scroll",mut v,|mut v|{
+        v.row("hero",ui.Box {gap:14.0,align:.Start}) {mut v=>
+            app_art(m,d.coverID,105.0,147.0,true,mut v)
+            v.col("identity",ui.Box {w:.Fill,gap:5.0}) {mut v=>
+                entry_line(d.kind,12.0,t.accent,true,"kind",mut v)
+                entry_line(d.title,27.0,t.text,true,"title",mut v)
+                if !d.author.is_empty(){entry_line(d.author,14.0,t.muted,false,"author",mut v)}
+                entry_line(d.source,13.0,t.muted,false,"source",mut v)
+                if !d.status.is_empty(){entry_line(d.status,12.0,t.accent,true,"pub-status",mut v)}
+            }
+        }
+        v.row("cta",ui.Box {gap:6.0}) {mut v=>
+            if d.resumeID!=0 || d.resumePosition>=0 {
+                app_button(m,if d.started {"Resume · ${d.resumeName}"}else{"Start reading · ${d.resumeName}"},"entry.resume",id,"",mut v)
+            }else{entry_line(if d.finished {"All caught up"}else{"No chapter to read"},14.0,t.muted,false,"resume-none",mut v)}
+            app_button(m,if d.saved {"✓ Saved"}else{"+ Library"},"entry.categories",id,"",mut v)
+        }
+        if d.saved || d.kind=="Light novel" {
+            v.row("actions",ui.Box {gap:5.0}) {mut v=>
+                if d.saved {
+                    app_button(m,if d.tracking.is_empty() {"Track"}else{d.tracking.clone()},"entry.panel",id,"track",mut v)
+                    if !d.local{app_button(m,"Download","entry.panel",id,"downloads",mut v)}
+                }
+                if d.kind=="Light novel"{app_button(m,"Audio","entry.audio",id,"",mut v)}
+            }
+        }
+        if !d.summary.is_empty(){
+            entry_line(if m.entry.expanded {d.summary.clone()}else{d.shortSummary.clone()},14.0,t.muted,false,"synopsis",mut v)
+            if d.shortSummary!=d.summary{app_button(m,if m.entry.expanded {"Show less"}else{"Read more"},"entry.summary",id,"",mut v)}
+        }
+        if !d.genres.is_empty(){entry_line(std.text.join(d.genres," · "),12.0,t.muted,false,"genres",mut v)}
+        entry_line("Chapters",22.0,t.text,true,"section-chapters",mut v)
+        let suffix=if d.partial {" · known chapters"}else{""}
+        entry_line("${d.unread} unread · ${d.downloaded} downloaded${suffix}",12.0,t.muted,false,"counts",mut v)
+        if !d.fetchStatus.is_empty(){entry_line(d.fetchStatus,12.0,t.muted,false,"fetch-status",mut v)}
+        app_text_field(m,"chapter-search",m.entry.query.text,if d.partial {"Search loaded chapters"}else{"Find a chapter"},"entry.search",mut v)
+        app_button(m,"Sort · Filter · Scanlators","entry.panel",id,"filter",mut v)
+        if d.resumeID!=0 {app_button(m,"Go to current chapter","entry.scroll-resume",id,"",mut v)}
+        let amount=if d.total>d.count {" of ${d.total}"}else{""}
+        entry_line("${d.count} chapters${amount}",13.0,t.muted,false,"matching",mut v)
+        if d.earlier{app_button(m,"Load earlier chapters","entry.earlier",id,"",mut v)}
+        if !d.error.is_empty(){entry_line(d.error,14.0,t.accent,false,"error",mut v);app_button(m,"Retry","entry.retry",id,"",mut v)}
+        v.spacer("chapter-origin",.Fill,.Fixed(1.0))
+        let (first,end)=entry_window(m)
+        if first>0{v.spacer("earlier-rows",.Fill,.Fixed(first.to_f32()*entry_pitch(m)-7.0))}
+        for i in first..end {
+            let c=d.chapters[i]
+            v.col("chapter-${c.id}",ui.Box {h:.Fixed(72.0*m.projection.scale),style:rowClip,gap:2.0}) {mut v=>
+                v.row("line",ui.Box {gap:4.0,align:.Center}) {mut v=>
+                    let label=if m.entry.selected.contains(c.id) {"✓ ${c.title}"}else if c.unread {"• ${c.title}"}else{c.title.clone()}
+                    v.button_box("button-entry.chapter-${c.id}-",label,.Fill,.Fixed(44.0*m.projection.scale),cellText,.App("entry.chapter",c.id,""));if d.saved{v.on_right_click(.App("entry.hold",c.id,""))}
+                    if d.saved && !d.local{v.button_box("button-entry.download-tap-${c.id}-",if c.downloaded {"✓"}else{"↓"},.Fixed(44.0),.Fixed(44.0),iconText,.App("entry.download-tap",c.id,""));v.describe_label("Download ${c.title}")}
+                    if d.saved {v.button_box("button-entry.chapter-menu-${c.id}-","…",.Fixed(44.0),.Fixed(44.0),iconText,.App("entry.chapter-menu",c.id,""));v.describe_label("Actions for ${c.title}")}
+                }
+                let badge=if c.bookmarked {" · Bookmarked"}else{""}
+                entry_line("${c.subtitle}${badge}",12.0,t.muted,false,"release",mut v)
+            }
+        }
+        if end<d.chapters.len(){v.spacer("later-rows",.Fill,.Fixed((d.chapters.len()-end).to_f32()*entry_pitch(m)-7.0))}
+        if d.more && !d.busy{app_button(m,"Load more chapters","entry.more",id,"",mut v)}
+        if d.chapters.is_empty()&&!d.busy&&d.error.is_empty(){entry_line("No matching chapters",15.0,t.text,true,"empty",mut v)}
+    })
+    if !m.entry.selected.is_empty(){
+        v.row("selection",ui.Box {gap:3.0}) {mut v=>
+            app_button(m,"Cancel (${m.entry.selected.len()})","entry.clear-select",id,"",mut v)
+            app_button(m,"Read","entry.mark-read",id,"",mut v)
+            app_button(m,"Unread","entry.mark-unread",id,"",mut v)
+            app_button(m,"More","entry.panel",id,"selection",mut v)
+        }
+    }
+}
+pub fn entry_observe(mut m:Model,mut scene:ui.Scene<Message>) {
+    if m.entry.panel=="cover" {
+        m.want_art(m.entry.data.coverID)
+        for c in m.entry.data.coverResults {m.want_art(c.id)}
+        return
+    }
+    if !m.entry.panel.is_empty(){return}
+    let scroll=ui.key("root").child("viewport").child(m.route().kind).child("entry-scroll")
+    let .Some(range)=scene.scroll_range_of(scroll) else{return}
+    let old=entry_window(m)
+    let offset=scene.scroll_of(scroll)
+    if scene.rect_of(scroll.child("chapter-origin")) is .Some(marker) {
+        if scene.rect_of(scroll) is .Some(frame) {
+            m.entry.chapterStart=std.f32.max(0.0,marker.y-frame.y+offset+marker.h+7.0)
+        }
+    }
+    m.entry.chapterOffset=offset
+    m.entry.chapterViewport=range.height
+    if m.entry.scrollTop {
+        m.entry.scrollTop=false
+        let _=scene.eph.scroll_by(scroll,-offset,range.most,scene.now_ns)
+        m.entry.chapterOffset=0.0
+    }
+    if m.entry.jumpID!=0 {
+        for i in 0..m.entry.data.chapters.len(){
+            if m.entry.data.chapters[i].id==m.entry.jumpID{
+                let target=m.entry.chapterStart+i.to_f32()*entry_pitch(m)
+                let _=scene.eph.scroll_by(scroll,target-scene.scroll_of(scroll),range.most,scene.now_ns)
+                m.entry.chapterOffset=scene.scroll_of(scroll)
+                m.entry.jumpID=0
+                break
+            }
+        }
+    }
+    if old!=entry_window(m){scene.invalidate()}
+    if scene.scroll_of(scroll)<200.0&&m.entry.data.coverID!=0{m.want_art(m.entry.data.coverID)}
+    if m.entry.data.more&&!m.entry.data.busy&&m.entry.data.error.is_empty()&&!m.entry.requestedMore&&m.entry.query.text.is_empty()&&m.entry.query.filter=="All"&&range.most-scene.scroll_of(scroll)<96.0 {
+        m.entry.requestedMore=true;m.emit("entry.more",m.route().id,"")
+    }
+}

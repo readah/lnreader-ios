@@ -2,6 +2,7 @@
 // Settings sheet for reader typography and layout customization.
 
 import SwiftUI
+import UIKit
 
 struct ReaderSettings: View {
     @Binding var fontSize: Double
@@ -37,6 +38,8 @@ struct ReaderSettings: View {
     @State private var localFocusOverride: String
     @State private var isPreviewExpanded = false
     @State private var showResetNovelDialog = false
+    @State private var bloodRendererFailed = false
+    @State private var colorRequest: BloodReaderColorRequest?
     
     @AppStorage("reader.justifyText") private var justifyText = true
     @AppStorage("reader.keepScreenOn") private var keepScreenOn = true
@@ -135,6 +138,7 @@ struct ReaderSettings: View {
         PresetTheme(name: "Forest", bg: "#15241F", text: "#D6E6DD", isBold: false, isSerif: true, isPremium: false)
     ]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("reader.highlightColor") private var highlightColorHex = ""
     @AppStorage("reader.highlightOpacity") private var highlightOpacity = 0.26
     /// The brightness slider. ReaderView reads the same key for its veil.
@@ -142,6 +146,140 @@ struct ReaderSettings: View {
     @Environment(\.appDismiss) private var dismiss
 
     var body: some View {
+        if bloodRendererFailed || dynamicTypeSize.isAccessibilitySize {
+            nativeRecovery
+        } else if isEmbedded {
+            VStack(spacing: 0) {
+                previewBlock
+                bloodSettings(mode: "novel-global")
+            }
+            .onDisappear(perform: commitChanges)
+        } else {
+            bloodSettings(mode: "novel-quick")
+                .onDisappear(perform: commitChanges)
+                .appSheet(isPresented: $showCustomize, systemBackground: true) {
+                    if bloodRendererFailed { customizeSheet }
+                    else {
+                        VStack(spacing: 0) {
+                            previewBlock
+                            bloodSettings(mode: "novel-full")
+                        }
+                        .onDisappear(perform: commitChanges)
+                        .appPresentationDetents([.large])
+                        .presentationDragIndicator(.hidden)
+                    }
+                }
+        }
+    }
+
+    private func bloodProjection(mode: String) -> BloodReaderProjection {
+        var p = BloodReaderProjection()
+        p.settingsMode = mode
+        p.prefs = [
+            .init(1, localFontSize), .init(2, 1 - dimLevel), .init(3, justifyText), .init(4, localBionicReading),
+            .init(6, localFontFamily), .init(7, localLineHeight), .init(8, localHorizontalPadding),
+            .init(9, localVerticalPadding), .init(10, localCharacterSpacing), .init(11, localWordSpacing),
+            .init(12, localGrainIntensity), .init(13, highlightOpacity), .init(14, localLineFocusEnabled),
+            .init(15, localLineFocusLines), .init(16, localLineFocusDulling), .init(17, keepScreenOn),
+            .init(18, highlightColorHex), .init(19, localBackgroundColorHex), .init(20, localTextColorHex),
+            .init(21, localFocusOverride), .init(22, scrollHaptics), .init(23, hapticsEnabled)
+        ]
+        let status = bloodReaderFocusStatus(focusManager)
+        p.focusStatus = status.text; p.focusPermission = status.canRequest
+        return p
+    }
+
+    @ViewBuilder private func bloodSettings(mode: String) -> some View {
+        let surface = BloodReaderSurface(route: "reader-settings", data: bloodProjection(mode: mode),
+                                         command: { handleBloodSetting($0, mode: mode) },
+                                         failure: { bloodRendererFailed = true })
+        if mode == "novel-quick" { surface }
+        else {
+            surface.sheet(item: $colorRequest) { request in
+                BloodReaderColorPicker(initial: request.color) { color in
+                    guard let hex = Color(uiColor: color).toHex() else { return }
+                    switch request.id {
+                    case 18: highlightColorHex = hex
+                    case 19: localBackgroundColorHex = hex
+                    case 20: localTextColorHex = hex
+                    default: break
+                    }
+                    commitIfEmbedded()
+                }
+            }
+            .appConfirmationDialog("Reset novel settings?", isPresented: $showResetNovelDialog, titleVisibility: .visible) {
+                Button("Reset novel settings", role: .destructive) { resetNovelDefaults() }
+            } message: { Text("Typography, spacing, colors, and line focus will return to defaults.") }
+        }
+    }
+
+    private func handleBloodSetting(_ c: BloodCommand, mode: String) {
+        let immediate = mode != "novel-full"
+        func commitIfImmediate() { if immediate { commitChanges() } }
+        func number(_ bounds: ClosedRange<Double>) -> Double? {
+            guard let n = Double(c.value), n.isFinite, n >= bounds.lowerBound - 0.0001,
+                  n <= bounds.upperBound + 0.0001 else { return nil }
+            return min(bounds.upperBound, max(bounds.lowerBound, n))
+        }
+        switch c.action {
+        case "reader.close":
+            if mode == "novel-full" { finishCustomize(keep: false) }
+            else { commitChanges(); dismiss() }
+        case "reader.keep": finishCustomize(keep: true)
+        case "reader.customize": draft = makeDraft(); showCustomize = true
+        case "reader.reset-novel": if isEmbedded { showResetNovelDialog = true }
+        case "reader.focus-access": focusManager.requestAuthorization()
+        case "reader.reset-colors":
+            localBackgroundColorHex = ""; localTextColorHex = ""; commitChanges()
+        case "reader.reset-highlight": highlightColorHex = ""
+        case "reader.theme":
+            guard let index = Int(exactly: c.id), presets.indices.contains(index) else { return }
+            // The actual storage values match the pinned Blood theme table.
+            let theme = presets[index]
+            guard c.value == "\(theme.bg)|\(theme.text)" else { return }
+            selectTheme(theme)
+        case "reader.color":
+            let color: Color
+            switch c.id {
+            case 18: color = Color(hex: ReaderAppearance.highlightHex(background: localBackgroundColorHex, custom: highlightColorHex)) ?? .green
+            case 19: color = Color(hex: localBackgroundColorHex) ?? resolvedLocalBackgroundColor
+            case 20: color = Color(hex: localTextColorHex) ?? resolvedLocalTextColor
+            default: return
+            }
+            colorRequest = .init(id: c.id, color: UIColor(color))
+        case "reader.set":
+            let flag = c.value == "true"
+            switch c.id {
+            case 1: if let v = number(12...32) { localFontSize = v.rounded() }
+            case 2: if let v = number(0...1) { dimLevel = 1 - v }
+            case 3: justifyText = flag
+            case 4: localBionicReading = flag
+            case 6: if fontFamilies.contains(c.value) { localFontFamily = c.value }
+            case 7: if let v = number(1...2.5) { localLineHeight = v }
+            case 8: if let v = number(0...48) { localHorizontalPadding = v }
+            case 9: if let v = number(0...80) { localVerticalPadding = v }
+            case 10: if let v = number(-5...30) { localCharacterSpacing = v }
+            case 11: if let v = number(0...50) { localWordSpacing = v }
+            case 12: if let v = number(0...100) { localGrainIntensity = v }
+            case 13: if let v = number(0.1...0.65) { highlightOpacity = v }
+            case 14: localLineFocusEnabled = flag
+            case 15: if let n = Int(c.value), (1...3).contains(n) { localLineFocusLines = n }
+            case 16: if ["low", "mid", "high"].contains(c.value) { localLineFocusDulling = c.value }
+            case 17: keepScreenOn = flag
+            case 21: if ["none", "auto", "dnd", "work", "sleep"].contains(c.value) { localFocusOverride = c.value }
+            case 22:
+                if hapticsEnabled {
+                    scrollHaptics = flag
+                    if flag { Haptics.shared.scroll(ScrollFeel.detent(speed: 800)) }
+                }
+            default: return
+            }
+            commitIfImmediate()
+        default: break
+        }
+    }
+
+    private var nativeRecovery: some View {
         if isEmbedded {
             mainContent
                 .onDisappear {

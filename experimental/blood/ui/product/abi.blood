@@ -130,3 +130,104 @@ pub fn artwork(h: u64, id: u64, image: u32, width: u32, height: u32) -> bool {
     if std.hot.try_box_put(h, move s) is .Some(_) { return false }
     ok
 }
+
+/// Typed host-to-domain messages. Each topic is decoded independently. Malformed
+/// or oversized data is rejected without changing the root's routes or UI state.
+@export("lnr_product_data")
+pub fn data(h:u64,topicBytes:[u8],bytes:[u8])->bool {
+    if topicBytes.len()>64 || bytes.len()>16*1024*1024 {return false}
+    let topic=std.text.from_utf8_slice(topicBytes) catch {std.Malformed{..}=>return false}
+    let text=std.text.from_utf8_slice(bytes) catch {std.Malformed{..}=>return false}
+    let .Some(s)=std.hot.try_box_take<Surface>(h) else {return false}
+    let ok=decode_data(mut s.model,topic,text)
+    if ok{s.native.window.invalidate()}
+    if std.hot.try_box_put(h,move s) is .Some(_){return false}
+    ok
+}
+
+fn decode_data(mut m:Model,topic:str,text:str)->bool {
+    if topic=="route" {
+        let r=std.json.decode<Route>(text) catch{std.json.Bad{..}=>return false}
+        return m.start_route(move r)
+    }
+    if !m.app.active{return false}
+    if topic=="domain-error"{
+        let e=std.json.decode<DomainError>(text) catch{std.json.Bad{..}=>return false}
+        let d=domain(e.topic)
+        if d.is_empty()||e.message.len()>512{return false}
+        if e.message.is_empty(){let _=m.app.errors.remove(d)}
+        else{m.app.errors.insert(d,e.message)}
+        return true
+    }
+    if topic=="navigate" {
+        let r=std.json.decode<NavigationIntent>(text) catch{std.json.Bad{..}=>return false}
+        if r.kind=="shell.back"{m.pop_route()}
+        else if root_index(r.kind)<5{m.select_root(r.kind)}
+        else if !domain(r.kind).is_empty(){m.push_route(r.kind,r.id,r.aux)}
+        else{return false}
+        if !r.token.is_empty(){m.emit("shell.ack",0,r.token)}
+        return true
+    }
+    if topic=="configuration"{
+        let c=std.json.decode<AppConfiguration>(text) catch{std.json.Bad{..}=>return false}
+        if !std.f32.is_finite(c.scale)||c.scale<0.8||c.scale>2.5||c.icons.len()>96{return false}
+        let symbols:Set<str>=[]
+        let ids:Set<u64>=[]
+        for icon in c.icons {
+            if icon.symbol.is_empty()||!symbols.insert(icon.symbol.clone())||icon.id<0x6000000000000000u64||
+                icon.id>=0x7000000000000000u64||!ids.insert(icon.id){return false}
+        }
+        m.projection.dark=c.dark
+        m.projection.scale=c.scale
+        m.configure_minimal(c.minimal)
+        m.app.icons=move c.icons
+        return true
+    }
+    if topic=="intent" {
+        let c=std.json.decode<Command>(text) catch{std.json.Bad{..}=>return false}
+        app_event(mut m,c.action,c.id,c.value);return true
+    }
+    if topic=="library"{
+        let d=std.json.decode<LibraryData>(text) catch{std.json.Bad{..}=>return false}
+        apply_library(mut m,move d);let _=m.app.errors.remove("library");return true
+    }
+    if topic=="browse" || std.text.starts_with(topic,"browse."){
+        let d=std.json.decode<BrowseData>(text) catch{std.json.Bad{..}=>return false}
+        apply_browse(mut m,move d);let _=m.app.errors.remove("browse");return true
+    }
+    if topic=="entry"{
+        let d=std.json.decode<EntryData>(text) catch{std.json.Bad{..}=>return false}
+        apply_entry(mut m,move d);let _=m.app.errors.remove("entry");return true
+    }
+    if topic=="reader"{
+        let d=std.json.decode<ReaderData>(text) catch{std.json.Bad{..}=>return false}
+        apply_reader(mut m,move d);let _=m.app.errors.remove("reader");return true
+    }
+    if topic=="more.activity"{
+        let d=std.json.decode<MoreActivityData>(text) catch{std.json.Bad{..}=>return false}
+        apply_more_activity(mut m,move d);return true
+    }
+    if topic=="more"{
+        let d=std.json.decode<MoreData>(text) catch{std.json.Bad{..}=>return false}
+        apply_more(mut m,move d);let _=m.app.errors.remove("more");return true
+    }
+    false
+}
+
+/// Retrieve a queued typed intent, length first; no payload is consumed until the
+/// caller supplies a sufficient buffer. Handles remain borrowed only in Blood.
+@export("lnr_product_command")
+pub fn command(h:u64,mut out:[u8])->u64 {
+    let .Some(s)=std.hot.try_box_take<Surface>(h) else{return 0}
+    let size=0u64
+    if !s.model.app.commands.is_empty(){
+        let encoded=std.json.encode(s.model.app.commands[0])
+        size=encoded.len()
+        if out.len()>=size{
+            for i in 0..size{out[i]=encoded.byte(i)}
+            let _=s.model.app.commands.remove(0) catch{std.NotFound{..}=>Command{action:""}}
+        }
+    }
+    if std.hot.try_box_put(h,move s) is .Some(_){return 0}
+    size
+}

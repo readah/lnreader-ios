@@ -1,0 +1,415 @@
+namespace lnreader.productui
+
+@derive(std.Json)
+pub struct BrowseMigrationRow {
+    id: u64
+    title: str
+    detail: str
+    status: str
+    ready: bool = false
+    confident: bool = false
+    cover: bool = false
+}
+
+@derive(std.Json)
+pub struct BrowseMigrationData {
+    session: u64 = 0
+    title: str = ""
+    originID: u64 = 0
+    single: bool = false
+    source: u64 = 0
+    entries: u64 = 0
+    destinations: Vec<BrowseSource> = []
+    ordered: Vec<u64> = []
+    rows: Vec<BrowseMigrationRow> = []
+    matching: bool = false
+    applying: bool = false
+    settled: u64 = 0
+    applied: u64 = 0
+    applyTotal: u64 = 0
+    error: str = ""
+    choosing: u64 = 0
+    choices: Vec<Row> = []
+    searchBusy: bool = false
+    searchError: str = ""
+    previewBusy: bool = false
+    previewReady: bool = false
+    preview: str = ""
+    previewError: str = ""
+    newEntry: u64 = 0
+}
+
+@derive(std.Json)
+pub struct BrowseMigrationRequest {
+    session: u64
+    ordered: Vec<u64> = []
+    chosen: Vec<u64> = []
+    carryProgress: bool = true
+    carryCategories: bool = true
+    carryTracking: bool = true
+    deleteDownloads: bool = false
+    query: str = ""
+}
+
+pub struct BrowseMigrationState {
+    data: BrowseMigrationData = BrowseMigrationData {}
+    order: Vec<u64> = []
+    chosen: Vec<u64> = []
+    seenReady: Vec<u64> = []
+    carryProgress: bool = true
+    carryCategories: bool = true
+    carryTracking: bool = true
+    deleteDownloads: bool = false
+    query: str = ""
+}
+
+fn BrowseMigrationState.accept(mut b: BrowseMigrationState, move data: BrowseMigrationData) {
+    if data.session == 0 { return }
+    if b.data.session != data.session {
+        b.order = data.ordered.clone()
+        b.chosen = []
+        b.seenReady = []
+        b.carryProgress = true
+        b.carryCategories = true
+        b.carryTracking = true
+        b.deleteDownloads = false
+        b.query = ""
+    }
+    let selected: Vec<u64> = []
+    let ready: Vec<u64> = []
+    for row in data.rows {
+        if !row.ready { continue }
+        ready.push(row.id)
+        if b.chosen.contains(row.id) || (!b.seenReady.contains(row.id) && row.confident) { selected.push(row.id) }
+    }
+    b.chosen = move selected
+    b.seenReady = move ready
+    if b.data.choosing != data.choosing {
+        for row in data.rows { if row.id == data.choosing { b.query = row.title.clone() } }
+    }
+    b.data = move data
+}
+
+fn migration_request(b: BrowseMigrationState) -> BrowseMigrationRequest {
+    BrowseMigrationRequest { session: b.data.session, ordered: b.order.clone(), chosen: b.chosen.clone(),
+        carryProgress: b.carryProgress, carryCategories: b.carryCategories, carryTracking: b.carryTracking,
+        deleteDownloads: b.deleteDownloads, query: b.query.clone() }
+}
+
+fn migration_emit(mut m: Model, action: str, id: u64) {
+    let request = migration_request(m.browse.migration)
+    m.emit(action, id, std.json.encode(request))
+}
+
+fn migration_available(b: BrowseMigrationState) -> u64 {
+    let count = 0u64
+    for id in b.order { if id != b.data.source { count += 1 } }
+    count
+}
+
+fn migration_name(b: BrowseMigrationState, id: u64) -> str {
+    for source in b.data.destinations { if source.id == id { return source.name.clone() } }
+    "Unavailable source"
+}
+
+fn migration_busy(b: BrowseMigrationState) -> bool { b.data.matching || b.data.applying }
+
+fn browse_migration_event(mut m: Model, action: str, id: u64, value: str) {
+    match action {
+        "browse.migration.destinations" => m.push_route("browse-migration-destinations", 0, 0)
+        "browse.migration.options" => m.push_route("browse-migration-options", 0, 0)
+        "browse.migration.option" => {
+            match value {
+                "progress" => m.browse.migration.carryProgress = !m.browse.migration.carryProgress
+                "categories" => m.browse.migration.carryCategories = !m.browse.migration.carryCategories
+                "tracking" => m.browse.migration.carryTracking = !m.browse.migration.carryTracking
+                "downloads" => m.browse.migration.deleteDownloads = !m.browse.migration.deleteDownloads
+                _ => ()
+            }
+        }
+        "browse.migration.dest.add" => {
+            for source in m.browse.migration.data.destinations {
+                if source.id == id && !m.browse.migration.order.contains(id) {
+                    m.browse.migration.order.push(id)
+                    migration_emit(mut m, "browse.migration.order", 0)
+                    return
+                }
+            }
+        }
+        "browse.migration.dest.remove" => {
+            let next: Vec<u64> = []
+            for source in m.browse.migration.order { if source != id { next.push(source) } }
+            m.browse.migration.order = move next
+            migration_emit(mut m, "browse.migration.order", 0)
+        }
+        "browse.migration.dest.up" | "browse.migration.dest.down" => {
+            let count = m.browse.migration.order.len()
+            let found: Option<u64> = for i in 0..count { if m.browse.migration.order[i] == id { break .Some(i) } } else { .None }
+            let .Some(index) = found else { return }
+            let to = if action == "browse.migration.dest.up" { index.saturating_sub(1) } else { std.num.min(count - 1, index + 1) }
+            if to != index {
+                let other = m.browse.migration.order[to]
+                m.browse.migration.order[to] = id
+                m.browse.migration.order[index] = other
+                migration_emit(mut m, "browse.migration.order", 0)
+            }
+        }
+        "browse.migration.match" => {
+            if migration_available(m.browse.migration) == 0 || m.browse.migration.data.entries == 0 { return }
+            m.push_route("browse-migration-review", 0, 0)
+            migration_emit(mut m, action, 0)
+        }
+        "browse.migration.toggle" => {
+            if migration_busy(m.browse.migration) { return }
+            for row in m.browse.migration.data.rows {
+                if row.id == id && row.ready {
+                    if m.browse.migration.chosen.contains(id) {
+                        let next: Vec<u64> = []
+                        for selected in m.browse.migration.chosen { if selected != id { next.push(selected) } }
+                        m.browse.migration.chosen = move next
+                    } else { m.browse.migration.chosen.push(id) }
+                    return
+                }
+            }
+        }
+        "browse.migration.retry" | "browse.migration.retry-all" => {
+            if !migration_busy(m.browse.migration) { migration_emit(mut m, action, id) }
+        }
+        "browse.migration.preview-retry" => {
+            if m.browse.migration.data.single && !m.browse.migration.data.previewBusy {
+                migration_emit(mut m, action, 0)
+            }
+        }
+        "browse.migration.apply" => {
+            // The explicit review is the confirmation boundary. No auto-apply.
+            if !migration_busy(m.browse.migration) && !m.browse.migration.chosen.is_empty() &&
+                (!m.browse.migration.data.single || m.browse.migration.data.previewReady) {
+                migration_emit(mut m, action, 0)
+            }
+        }
+        "browse.migration.choose" => {
+            if migration_busy(m.browse.migration) { return }
+            for row in m.browse.migration.data.rows {
+                if row.id == id && (row.ready || row.status == "no-match" || row.status == "failed") {
+                    m.browse.migration.query = row.title.clone()
+                    m.push_route("browse-migration-choices", id, 0)
+                    migration_emit(mut m, "browse.migration.search", id)
+                    return
+                }
+            }
+        }
+        "browse.migration.text" => m.browse.migration.query = value.clone()
+        "browse.migration.search" | "browse.migration.text.submit" => {
+            migration_emit(mut m, "browse.migration.search", m.route().id)
+        }
+        "browse.migration.pick" => {
+            if m.browse.migration.data.searchBusy { return }
+            for row in m.browse.migration.data.choices {
+                if row.id == id {
+                    let selected = m.route().id
+                    if !m.browse.migration.chosen.contains(selected) { m.browse.migration.chosen.push(selected) }
+                    m.emit(action, id, "${selected}")
+                    m.pop_route()
+                    return
+                }
+            }
+        }
+        "browse.migration.done" => {
+            if migration_busy(m.browse.migration) { return }
+            let destination = m.browse.migration.data.newEntry
+            m.pop_route()
+            if m.route().kind == "browse-migrate-source" || m.route().kind == "browse-migrate-entry" {
+                m.pop_route()
+            }
+            if destination != 0 && m.route().kind == "entry" {
+                m.pop_route()
+                m.push_route("entry", destination, 0)
+            }
+        }
+        _ => ()
+    }
+}
+
+fn migration_switch(m: Model, key: str, title: str, checked: bool, mut v: ui.View<Message>) {
+    browse_control(m, key, "${title} · ${if checked { "On" } else { "Off" }}", "browse.migration.option", 0, key, checked, .Fill, mut v)
+    v.describe_switch(checked)
+}
+
+fn draw_migration_setup(m: Model, mut v: ui.View<Message>) {
+    let b = m.browse.migration
+    if b.data.originID != m.route().id || b.data.single != (m.route().kind == "browse-migrate-entry") {
+        app_header(m, "Migration", "Loading saved entries…", true, mut v)
+        return
+    }
+    app_header(m, if m.route().kind == "browse-migrate-entry" { "Migrate entry" } else { "Migrate source" }, b.data.title, true, mut v)
+    app_scroll("browse-rows", mut v) { mut v =>
+        browse_section(m, "entries", "${b.data.entries} entries in your library", mut v)
+        browse_label(m, "explain", "Find equivalent titles on your selected destination sources. Review before moving anything.", true, mut v)
+        browse_control(m, "destinations", "Search in · ${migration_available(b)} sources", "browse.migration.destinations", 0, "", false, .Fill, mut v)
+        browse_section(m, "carry", "CARRY OVER", mut v)
+        migration_switch(m, "progress", "Reading progress", b.carryProgress, mut v)
+        migration_switch(m, "categories", "Categories", b.carryCategories, mut v)
+        migration_switch(m, "tracking", "Tracking", b.carryTracking, mut v)
+        browse_section(m, "old-entry", "OLD ENTRY", mut v)
+        browse_label(m, "old-note", "The old entry leaves your library. Chapters and history stay on disk unless you explicitly delete downloads.", true, mut v)
+        migration_switch(m, "downloads", "Delete old downloads", b.deleteDownloads, mut v)
+        if !b.data.error.is_empty() { browse_label(m, "error", b.data.error, true, mut v) }
+    }
+    if b.data.entries > 0 && migration_available(b) > 0 {
+        browse_control(m, "find", "Find matches", "browse.migration.match", 0, "", true, .Fill, mut v)
+    } else { browse_label(m, "none", "Select at least one destination.", true, mut v) }
+}
+
+fn draw_migration_destinations(m: Model, mut v: ui.View<Message>) {
+    let b = m.browse.migration
+    app_header(m, "Migration sources", "First strong match wins", true, mut v)
+    app_scroll("browse-rows", mut v) { mut v =>
+        browse_section(m, "priority", "TRIED, IN THIS ORDER", mut v)
+        for index in 0..b.order.len() {
+            let id = b.order[index]
+            v.row("destination-${id}", ui.Box { h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                browse_label(m, "name", "${migration_name(b, id)}${if id == b.data.source { " · Current" } else { "" }}", false, mut v)
+                if index > 0 { browse_control(m, "up", "↑", "browse.migration.dest.up", id, "", false, .Fixed(44.0), mut v); v.describe_label("Move up") }
+                if index + 1 < b.order.len() { browse_control(m, "down", "↓", "browse.migration.dest.down", id, "", false, .Fixed(44.0), mut v); v.describe_label("Move down") }
+                browse_control(m, "remove", "−", "browse.migration.dest.remove", id, "", false, .Fixed(44.0), mut v)
+                v.describe_label("Remove source")
+            }
+        }
+        browse_section(m, "disabled", "NOT TRIED", mut v)
+        for source in b.data.destinations {
+            if !b.order.contains(source.id) {
+                browse_control(m, "add-${source.id}", "Add ${source.name}", "browse.migration.dest.add", source.id, "", false, .Fill, mut v)
+            }
+        }
+        browse_label(m, "saved-note", "This order is remembered for the next migration of this content kind.", true, mut v)
+    }
+}
+
+fn migration_review_height(m: Model) -> f32 {
+    std.f32.max(68.0, 44.0 * m.projection.scale + 20.0)
+}
+
+fn migration_review_pitch(m: Model) -> f32 {
+    let extra = if migration_busy(m.browse.migration) { 0.0 } else {
+        std.f32.max(44.0, 28.0 * m.projection.scale) + 4.0
+    }
+    migration_review_height(m) + extra + 7.0
+}
+
+fn draw_migration_review(m: Model, mut v: ui.View<Message>) {
+    let b = m.browse.migration
+    let status = if b.data.matching { "Searching ${b.data.settled} of ${b.data.entries}" }
+        else if b.data.applying { "Migrating ${b.data.applied} of ${b.data.applyTotal}" }
+        else { "${b.chosen.len()} selected for migration" }
+    app_header(m, "Matches", status, true, mut v)
+    v.col("review-status", ui.Box { pad: ui.Insets.xy(20.0, 0.0), gap: 4.0 }) { mut v =>
+        if !b.data.error.is_empty() { browse_label(m, "error", b.data.error, true, mut v) }
+        if b.data.single {
+            if b.data.previewBusy { browse_label(m, "preview-loading", "Loading chapters…", true, mut v) }
+            if !b.data.preview.is_empty() { browse_label(m, "preview", b.data.preview, true, mut v) }
+            if !b.data.previewError.is_empty() {
+                browse_label(m, "preview-error", b.data.previewError, true, mut v)
+                browse_control(m, "preview-retry", "Try again", "browse.migration.preview-retry", 0, "", false, .Fill, mut v)
+            }
+            if !migration_busy(b) && b.data.newEntry == 0 {
+                browse_control(m, "migration-options", "Carry over options", "browse.migration.options", 0, "", false, .Fill, mut v)
+            }
+        }
+    }
+    let pitch = migration_review_pitch(m)
+    let (first, end) = browse_bounds(m, b.data.rows.len(), pitch, 1)
+    app_scroll("browse-rows", mut v) { mut v =>
+        if first > 0 { v.spacer("before", .Fill, .Fixed(first.to_f32() * pitch - 7.0)) }
+        for index in first..end {
+            let row = b.data.rows[index]
+            v.col("review-${row.id}", ui.Box { h: .Fixed(pitch - 7.0), gap: 4.0 }) { mut v =>
+                v.row("entry", ui.Box { h: .Fixed(migration_review_height(m)), gap: 9.0, align: .Center }) { mut v =>
+                    if row.cover { app_art(m, row.id, 40.0, 56.0, true, mut v) }
+                    v.col("labels", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        browse_label(m, "title", row.title, false, mut v)
+                        browse_label(m, "detail", row.detail, true, mut v)
+                    }
+                    if row.ready && !migration_busy(b) {
+                        browse_control(m, "selected", if b.chosen.contains(row.id) { "✓" } else { "○" }, "browse.migration.toggle", row.id, "", b.chosen.contains(row.id), .Fixed(44.0), mut v)
+                        v.describe_label(if b.chosen.contains(row.id) { "Will migrate" } else { "Will not migrate" })
+                    }
+                }
+                if !migration_busy(b) && (row.ready || row.status == "failed" || row.status == "no-match") {
+                    v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
+                        browse_control(m, "change", "Choose match", "browse.migration.choose", row.id, "", false, .Fill, mut v)
+                        if !row.ready { browse_control(m, "retry", "Retry", "browse.migration.retry", row.id, "", false, .Fill, mut v) }
+                    }
+                }
+            }
+        }
+        if end < b.data.rows.len() { v.spacer("after", .Fill, .Fixed((b.data.rows.len() - end).to_f32() * pitch - 7.0)) }
+    }
+    if !migration_busy(b) {
+        if !b.chosen.is_empty() && (!b.data.single || b.data.previewReady) {
+            browse_control(m, "apply", "Migrate ${b.chosen.len()}", "browse.migration.apply", 0, "", true, .Fill, mut v)
+        }
+        let failed = false
+        for row in b.data.rows { if row.status == "failed" || row.status == "no-match" { failed = true } }
+        if failed { browse_control(m, "retry-all", "Retry unmatched", "browse.migration.retry-all", 0, "", false, .Fill, mut v) }
+        browse_control(m, "done", "Done", "browse.migration.done", 0, "", false, .Fill, mut v)
+    }
+}
+
+fn draw_migration_choices(m: Model, mut v: ui.View<Message>) {
+    let b = m.browse.migration
+    app_header(m, "Choose a match", "Search by title", true, mut v)
+    v.row("search", ui.Box { gap: 6.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        app_text_field(m, "query", b.query, "Search by title", "browse.migration.text", mut v)
+        browse_control(m, "submit", "Search", "browse.migration.search", m.route().id, "", false, .Fixed(78.0), mut v)
+    }
+    browse_control(m, "sources", "Destination sources", "browse.migration.destinations", 0, "", false, .Fill, mut v)
+    app_scroll("browse-rows", mut v) { mut v =>
+        if b.data.searchBusy { browse_label(m, "loading", "Searching sources…", true, mut v) }
+        else if b.data.choices.is_empty() { browse_label(m, "empty", "No matches. Try a shorter title or different sources.", true, mut v) }
+        if !b.data.searchError.is_empty() { browse_label(m, "error", b.data.searchError, true, mut v) }
+        for row in b.data.choices {
+            v.row("candidate-${row.id}", ui.Box { h: .Fixed(76.0), gap: 10.0, align: .Center }) { mut v =>
+                if row.cover { app_art(m, row.id, 44.0, 62.0, true, mut v) }
+                v.col("labels", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    browse_label(m, "title", row.title, false, mut v)
+                    browse_label(m, "source", row.subtitle, true, mut v)
+                }
+                app_symbol(m,"select", "chevron.right", 14.0, 12.0, 1u8, .StyleInk,mut v)
+                v.decorative()
+            }
+            v.on_click(.App("browse.migration.pick", row.id, ""))
+            v.describe_label("${row.title}, ${row.subtitle}")
+        }
+    }
+}
+
+fn draw_browse_migration(m: Model, mut v: ui.View<Message>) {
+    match m.route().kind {
+        "browse-migrate-source" | "browse-migrate-entry" => draw_migration_setup(m, mut v)
+        "browse-migration-destinations" => draw_migration_destinations(m, mut v)
+        "browse-migration-review" => draw_migration_review(m, mut v)
+        "browse-migration-options" => {
+            let b = m.browse.migration
+            app_header(m, "Migration options", "Choose what to carry over", true, mut v)
+            app_scroll("browse-rows", mut v) { mut v =>
+                migration_switch(m, "progress", "Reading progress", b.carryProgress, mut v)
+                migration_switch(m, "categories", "Categories", b.carryCategories, mut v)
+                migration_switch(m, "tracking", "Tracking", b.carryTracking, mut v)
+                browse_label(m, "warning", "Deleting old downloads cannot be undone.", true, mut v)
+                migration_switch(m, "downloads", "Delete old downloads", b.deleteDownloads, mut v)
+            }
+        }
+        "browse-migration-choices" => draw_migration_choices(m, mut v)
+        _ => ()
+    }
+}
+
+fn observe_browse_migration(mut m: Model, mut _scene: ui.Scene<Message>) {
+    if m.route().kind == "browse-migration-review" {
+        let rows = m.browse.migration.data.rows
+        let (first, end) = browse_bounds(m, rows.len(), migration_review_pitch(m), 1)
+        for i in first..end { if rows[i].cover { m.want_art(rows[i].id) } }
+    } else if m.route().kind == "browse-migration-choices" {
+        for row in m.browse.migration.data.choices { if row.cover { m.want_art(row.id) } }
+    }
+}

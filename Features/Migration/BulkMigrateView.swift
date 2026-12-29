@@ -10,7 +10,8 @@
 // alone for a while instead of being asked again by every remaining entry.
 
 import SwiftData
-import SwiftUI
+import Foundation
+import Observation
 
 // MARK: - Model
 
@@ -181,7 +182,9 @@ final class BulkMigrationModel {
         options: MigrationOptions,
         sourceManager: SourceManager,
         libraryManager: LibraryManager,
-        context: ModelContext
+        context: ModelContext,
+        prepared: [PersistentIdentifier: (details: SourceEntry, chapters: [SourceChapter])] = [:],
+        onMigrated: ((Entry) -> Void)? = nil
     ) async {
         guard !isApplying else { return }
         isApplying = true
@@ -207,12 +210,15 @@ final class BulkMigrationModel {
                 continue
             }
             do {
-                let loaded = try await MigrationSearch.load(candidate, from: source)
+                let loaded: (details: SourceEntry, chapters: [SourceChapter])
+                if let cached = prepared[id] { loaded = cached }
+                else { loaded = try await MigrationSearch.load(candidate, from: source) }
                 let result = EntryMigrator.migrate(
                     rows[index].entry, to: loaded.details, chapters: loaded.chapters,
                     options: options, context: context, libraryManager: libraryManager)
                 rows[index].state = .done(result.outcome)
                 rows[index].include = false
+                onMigrated?(result.entry)
             } catch is CancellationError {
                 rows[index].state = .matched
                 break
@@ -228,343 +234,363 @@ final class BulkMigrationModel {
     }
 }
 
-// MARK: - Step 1: what and where
+// MARK: - Apple service adapter for Blood migration routes
 
-/// Migrate every library entry that came from one source.
-struct MigrateSourceSheet: View {
-    @Environment(\.appDismiss) private var dismiss
-    @Environment(SourceManager.self) private var sourceManager
+struct BrowseMigrationWireRow: Encodable {
+    let id: UInt64
+    let title: String
+    let detail: String
+    let status: String
+    var ready = false
+    var confident = false
+    var cover = false
+}
 
-    let sourceKey: String
-    /// Called when the user is done. The presenter closes the sheet.
-    let onFinished: () -> Void
+struct BrowseMigrationWireData: Encodable {
+    let session: UInt64
+    var title = ""
+    var originID: UInt64 = 0
+    var single = false
+    var source: UInt64 = 0
+    var entries = 0
+    var destinations: [BrowseWireSource] = []
+    var ordered: [UInt64] = []
+    var rows: [BrowseMigrationWireRow] = []
+    var matching = false
+    var applying = false
+    var settled = 0
+    var applied = 0
+    var applyTotal = 0
+    var error = ""
+    var choosing: UInt64 = 0
+    var choices: [BrowseWireRow] = []
+    var searchBusy = false
+    var searchError = ""
+    var previewBusy = false
+    var previewReady = false
+    var preview = ""
+    var previewError = ""
+    var newEntry: UInt64 = 0
+}
 
-    @Query private var entries: [Entry]
+struct BrowseMigrationWireRequest: Decodable {
+    let session: UInt64
+    var ordered: [UInt64]
+    let chosen: [UInt64]
+    let carryProgress: Bool
+    let carryCategories: Bool
+    let carryTracking: Bool
+    let deleteDownloads: Bool
+    let query: String
 
-    @State private var options = MigrationOptions()
-    @State private var showSources = false
-    @State private var isReviewing = false
-
-    init(sourceKey: String, onFinished: @escaping () -> Void) {
-        self.sourceKey = sourceKey
-        self.onFinished = onFinished
-        _entries = Query(
-            filter: #Predicate<Entry> { $0.inLibrary && $0.sourceKey == sourceKey },
-            sort: [SortDescriptor(\Entry.title)])
-    }
-
-    private var source: (any CatalogSource)? { sourceManager.source(forKey: sourceKey) }
-    private var destinations: [any CatalogSource] {
-        MigrationSources.destinations(for: kind, in: sourceManager, excluding: sourceKey)
-    }
-    /// One kind per source; the registry only holds one anyway.
-    private var kind: ContentKind { entries.first?.kind ?? source?.kind ?? .novel }
-
-    var body: some View {
-        AppNavigationStack {
-            AppForm {
-                Section {
-                    HStack(spacing: 12) {
-                        if let source { SourceIconView(source: source, size: 40) }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source?.name ?? sourceKey)
-                                .font(Typography.headline)
-                                .lineLimit(1)
-                            Text("\(entries.count) \(entries.count == 1 ? "entry" : "entries") in your library")
-                                .font(Typography.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                Section {
-                    Button { showSources = true } label: {
-                        HStack {
-                            Text("Search in").foregroundStyle(.primary)
-                            Spacer()
-                            Text(destinationSummary).foregroundStyle(.secondary)
-                            AppIcon(systemName: "chevron.right", size: 13, relativeTo: .footnote)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                } header: {
-                    SettingsSectionHeader(
-                        title: "Destinations",
-                        info: "Each entry takes the first source here with a strong title match."
-                    )
-                }
-
-                MigrationOptionsSection(options: $options)
-                MigrationCleanupSection(options: $options)
-            }
-            .appNavigationTitle("Migrate source")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) { footerBar }
-            .appToolbar {
-                AppToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-            .appSheet(isPresented: $showSources) {
-                AppNavigationStack { MigrationSourcesView(kind: kind, current: sourceKey) }
-                    .appPresentationDetents([.medium, .large])
-            }
-            .appNavigationDestination(isPresented: $isReviewing) {
-                BulkMigrateReviewView(
-                    entries: entries, kind: kind, sourceKey: sourceKey, options: options,
-                    onFinished: onFinished)
-            }
-        }
-    }
-
-    private var destinationSummary: String {
-        switch destinations.count {
-        case 0: "None"
-        case 1: destinations[0].name
-        default: "\(destinations[0].name) + \(destinations.count - 1)"
-        }
-    }
-
-    private var footerBar: some View {
-        VStack(spacing: 6) {
-            Button("Find matches") { isReviewing = true }
-                .primaryActionStyle()
-                .disabled(entries.isEmpty || destinations.isEmpty)
-        }
-        .frame(maxWidth: .infinity)
-        .padding()
-        .background(.bar)
+    var options: MigrationOptions {
+        MigrationOptions(carryProgress: carryProgress, carryCategories: carryCategories,
+            carryTracking: carryTracking, deleteOldDownloads: deleteDownloads)
     }
 }
 
-// MARK: - Step 2: review and run
-
-struct BulkMigrateReviewView: View {
-    @Environment(SourceManager.self) private var sourceManager
-    @Environment(LibraryManager.self) private var libraryManager
-    @Environment(\.modelContext) private var modelContext
-
-    let kind: ContentKind
-    let sourceKey: String
-    let options: MigrationOptions
-    let onFinished: () -> Void
-
-    @State private var model: BulkMigrationModel
-    @State private var changing: Entry?
-
-    init(entries: [Entry], kind: ContentKind, sourceKey: String, options: MigrationOptions, onFinished: @escaping () -> Void) {
-        self.kind = kind
-        self.sourceKey = sourceKey
-        self.options = options
-        self.onFinished = onFinished
-        _model = State(initialValue: BulkMigrationModel(entries: entries))
-    }
-
-    private var destinations: [any CatalogSource] {
-        MigrationSources.destinations(for: kind, in: sourceManager, excluding: sourceKey)
-    }
-
-    private var isBusy: Bool { model.isMatching || model.isApplying }
-
-    /// The title only claims "Migrated" once the run is over and nothing is left
-    /// ticked; mid-run it would be a half-truth that keeps changing.
-    private var title: String {
-        if model.doneCount > 0 && model.selectedCount == 0 && !isBusy {
-            return "Migrated \(model.doneCount)"
-        }
-        return "Matches"
-    }
-
-    var body: some View {
-        List {
-            Section {
-                header
-            }
-            ForEach(model.rows) { row in
-                reviewRow(row)
-            }
-        }
-        .listStyle(.plain)
-        .appNavigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) { footer }
-        .appSheet(item: $changing) { entry in
-            AppNavigationStack {
-                MigrationCandidatePicker(entry: entry) { candidate in
-                    model.choose(candidate, for: entry.persistentModelID)
-                    changing = nil
-                }
-                .appToolbar { AppToolbarItem(placement: .cancellationAction) { Button("Cancel") { changing = nil } } }
-            }
-        }
-        .task {
-            guard !model.didMatch else { return }
-            await model.match(sources: destinations)
-        }
-    }
-
-    // MARK: Header
-
-    @ViewBuilder private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if model.isMatching {
-                Text("Searching \(min(model.settledCount + 1, model.totalCount)) of \(model.totalCount)")
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
-                ProgressView(value: model.searchProgress)
-            } else if model.isApplying {
-                Text("Migrating \(min(model.applyDone + 1, model.applyTotal)) of \(model.applyTotal)")
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
-                ProgressView(
-                    value: Double(model.applyDone),
-                    total: Double(max(1, model.applyTotal)))
+extension BloodBrowseBridge {
+    func startMigration(kind: String, id: UInt64) {
+        // Never abandon a write that the user already confirmed to start a
+        // second migration. Match/preview requests are safe to cancel.
+        if migrationModel?.isApplying == true { publishMigration(); return }
+        resetMigrationTasks()
+        migrationEpoch &+= 1
+        migrationOrigin = (kind, id)
+        migrationNewEntry = 0
+        let entries: [Entry]
+        if kind == "browse-migrate-entry" {
+            if let entry = host.storedBook(id), entry.inLibrary {
+                entries = [entry]
+                migrationKey = entry.sourceKey
+                migrationKind = entry.kind
             } else {
-                Text(summaryLine)
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
+                entries = []
+                migrationKey = ""
             }
-
-            if !model.failedSources.isEmpty && !model.isMatching {
-                Text("\(model.failedSources.joined(separator: ", ")) did not answer. Retry once they are back.")
-                    .font(Typography.small)
-                    .foregroundStyle(AppTheme.warning)
-            }
+        } else if let source = source(id: id) {
+            migrationKey = source.key
+            migrationKind = source.kind
+            entries = libraryEntries().filter { $0.sourceKey == source.key }
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        } else {
+            entries = []
+            migrationKey = ""
         }
-        .padding(.vertical, 4)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        migrationModel = BulkMigrationModel(entries: entries)
+        watchMigration(epoch: migrationEpoch)
     }
 
-    private var summaryLine: String {
-        let matched = model.matchedCount
-        if matched == 0 && model.noMatchCount == 0 { return "Nothing to match." }
-        var parts = ["\(matched) of \(model.totalCount) matched"]
-        if model.noMatchCount > 0 { parts.append("\(model.noMatchCount) with no match") }
-        return parts.joined(separator: " · ")
+    func clearMigrationIfIdle() {
+        guard migrationModel?.isApplying != true else { return }
+        resetMigrationTasks()
+        migrationEpoch &+= 1
+        migrationOrigin = nil
+        migrationModel = nil
     }
 
-    // MARK: Footer
+    private func resetMigrationTasks() {
+        migrationTask?.cancel()
+        migrationTask = nil
+        migrationSearchTask?.cancel()
+        migrationSearchTask = nil
+        migrationSearchEpoch &+= 1
+        migrationChoiceFor = 0
+        migrationChoices = [:]
+        migrationChoiceOrder = []
+        migrationSearchBusy = false
+        migrationSearchError = ""
+        migrationLastSearch = nil
+        migrationNeedsSearch = false
+        clearPreview()
+    }
 
-    @ViewBuilder private var footer: some View {
-        let notMatched = model.failedCount + model.noMatchCount
-        VStack(spacing: 6) {
-            if isBusy {
-                Button(model.isApplying ? "Migrating…" : "Searching…") {}
-                    .primaryActionStyle()
-                    .disabled(true)
-            } else if model.selectedCount > 0 {
-                Button("Migrate \(model.selectedCount)", action: apply).primaryActionStyle()
-                if notMatched > 0 {
-                    Button("Retry \(notMatched) not matched") {
-                        Task { await model.retryFailed(sources: destinations) }
-                    }
-                    .font(Typography.caption)
+    private func watchMigration(epoch: UInt64) {
+        guard migrationEpoch == epoch, migrationModel != nil else { return }
+        withObservationTracking { publishMigration() } onChange: { [weak self] in
+            Task { @MainActor in self?.watchMigration(epoch: epoch) }
+        }
+    }
+
+    private var singleMigration: Bool { migrationOrigin?.0 == "browse-migrate-entry" }
+
+    private func validatedOrder(_ ids: [UInt64]) -> [any CatalogSource] {
+        var keys = Set<String>()
+        return ids.compactMap { id in
+            guard let source = source(id: id), source.kind == migrationKind,
+                  keys.insert(source.key).inserted else { return nil }
+            return source
+        }
+    }
+
+    private func destinations(for request: BrowseMigrationWireRequest) -> [any CatalogSource] {
+        validatedOrder(request.ordered).filter { $0.key != migrationKey }
+    }
+
+    func handleMigration(_ command: BloodCommand) {
+        guard let model = migrationModel else { return }
+        if command.action == "browse.migration.pick" {
+            guard !model.isMatching, !model.isApplying,
+                  let oldID = UInt64(command.value), oldID == migrationChoiceFor,
+                  let candidate = migrationChoices[command.id],
+                  let row = model.rows.first(where: { bookID($0.entry) == oldID }) else { return }
+            model.choose(candidate, for: row.id)
+            migrationChoiceFor = 0
+            migrationChoices = [:]
+            migrationChoiceOrder = []
+            migrationLastSearch = nil
+            migrationNeedsSearch = false
+            if singleMigration { previewSingle() }
+            publishMigration()
+            return
+        }
+        guard let request: BrowseMigrationWireRequest = decode(command.value), request.session == migrationEpoch else { return }
+        switch command.action {
+        case "browse.migration.order":
+            MigrationSources.save(validatedOrder(request.ordered).map(\.key), for: migrationKind)
+            if migrationChoiceFor != 0, var last = migrationLastSearch {
+                last.ordered = request.ordered
+                migrationLastSearch = last
+                migrationNeedsSearch = true
+            }
+        case "browse.migration.search":
+            findCandidates(for: command.id, request: request)
+        case "browse.migration.preview-retry":
+            if singleMigration { previewSingle() }
+        case "browse.migration.match", "browse.migration.retry", "browse.migration.retry-all", "browse.migration.apply":
+            guard migrationTask == nil, !model.isApplying, !model.isMatching else { return }
+            let sources = destinations(for: request)
+            let action = command.action
+            let rowID = model.rows.first(where: { bookID($0.entry) == command.id })?.id
+            let epoch = migrationEpoch
+
+            var prepared: [PersistentIdentifier: (details: SourceEntry, chapters: [SourceChapter])] = [:]
+            if action == "browse.migration.apply" {
+                let chosen = Set(request.chosen)
+                guard !chosen.isEmpty else { return }
+                if singleMigration {
+                    guard let row = model.rows.first, let candidate = row.candidate,
+                          let cached = migrationPrepared, cached.candidateID == candidate.id,
+                          chosen.contains(bookID(row.entry)) else { return }
+                    prepared[row.id] = (cached.details, cached.chapters)
                 }
-            } else if notMatched > 0 {
-                Button("Retry \(notMatched) not matched") {
-                    Task { await model.retryFailed(sources: destinations) }
+                for row in model.rows {
+                    model.setInclude(chosen.contains(bookID(row.entry)), for: row.id)
                 }
-                .primaryActionStyle()
-                Button("Done", action: onFinished).font(Typography.caption)
-            } else if model.doneCount > 0 {
-                Button("Done", action: onFinished).primaryActionStyle()
+                guard model.selectedCount > 0 else { return }
             } else {
-                Button("Nothing selected") {}
-                    .primaryActionStyle()
-                    .disabled(true)
+                clearPreview()
+            }
+
+            migrationTask = Task { [weak self, model] in
+                guard let self, migrationEpoch == epoch else { return }
+                switch action {
+                case "browse.migration.match":
+                    await model.match(sources: sources)
+                case "browse.migration.retry":
+                    if let rowID { await model.retry(rowID, sources: sources) }
+                case "browse.migration.retry-all":
+                    await model.retryFailed(sources: sources)
+                case "browse.migration.apply":
+                    await model.apply(options: request.options, sourceManager: host.sourceManager,
+                        libraryManager: host.libraryManager, context: host.modelContext, prepared: prepared) { [weak self] new in
+                            guard let self, migrationEpoch == epoch, singleMigration else { return }
+                            migrationNewEntry = bookID(new)
+                        }
+                default:
+                    break
+                }
+                guard migrationEpoch == epoch else { return }
+                migrationTask = nil
+                if action == "browse.migration.apply" {
+                    host.refresh()
+                } else if singleMigration {
+                    previewSingle()
+                }
+                publishMigration()
+            }
+        default:
+            break
+        }
+    }
+
+    func resumeMigrationChoiceSearch() {
+        guard migrationNeedsSearch, migrationChoiceFor != 0, let request = migrationLastSearch else { return }
+        migrationNeedsSearch = false
+        findCandidates(for: migrationChoiceFor, request: request)
+    }
+
+    private func findCandidates(for id: UInt64, request: BrowseMigrationWireRequest) {
+        guard let row = migrationModel?.rows.first(where: { bookID($0.entry) == id }) else { return }
+        migrationSearchTask?.cancel()
+        migrationSearchEpoch &+= 1
+        let epoch = migrationSearchEpoch
+        let session = migrationEpoch
+        let sources = destinations(for: request)
+        let titles = MigrationSearch.titles(for: row.entry)
+        let own = "\(row.entry.sourceKey)::\(row.entry.url)"
+        let term = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        migrationChoiceFor = id
+        migrationLastSearch = request
+        migrationNeedsSearch = false
+        migrationChoices = [:]
+        migrationChoiceOrder = []
+        migrationSearchBusy = true
+        migrationSearchError = ""
+        publishMigration()
+        migrationSearchTask = Task { [weak self] in
+            let result = await MigrationSearch.candidates(titles: titles, sources: sources,
+                query: term.isEmpty ? nil : term, excluding: own)
+            guard let self, !Task.isCancelled, migrationEpoch == session, migrationSearchEpoch == epoch else { return }
+            var seen = Set<UInt64>()
+            let saved = libraryIdentityMap()
+            for hit in result.hits {
+                let handle = bookID(hit.entry, saved: saved[hit.entry.id])
+                guard seen.insert(handle).inserted else { continue }
+                migrationChoices[handle] = hit
+                migrationChoiceOrder.append(handle)
+            }
+            migrationSearchBusy = false
+            migrationSearchError = result.failed.isEmpty ? "" : "\(result.failed.joined(separator: ", ")) did not answer."
+            publishMigration()
+        }
+    }
+
+    private func clearPreview() {
+        migrationPreviewTask?.cancel()
+        migrationPreviewTask = nil
+        migrationPrepared = nil
+        migrationPreviewBusy = false
+        migrationPreviewError = ""
+    }
+
+    private func previewSingle() {
+        clearPreview()
+        guard let row = migrationModel?.rows.first, row.isReady, let candidate = row.candidate,
+              let source = host.sourceManager.source(forKey: candidate.entry.sourceKey) else { publishMigration(); return }
+        let epoch = migrationEpoch
+        migrationPreviewBusy = true
+        publishMigration()
+        migrationPreviewTask = Task { [weak self] in
+            do {
+                let loaded = try await MigrationSearch.load(candidate, from: source)
+                try Task.checkCancellation()
+                guard let self, migrationEpoch == epoch, migrationModel?.rows.first?.candidate?.id == candidate.id else { return }
+                migrationPrepared = (candidate.id, loaded.details, loaded.chapters)
+                migrationPreviewBusy = false
+                publishMigration()
+            } catch {
+                guard let self, !Task.isCancelled, migrationEpoch == epoch else { return }
+                migrationPreviewError = error.localizedDescription
+                migrationPreviewBusy = false
+                publishMigration()
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding()
-        .background(.bar)
     }
 
-    private func apply() {
-        Task {
-            await model.apply(
-                options: options, sourceManager: sourceManager,
-                libraryManager: libraryManager, context: modelContext)
-        }
-    }
-
-    // MARK: Rows
-
-    private func reviewRow(_ row: BulkMigrationModel.Row) -> some View {
-        HStack(spacing: 12) {
-            EntryCoverView(url: row.entry.displayThumbnailURL).frame(width: 40)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.entry.displayTitle).font(Typography.headline).lineLimit(1)
-                detail(row)
+    func publishMigration() {
+        guard let model = migrationModel, let origin = migrationOrigin else { return }
+        let ordered = MigrationSources.ordered(for: migrationKind, in: host.sourceManager)
+        // Keep saved sources that aren't discoverable so the user can remove
+        // or reorder them, just as the prior preference editor did.
+        var seen = Set<String>()
+        let sourceList = (host.sourceManager.sources(of: migrationKind) + ordered)
+            .filter { $0.kind == migrationKind && seen.insert($0.key).inserted }
+        let rows = model.rows.map { row -> BrowseMigrationWireRow in
+            let detail: String
+            let status: String
+            switch row.state {
+            case .waiting, .searching:
+                detail = "Searching…"; status = "searching"
+            case .matched, .migrating:
+                if let candidate = row.candidate {
+                    detail = "\(candidate.entry.title) · \(candidate.sourceName)"
+                        + (candidate.isConfident ? "" : " · Review match")
+                } else { detail = "No match." }
+                status = row.isReady ? "matched" : "migrating"
+            case .noMatch:
+                detail = row.failedSources.isEmpty ? "No match. Choose another title."
+                    : "No match · \(row.failedSources.joined(separator: ", ")) did not answer"
+                status = "no-match"
+            case .failed(let error):
+                detail = error; status = "failed"
+            case .done(let outcome):
+                detail = outcome.oldWithState == 0 ? "Migrated" : "Migrated · \(outcome.carried) of \(outcome.oldWithState) carried"
+                status = "done"
             }
-            Spacer(minLength: 8)
-            trailing(row)
+            return BrowseMigrationWireRow(id: bookID(row.entry), title: row.entry.displayTitle, detail: detail,
+                status: status, ready: row.isReady, confident: row.candidate?.isConfident == true,
+                cover: row.entry.displayThumbnailURL != nil)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { tap(row) }
-    }
-
-    @ViewBuilder private func detail(_ row: BulkMigrationModel.Row) -> some View {
-        switch row.state {
-        case .waiting, .searching:
-            Text("Searching…").font(Typography.caption).foregroundStyle(.secondary)
-        case .noMatch:
-            Text(noMatchLine(row)).font(Typography.caption).foregroundStyle(AppTheme.warning).lineLimit(2)
-        case .matched, .migrating:
-            if let candidate = row.candidate {
-                Text("\(candidate.entry.title) · \(candidate.sourceName)")
-                    .font(Typography.caption)
-                    .foregroundStyle(candidate.isConfident ? Color.secondary : AppTheme.warning)
-                    .lineLimit(1)
+        let choices = migrationChoiceOrder.compactMap { id -> BrowseWireRow? in
+            guard let hit = migrationChoices[id] else { return nil }
+            return BrowseWireRow(id: id, title: hit.entry.title,
+                subtitle: "\(hit.sourceName) · \(hit.score >= 1 ? "Exact" : hit.isConfident ? "Close" : "Review match")",
+                cover: hit.entry.thumbnailURL != nil)
+        }
+        var preview = ""
+        if let prepared = migrationPrepared, let old = model.rows.first?.entry {
+            let carry = MigrationSearch.previewCarry(from: old, into: prepared.chapters, title: prepared.details.title)
+            preview = "\(prepared.chapters.count) chapters. "
+            if carry.oldWithState == 0 { preview += "Nothing read yet, so only the entry moves." }
+            else {
+                preview += "\(carry.carried) of \(carry.oldWithState) read or bookmarked chapters carry over."
+                if carry.missed > 0 { preview += " \(carry.missed) have no match." }
             }
-        case .done(let outcome):
-            Text(outcome.oldWithState == 0
-                ? "Migrated"
-                : "Migrated · \(outcome.carried) of \(outcome.oldWithState) carried")
-                .font(Typography.caption)
-                .foregroundStyle(.secondary)
-        case .failed(let message):
-            Text(message).font(Typography.caption).foregroundStyle(AppTheme.warning).lineLimit(2)
         }
-    }
-
-    private func noMatchLine(_ row: BulkMigrationModel.Row) -> String {
-        guard !row.failedSources.isEmpty else { return "No match. Tap to search." }
-        return "No match · \(row.failedSources.joined(separator: ", ")) did not answer"
-    }
-
-    @ViewBuilder private func trailing(_ row: BulkMigrationModel.Row) -> some View {
-        switch row.state {
-        case .waiting, .searching, .migrating:
-            ProgressView().controlSize(.small)
-        case .done:
-            AppIcon(systemName: "checkmark", size: 17, relativeTo: .body).foregroundStyle(.secondary)
-        case .noMatch, .failed:
-            Button {
-                Task { await model.retry(row.id, sources: destinations) }
-            } label: {
-                AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body).foregroundStyle(.secondary)
-            }
-            .buttonStyle(AppPlainButtonStyle())
-            .accessibilityLabel("Search again")
-        case .matched:
-            Button {
-                model.setInclude(!row.include, for: row.id)
-            } label: {
-                Image(systemName: row.include ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(row.include ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                    .font(.title3)
-            }
-            .buttonStyle(AppPlainButtonStyle())
-            .accessibilityLabel(row.include ? "Will migrate" : "Will not migrate")
-        }
-    }
-
-    private func tap(_ row: BulkMigrationModel.Row) {
-        switch row.state {
-        case .waiting, .searching, .migrating, .done: return
-        case .matched, .noMatch, .failed: changing = row.entry
-        }
+        let title = singleMigration ? model.rows.first?.entry.displayTitle ?? "Entry unavailable"
+            : host.sourceManager.source(forKey: migrationKey)?.name ?? "Source unavailable"
+        host.send("browse.migration", BrowseWireData(part: "migration", migration: BrowseMigrationWireData(
+            session: migrationEpoch, title: title, originID: origin.1, single: singleMigration,
+            source: migrationKey.isEmpty ? 0 : sourceID(migrationKey),
+            entries: model.totalCount, destinations: sourceList.map { wireSource($0) },
+            ordered: ordered.map { sourceID($0.key) }, rows: rows,
+            matching: model.isMatching, applying: model.isApplying, settled: model.settledCount,
+            applied: model.applyDone, applyTotal: model.applyTotal,
+            error: model.failedSources.isEmpty ? "" : "\(model.failedSources.joined(separator: ", ")) did not answer.",
+            choosing: migrationChoiceFor, choices: choices, searchBusy: migrationSearchBusy,
+            searchError: migrationSearchError, previewBusy: migrationPreviewBusy,
+            previewReady: migrationPrepared != nil, preview: preview, previewError: migrationPreviewError,
+            newEntry: migrationNewEntry)))
     }
 }

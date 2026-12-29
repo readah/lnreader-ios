@@ -1,0 +1,251 @@
+namespace lnreader.productui
+
+/// A route carries opaque service identifiers, never storage indexes or URL guesses.
+/// The root always keeps one history per tab; the Swift platform host cannot select
+/// a UI by projecting a list of controls.
+@derive(std.Json, Eq)
+pub struct Route {
+    kind: str = "library"
+    id: u64 = 0
+    aux: u64 = 0
+}
+
+@derive(std.Json)
+pub struct NavigationIntent {kind:str,id:u64=0,aux:u64=0,token:str=""}
+
+@derive(std.Json, Eq)
+pub struct Command {
+    action: str
+    id: u64 = 0
+    value: str = ""
+}
+
+pub struct AppState {
+    roots: Vec<Vec<Route>> = []
+    tab: u64 = 0
+    active: bool = false
+    standalone: bool = false
+    minimal: bool = false
+    armed: bool = false
+    commands: Vec<Command> = []
+    wanted: Vec<u64> = []
+    icons: Vec<AppIconAsset> = []
+    errors: Map<str,str> = []
+}
+
+@derive(std.Json)
+pub struct DomainError {topic:str,message:str}
+
+@derive(std.Json)
+pub struct AppIconAsset { symbol:str, id:u64 }
+
+@derive(std.Json)
+pub struct AppConfiguration {
+    dark: bool = true
+    scale: f32 = 1.0
+    minimal: bool = false
+    icons: Vec<AppIconAsset> = []
+}
+
+fn root_names() -> [str; 5] { ["library", "updates", "history", "browse", "more"] }
+
+fn root_index(kind: str) -> u64 {
+    let names = root_names()
+    for i in 0..5 { if names[i] == kind { return i } }
+    5
+}
+
+fn domain(kind: str) -> str {
+    if kind == "updates" || kind == "history" || std.text.starts_with(kind, "library") ||
+      std.text.starts_with(kind, "minimal-") { return "library" }
+    if std.text.starts_with(kind, "browse") || std.text.starts_with(kind, "catalog") ||
+      kind == "source" || std.text.starts_with(kind, "global-") { return "browse" }
+    if std.text.starts_with(kind, "entry") { return "entry" }
+    if std.text.starts_with(kind, "reader") { return "reader" }
+    if std.text.starts_with(kind, "more") { return "more" }
+    ""
+}
+
+pub fn Model.route(m: Model) -> Route {
+    if m.app.roots.is_empty() { return Route {} }
+    let stack = m.app.roots[m.app.tab]
+    stack[stack.len()-1].clone()
+}
+
+pub fn Model.emit(mut m: Model, action: str, id: u64, value: str) {
+    if action.is_empty() || action.len() > 128 || value.len() > 4*1024*1024 || m.app.commands.len() >= 256 { return }
+    m.app.commands.push(Command { action:action.clone(), id, value:value.clone() })
+}
+
+pub fn Model.want_art(mut m: Model, id: u64) {
+    if id != 0 && !m.app.wanted.contains(id) && m.app.wanted.len() < 256 { m.app.wanted.push(id) }
+}
+
+fn route_changed(mut m: Model) {
+    let r = m.route()
+    // A confirmation is scoped to the exact displayed route, never carried
+    // into another tab or reused after Back.
+    m.more.confirm=""
+    m.more.target=0
+    m.more.confirmValue=""
+    m.emit("shell.route", r.id, std.json.encode(r))
+    let d = domain(r.kind)
+    if !d.is_empty() {
+        m.emit("${d}.route", r.id, r.kind)
+        if r.kind == "reader" { m.emit("reader.open", r.id, "${r.aux}") }
+        if r.kind == "entry" { m.emit("entry.open", r.id, "") }
+    }
+}
+
+pub fn Model.start_route(mut m: Model, move route: Route) -> bool {
+    if domain(route.kind).is_empty() { return false }
+    if m.app.active { return false }
+    let names = root_names()
+    for name in names { m.app.roots.push([Route { kind: name.clone() }]) }
+    let idx = root_index(route.kind)
+    m.app.active = true
+    m.app.standalone = idx == 5 && route.kind != "more-onboarding"
+    if idx < 5 { m.app.tab = idx }
+    else {
+        m.app.roots[0].push(move route)
+    }
+    route_changed(mut m)
+    true
+}
+
+pub fn Model.select_root(mut m: Model, kind: str) {
+    let i = root_index(kind)
+    if i >= 5 || m.app.standalone || !m.app.active || (m.app.minimal && i>2) { return }
+    if i == m.app.tab {
+        let stack = m.app.roots[i]
+        if stack.len() > 1 { m.app.roots[i] = [Route {kind:kind.clone()}] }
+        else { m.emit("${kind}.reselect", 0, "") }
+    }
+    m.app.tab = i
+    m.emit("shell.remember", 0, kind)
+    route_changed(mut m)
+}
+
+pub fn Model.push_route(mut m: Model, kind: str, id:u64, aux:u64) {
+    if domain(kind).is_empty() || !m.app.active || m.app.roots[m.app.tab].len() >= 32 { return }
+    let r = Route { kind:kind.clone(),id,aux }
+    if m.route() == r { return }
+    m.app.roots[m.app.tab].push(move r)
+    route_changed(mut m)
+}
+
+pub fn Model.pop_route(mut m: Model) {
+    if !m.app.active || m.app.roots[m.app.tab].len() <= 1 { return }
+    let _ = m.app.roots[m.app.tab].pop() catch {std.NotFound{..}=>return}
+    route_changed(mut m)
+}
+
+pub fn Model.configure_minimal(mut m:Model,active:bool){
+    m.app.minimal=active
+    if active && !m.app.standalone && m.app.tab>2 {m.select_root("library")}
+}
+
+pub fn Model.set_minimal(mut m:Model,active:bool){
+    m.configure_minimal(active)
+    m.emit("shell.minimal",0,if active{"1"}else{"0"})
+}
+
+fn app_event(mut m: Model, action: str, id: u64, value: str) {
+    if action == "shell.retry-data" {
+        m.emit("shell.retry-data",0,value);return
+    }
+    if action == "shell.minimal" { m.set_minimal(value=="1");return }
+    if action == "shell.back" { m.pop_route(); return }
+    if action == "shell.tab" { m.select_root(value); return }
+    if std.text.starts_with(action,"platform.") { m.emit(action,id,value); return }
+    if std.text.starts_with(action,"library.") { library_event(mut m,action,id,value); return }
+    if std.text.starts_with(action,"browse.") { browse_event(mut m,action,id,value); return }
+    if std.text.starts_with(action,"entry.") { entry_event(mut m,action,id,value); return }
+    if std.text.starts_with(action,"reader.") { reader_event(mut m,action,id,value); return }
+    if std.text.starts_with(action,"more.") { more_event(mut m,action,id,value); return }
+}
+
+/// A stable dock; only its marker travels. The active route remains canonical
+/// Blood state and reselects without regenerating the platform surface.
+fn draw_app_dock(m: Model,mut v:ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let bar = v.style(ui.Style {bg:.Some(ui.Color.from_rgb(if m.projection.dark {0x131814u32} else {0xfaf7edu32},1.0))})
+    let marker = v.style(ui.Style {bg:.Some(t.accent),radius:1.0,animate:true})
+    let hit = v.style(ui.Style {pressed_opacity:.Some(0.76)})
+    let names = root_names()
+    let labels = ["Library","Updates","History","Browse","More"]
+    let height = if m.projection.scale > 1.4 { 76.0 } else { 62.0 }
+    v.row("dock",ui.Box{h:.Fixed(height),style:bar,align:.Center}) { mut v =>
+        for i in 0..5 {
+            let selected = i == m.app.tab
+            let ink = if selected {t.accent} else {t.muted}
+            let text = v.style(ui.Style{color:.Some(ink),font:ui.Font.sized(11.0*std.f32.min(m.projection.scale,1.3),if selected {ui.FACE_SEMIBOLD}else{ui.FACE_MEDIUM}),text_align:.Some(.Center),clip_children:true})
+            v.col(names[i],ui.Box{w:.Fill,h:.Fill,align:.Center,style:hit}) { mut v =>
+                if selected { v.rect("indicator",ui.Box{w:.Fixed(34.0),h:.Fixed(2.0),style:marker}); v.shared("active-tab-rule"); v.decorative() }
+                else { v.spacer("slot",.Fixed(34.0),.Fixed(2.0)) }
+                v.spacer("top",.Fixed(1.0),.Fill)
+                app_symbol(m,"icon",tab_icon(i+1),24.0,23.0,1u8,.Color{color:ink},mut v); v.decorative()
+                v.spacer("gap",.Fixed(1.0),.Fixed(4.0))
+                v.text_box("label",labels[i],.Fill,.Fixed(18.0),text); v.decorative()
+                v.spacer("bottom",.Fixed(1.0),.Fill)
+            }
+            v.on_click(.App("shell.tab",i,names[i].clone())); v.describe_label(labels[i])
+            if selected {v.describe(ui.SELECTED,"")}
+        }
+    }
+}
+
+fn draw_app(m:Model,mut v:ui.View<Message>) {
+    let route = m.route()
+    let d = domain(route.kind)
+    let t = palette(m.projection.dark)
+    let canvas = v.style(ui.Style{bg:.Some(t.bg)})
+    let arrival = v.style(ui.Style{bg:.Some(t.bg),animate:true,enter_dy:6.0})
+    v.col("root",ui.Box{w:.Fill,h:.Fill,style:canvas}) { mut v =>
+        if m.app.minimal && !m.app.standalone && m.app.tab<3 && m.app.roots[m.app.tab].len()==1 {
+            v.row("minimal-navigation",ui.Box{h:.Fixed(48.0),gap:3.0,pad:ui.Insets.xy(8.0,0.0)}){mut v=>
+                app_button(m,"Library","shell.tab",0,"library",mut v)
+                app_button(m,"Updates","shell.tab",1,"updates",mut v)
+                app_button(m,"History","shell.tab",2,"history",mut v)
+                app_button(m,"Exit","shell.minimal",0,"0",mut v)
+            }
+        }
+        v.col("viewport",ui.Box{w:.Fill,h:.Fill}) { mut v =>
+            // A route's key isolates its scroll state from different destinations.
+            v.col(route.kind,ui.Box{w:.Fill,h:.Fill,style:arrival}) { mut v =>
+                if m.app.errors.get_cloned(d) is .Some(error) {
+                    let ink=v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(13.0*m.projection.scale,ui.FACE_MEDIUM)})
+                    v.col("data-error",ui.Box{pad:ui.Insets.xy(20.0,6.0),gap:4.0}){mut v=>
+                        v.text_box("warning",error,.Fill,.Hug,ink);v.describe_live_polite()
+                        app_button(m,"Retry data","shell.retry-data",0,d,mut v)
+                    }
+                }
+                if d=="library" {draw_library(m,mut v)}
+                else if d=="browse" {draw_browse(m,mut v)}
+                else if d=="entry" {draw_entry(m,mut v)}
+                else if d=="reader" {draw_reader(m,mut v)}
+                else if d=="more" {draw_more(m,mut v)}
+            }
+        }
+        if !m.app.standalone && route.kind!="reader" && route.kind!="more-onboarding" {
+            draw_library_activity(m,mut v)
+            draw_more_activity(m,mut v)
+            if m.app.roots[m.app.tab].len()==1 && !m.app.minimal {draw_app_dock(m,mut v)}
+        }
+    }
+}
+
+fn observe_app(mut m:Model,mut scene:ui.Scene<Message>) {
+    m.app.wanted.clear()
+    let d=domain(m.route().kind)
+    if d=="library" {observe_library(mut m,mut scene)}
+    else if d=="browse" {observe_browse(mut m,mut scene)}
+    else if d=="entry" {entry_observe(mut m,mut scene)}
+    else if d=="reader" {observe_reader(mut m,mut scene)}
+    else if d=="more" {observe_more(mut m,mut scene)}
+    // Each pack is a small bounded set of bundled symbols, independent of
+    // the virtualized book/artwork demand. Request each once per projection.
+    for icon in m.app.icons {m.want_art(icon.id)}
+    let wanted=m.app.wanted.clone()
+    m.visibility(move wanted,false)
+}

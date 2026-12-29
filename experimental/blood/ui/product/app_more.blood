@@ -1,0 +1,725 @@
+namespace lnreader.productui
+
+// More is a real application route. This is a data snapshot (not a set of
+// SwiftUI views): the Blood application owns the sections, routes and controls.
+@derive(std.Json)
+pub struct MoreChoice { value: str, label: str }
+
+@derive(std.Json)
+pub struct MorePreference {
+    key: str
+    value: str
+    choices: Vec<MoreChoice> = []
+}
+
+@derive(std.Json)
+pub struct MoreCategory {
+    id: u64
+    name: str
+    excluded: bool
+    members: Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct MoreBook {
+    id: u64
+    title: str
+    source: str
+    strategy: str = ""
+}
+
+@derive(std.Json)
+pub struct MoreChapter {
+    id: u64
+    book: u64
+    title: str
+    name: str
+    detail: str = ""
+    state: str = ""
+}
+
+@derive(std.Json)
+pub struct MoreConnection {
+    id: u64
+    name: str
+    connected: bool
+}
+
+@derive(std.Json)
+pub struct MoreVoice {
+    id:str
+    name:str
+    description:str
+    status:str
+    custom:bool
+    preview:bool
+    failed:bool
+    selected:bool
+}
+@derive(std.Json)
+pub struct MoreAudio { id:str,title:str,detail:str }
+
+@derive(std.Json)
+pub struct MoreMetric { section:str,title:str,value:u64,maximum:u64,display:str }
+
+@derive(std.Json)
+pub struct MoreData {
+    name: str = "Reader"
+    account: str = ""
+    accountStatus: str = ""
+    busy: bool = false
+    preferences: Vec<MorePreference> = []
+    categories: Vec<MoreCategory> = []
+    books: Vec<MoreBook> = []
+    queue: Vec<MoreChapter> = []
+    downloads: Vec<MoreChapter> = []
+    bookmarks: Vec<MoreChapter> = []
+    highlights: Vec<MoreChapter> = []
+    connections: Vec<MoreConnection> = []
+    voices: Vec<MoreVoice> = []
+    audio: Vec<MoreAudio> = []
+    ttsStatus:str = ""
+    storage: str = ""
+    stats: str = ""
+    metrics:Vec<MoreMetric> = []
+    version: str = ""
+    error: str = ""
+}
+
+/// Transient platform job state, intentionally separate from the More screen
+/// snapshot so progress can be published regardless of active tab.
+@derive(std.Json)
+pub struct MoreMissingSource { name:str,count:u64 }
+
+@derive(std.Json)
+pub struct MoreActivityData {
+    id:str = ""
+    headline:str = ""
+    subtitle:str = ""
+    fraction:f32 = 0.0
+    finished:bool = false
+    cancelling:bool = false
+    failed:bool = false
+    cancelled:bool = false
+    inFlight:Vec<str> = []
+    missing:Vec<MoreMissingSource> = []
+}
+
+pub struct MoreState {
+    data: MoreData = MoreData {}
+    activity:MoreActivityData = MoreActivityData {}
+    preference: str = ""
+    search: str = ""
+    categoryName: str = ""
+    categoryID: u64 = 0
+    confirm: str = ""
+    target: u64 = 0
+    limit: u64 = 50
+    confirmValue:str = ""
+    strategyFilter:str = ""
+}
+
+pub fn apply_more(mut m: Model, move data: MoreData) { m.more.data = move data }
+
+pub fn apply_more_activity(mut m:Model,move d:MoreActivityData) {
+    if !std.f32.is_finite(d.fraction){return}
+    m.more.activity=move d
+}
+
+pub fn draw_more_activity(m:Model,mut v:ui.View<Message>){
+    let d=m.more.activity
+    if d.id.is_empty() || m.route().kind=="more-backup-job"{return}
+    let t=palette(m.projection.dark)
+    let surface=v.style(ui.Style{bg:.Some(t.surface),radius:8.0,border:.Some(t.border)})
+    let title=v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(13.0*m.projection.scale,ui.FACE_SEMIBOLD),clip_children:true})
+    let detail=v.style(ui.Style{color:.Some(t.muted),font:ui.Font.sized(12.0*m.projection.scale,ui.FACE_REGULAR),clip_children:true})
+    let icon=v.style(ui.Style{bg:.Some(t.surface),color:.Some(if d.failed{ui.Color.from_rgb(0xfc9b79u32,1.0)}else{t.accent}),font:ui.Font.sized(16.0,ui.FACE_MEDIUM)})
+    let track=v.style(ui.Style{bg:.Some(t.border),radius:2.0})
+    let fill=v.style(ui.Style{bg:.Some(t.accent),radius:2.0})
+    let width=std.f32.max(42.0,v.width()-2.0*MARGIN-20.0)
+    v.col("backup-activity",ui.Box{w:.Fill,pad:ui.Insets.xy(MARGIN,4.0)}){mut v=>
+        v.col("card",ui.Box{w:.Fill,pad:ui.Insets.all(8.0),gap:5.0,style:surface}){mut v=>
+            v.row("controls",ui.Box{w:.Fill,h:.Fixed(std.f32.max(44.0,34.0*m.projection.scale)),align:.Center,gap:8.0}){mut v=>
+                v.col("receipt",ui.Box{w:.Fill,h:.Fill,justify:.Center}){mut v=>
+                    v.text_box("headline",d.headline,.Fill,.Hug,title);v.decorative()
+                    v.text_box("subtitle",d.subtitle,.Fill,.Fixed(15.0*m.projection.scale),detail);v.decorative()
+                }
+                v.on_click(.App("more.backup-open",0,d.id.clone()));v.describe_label("${d.headline}. ${d.subtitle}. View backup details")
+                if d.finished{
+                    v.button_box("dismiss","×",.Fixed(44.0),.Fill,icon,.App("more.backup-dismiss",0,d.id.clone()))
+                    v.describe_label("Dismiss backup activity")
+                }else if !d.cancelling{
+                    v.button_box("stop","Stop",.Fixed(60.0),.Fill,icon,.App("more.backup-stop",0,d.id.clone()))
+                    v.describe_label("Stop backup operation")
+                }
+            }
+            if !d.finished{
+                v.row("track",ui.Box{w:.Fill,h:.Fixed(3.0),style:track}){mut v=>
+                    v.rect("fill",ui.Box{w:.Fixed(width*std.f32.clamp(d.fraction,0.0,1.0)),h:.Fill,style:fill})
+                }
+                v.decorative()
+            }
+        }
+    }
+}
+
+fn more_backup_receipt(m:Model,mut v:ui.View<Message>){
+    let d=m.more.activity
+    if d.id.is_empty(){more_text(m,"No backup operation",14.0,true,mut v);return}
+    more_text(m,d.headline,18.0,false,mut v)
+    more_text(m,d.subtitle,14.0,true,mut v)
+    if !d.finished{
+        more_text(m,"${(std.f32.clamp(d.fraction,0.0,1.0)*100.0).to_u64()}% complete",14.0,true,mut v)
+        for i in 0..d.inFlight.len(){more_item_text(m,i+1,d.inFlight[i],mut v)}
+        if !d.cancelling{app_button(m,"Stop operation","more.backup-stop",0,d.id,mut v)}
+    }else{
+        for i in 0..d.missing.len(){
+            let item=d.missing[i]
+            more_item_text(m,i+1,"${item.name} · ${item.count} titles",mut v)
+        }
+        app_button(m,"Dismiss receipt","more.backup-dismiss",0,d.id,mut v)
+    }
+}
+
+fn preference(m: Model, key: str) -> Option<MorePreference> {
+    for p in m.more.data.preferences { if p.key == key { return .Some(p.clone()) } }
+    .None
+}
+
+fn more_text(m: Model, text: str, size: f32, inset: bool, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let style = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(size, ui.FACE_MEDIUM) })
+    v.text_box(if inset { "hint-${text}" } else { "heading-${text}" }, text, .Fill, .Hug, style)
+}
+
+fn more_item_text(m: Model,key:u64,text:str,mut v:ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let style=v.style(ui.Style{color:.Some(t.muted),font:ui.Font.sized(14.0*m.projection.scale,ui.FACE_MEDIUM)})
+    v.text_box("item-${key}",text,.Fill,.Hug,style)
+}
+
+fn more_limit(m: Model,count:u64,mut v:ui.View<Message>) {
+    if count > m.more.limit { app_button(m,"Show more","more.load-more",0,"",mut v) }
+}
+
+fn more_index_row(m:Model,label:str,symbol:str,detail:str,action:str,value:str,mut v:ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let title=v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(14.0*m.projection.scale,ui.FACE_MEDIUM),clip_children:true})
+    let hint=v.style(ui.Style{color:.Some(t.muted),font:ui.Font.sized(12.0*m.projection.scale,ui.FACE_REGULAR)})
+    let line=v.style(ui.Style{bg:.Some(t.border)})
+    v.col("index-${action}-${value}",ui.Box{w:.Fill,h:.Fixed(std.f32.max(52.0,35.0*m.projection.scale))}){mut v=>
+        v.row("hit",ui.Box{w:.Fill,h:.Fill,gap:12.0,align:.Center}){mut v=>
+            app_symbol(m,"symbol",symbol,22.0,20.0,1u8,.Color{color:t.accent},mut v);v.decorative()
+            v.text_box("label",label,.Fill,.Hug,title);v.decorative()
+            if !detail.is_empty(){v.text_box("detail",detail,.Hug,.Hug,hint);v.decorative()}
+            app_symbol(m,"chevron","chevron.right",15.0,12.0,1u8,.Color{color:t.muted},mut v);v.decorative()
+        }
+        v.on_click(.App(action.clone(),0,value.clone()));v.describe_label(if detail.is_empty(){label}else{"${label}, ${detail}"})
+        v.rect("rule",ui.Box{w:.Fill,h:.Fixed(1.0),style:line});v.decorative()
+    }
+}
+
+fn more_route(m: Model, label: str, kind: str, mut v: ui.View<Message>) {
+    let icon = match kind {
+        "more-downloads" => "arrow.down.circle",
+        "more-bookmarks" => "bookmark",
+        "more-highlights" => "highlighter",
+        "more-backup" => "externaldrive",
+        "more-categories" => "square.grid.2x2",
+        "more-updates" => "arrow.triangle.2.circlepath",
+        "more-connections" => "link",
+        "more-general" => "gearshape",
+        "more-appearance" => "paintpalette",
+        "more-reader" => "textformat.size",
+        "more-tts" => "headphones",
+        "more-advanced" => "slider.horizontal.3",
+        "more-statistics" => "chart.bar",
+        "more-about" => "info.circle",
+        "more-account" => "person.crop.circle",
+        _ => "list.bullet"
+    }
+    let detail = if kind=="more-downloads" { "${m.more.data.downloads.len()}" }
+        else if kind=="more-bookmarks" {"${m.more.data.bookmarks.len()+m.more.data.highlights.len()}"} else {""}
+    more_index_row(m,label,icon,detail,"more.route",kind,mut v)
+}
+
+fn more_pref(m: Model, label: str, key: str, mut v: ui.View<Message>) {
+    if preference(m, key) is .Some(p) {
+        let shown = p.value.clone()
+        for choice in p.choices { if choice.value == p.value { shown = choice.label.clone() } }
+        more_index_row(m,label,"slider.horizontal.3",shown,"more.preference",key,mut v)
+    }
+}
+
+fn more_toggle(m: Model, label: str, key: str, mut v: ui.View<Message>) {
+    if preference(m, key) is .Some(p) {
+        let enabled = p.value == "true"
+        let t=palette(m.projection.dark)
+        let title=v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(14.0*m.projection.scale,ui.FACE_REGULAR)})
+        let track=v.style(ui.Style{bg:.Some(if enabled{t.accent}else{t.border}),radius:14.0})
+        let knob=v.style(ui.Style{bg:.Some(t.text),radius:10.0})
+        v.row("switch-${key}",ui.Box{h:.Fixed(std.f32.max(52.0,34.0*m.projection.scale)),align:.Center,gap:10.0}){mut v=>
+            v.text_box("label",label,.Fill,.Hug,title);v.decorative()
+            v.row("track",ui.Box{w:.Fixed(46.0),h:.Fixed(27.0),pad:ui.Insets.all(3.0),justify:if enabled{.End}else{.Start},align:.Center,style:track}){mut v=>
+                v.rect("knob",ui.Box{w:.Fixed(21.0),h:.Fixed(21.0),style:knob})
+            }
+            v.decorative()
+        }
+        v.on_click(.App("more.toggle",0,key.clone()));v.describe_label(label);v.describe_switch(enabled)
+    }
+}
+
+fn more_general(m: Model, mut v: ui.View<Message>) {
+    more_text(m, "Defaults", 14.0, false, mut v)
+    more_pref(m, "Sort order", "general.defaultSortOrder", mut v)
+    more_pref(m, "Sort direction", "general.defaultSortDirection", mut v)
+    more_pref(m, "Display mode", "general.defaultDisplayMode", mut v)
+    more_text(m, "A category may override these defaults from Library options.", 13.0, true, mut v)
+    more_text(m, "Library badges", 14.0, false, mut v)
+    more_toggle(m, "Unread count", "general.showUnreadBadges", mut v)
+    more_toggle(m, "New chapters", "general.showNewBadges", mut v)
+    more_toggle(m, "Downloaded count", "general.showDownloadBadges", mut v)
+    more_toggle(m, "Source language", "general.showLanguageBadges", mut v)
+    more_pref(m, "Open to", "general.openingTab", mut v)
+    more_toggle(m, "Confirm before remove", "general.confirmRemove", mut v)
+    more_toggle(m, "Hide 18+ sources", "sources.hideAdult", mut v)
+    more_text(m, "Haptics", 14.0, false, mut v)
+    more_toggle(m, "Vibration", "general.haptics", mut v)
+    if preference(m, "general.haptics") is .Some(p) {
+        if p.value == "true" {
+            more_toggle(m, "While scrolling", "general.scrollHaptics", mut v)
+            more_pref(m, "Strength", "general.hapticStrength", mut v)
+        }
+    }
+}
+
+fn more_appearance(m: Model, mut v: ui.View<Message>) {
+    more_pref(m, "Appearance", "appearance.colorScheme", mut v)
+    more_toggle(m, "Neutral controls", "chrome.neutral", mut v)
+    more_toggle(m, "Use iOS default forms", "chrome.forms", mut v)
+    more_toggle(m, "Spring & unblur motion", "appearance.motion", mut v)
+    more_pref(m, "Icon pack", "appearance.icons", mut v)
+    more_toggle(m, "Cover backdrop & tint", "appearance.tint", mut v)
+    if preference(m, "appearance.tint") is .Some(p) {
+        if p.value == "true" { more_pref(m, "Backdrop intensity", "appearance.tintStrength", mut v) }
+    }
+    more_toggle(m, "Minimal mode", "appearance.minimal", mut v)
+}
+
+fn more_downloads(m: Model, mut v: ui.View<Message>) {
+    let d = m.more.data
+    more_text(m, "${d.downloads.len()} completed · ${d.queue.len()} pending", 14.0, false, mut v)
+    if !d.storage.is_empty(){more_text(m,"Storage used · ${d.storage}",13.0,true,mut v)}
+    if !d.queue.is_empty() {
+        app_button(m, "Pause all", "more.queue-pause", 0, "", mut v)
+        app_button(m, "Resume all", "more.queue-resume", 0, "", mut v)
+        app_button(m, "Retry failed", "more.queue-retry", 0, "", mut v)
+        app_button(m, "Cancel pending", "more.confirm", 0, "queue-cancel", mut v)
+        for index in 0..std.num.min(m.more.limit,d.queue.len()) {
+            let chapter = d.queue[index]
+            more_item_text(m, chapter.id, "${chapter.title} · ${chapter.name} · ${chapter.state} ${chapter.detail}", mut v)
+            app_button(m, if chapter.state == "Paused" || chapter.state == "Failed" { "Resume / retry" } else { "Pause" }, "more.queue-toggle", chapter.id, "", mut v)
+            app_button(m, "Run next", "more.queue-next", chapter.id, "", mut v)
+            app_button(m, "Move down", "more.queue-down", chapter.id, "", mut v)
+            app_button(m, "Cancel", "more.confirm", chapter.id, "download-remove", mut v)
+        }
+    }
+    if !d.downloads.is_empty() {
+        more_text(m, "Offline chapters", 14.0, false, mut v)
+        let shownBooks:Set<u64>=[]
+        for index in 0..std.num.min(m.more.limit,d.downloads.len()) {
+            let chapter=d.downloads[index]
+            if shownBooks.insert(chapter.book){
+                app_button(m,chapter.title,"more.download-title-details",chapter.book,"",mut v)
+                app_button(m,"Delete all copies of this title","more.download-title-confirm",chapter.book,"",mut v)
+            }
+            if chapter.state == "Hidden" {
+                more_item_text(m,chapter.id,"${chapter.title} · ${chapter.name} (hidden scanlator)",mut v)
+            } else {
+                app_button(m, "${chapter.title} · ${chapter.name}", "more.open-chapter", chapter.id, "", mut v)
+            }
+            app_button(m, "Remove copy", "more.confirm", chapter.id, "download-remove", mut v)
+        }
+        app_button(m, "Delete all downloads", "more.confirm", 0, "downloads-clear", mut v)
+    }
+    more_limit(m,std.num.max(d.queue.len(),d.downloads.len()),mut v)
+    more_toggle(m, "Wi-Fi only", "downloads.wifiOnly", mut v)
+    more_text(m, "While reading", 14.0, false, mut v)
+    more_pref(m, "Download ahead", "downloads.aheadCount", mut v)
+    more_pref(m, "Delete after reading", "downloads.deleteAfterRead", mut v)
+    more_toggle(m, "Remove when marked as read", "downloads.deleteOnMarkRead", mut v)
+    more_toggle(m, "Keep bookmarked chapters", "downloads.keepBookmarked", mut v)
+}
+
+fn more_updates(m: Model, mut v: ui.View<Message>) {
+    more_toggle(m, "Update library on launch", "general.autoUpdateOnLaunch", mut v)
+    more_toggle(m, "Check for new chapters", "updates.backgroundEnabled", mut v)
+    more_pref(m, "Requested interval (hours)", "updates.intervalHours", mut v)
+    more_text(m, "iOS decides when background updates run.", 13.0, true, mut v)
+    more_toggle(m, "Wi-Fi only", "general.updateOnWifiOnly", mut v)
+    more_toggle(m, "Only titles without unread chapters", "updates.skipUnread", mut v)
+    more_toggle(m, "Skip completed titles", "updates.skipCompleted", mut v)
+    more_toggle(m, "Download new chapters", "updates.autoDownloadNew", mut v)
+    more_toggle(m, "Notify about new chapters", "updates.notify", mut v)
+    more_route(m, "Per-title updates", "more-title-updates", mut v)
+}
+
+fn more_categories(m: Model, mut v: ui.View<Message>) {
+    app_button(m, "New category", "more.category-edit", 0, "", mut v)
+    for category in m.more.data.categories {
+        app_button(m, "${category.name} · ${category.members.len()} titles", "more.category-edit", category.id, "", mut v)
+        app_button(m, "Move up", "more.category-move", category.id, "-1", mut v)
+        app_button(m, "Move down", "more.category-move", category.id, "1", mut v)
+    }
+}
+
+fn more_category(m: Model, mut v: ui.View<Message>) {
+    app_text_field(m, "category-name", m.more.categoryName, "Category name", "more.category-name", mut v)
+    app_button(m, "Save name", "more.category-save", m.more.categoryID, "", mut v)
+    for cat in m.more.data.categories {
+        if cat.id == m.more.categoryID {
+            app_button(m, if cat.excluded { "Excluded from updates · On" } else { "Excluded from updates · Off" }, "more.category-exclude", cat.id, "", mut v)
+            more_route(m, "Choose titles", "more-category-members", mut v)
+            app_button(m, "Delete category", "more.confirm", cat.id, "category-delete", mut v)
+        }
+    }
+}
+
+fn more_matches(name: str, search: str) -> bool {
+    search.is_empty() || std.text.contains(std.text.lower(name), std.text.lower(search))
+}
+
+fn more_members(m: Model, mut v: ui.View<Message>) {
+    app_text_field(m, "member-search", m.more.search, "Search titles", "more.search", mut v)
+    let matched:u64=0
+    for cat in m.more.data.categories {
+        if cat.id == m.more.categoryID {
+            for book in m.more.data.books {
+                if more_matches(book.title, m.more.search) {
+                    matched+=1
+                    if matched>m.more.limit{continue}
+                    let selected = cat.members.contains(book.id)
+                    app_button(m, "${if selected { "✓ " } else { "" }}${book.title} · ${book.source}", "more.category-member", book.id, "${cat.id}", mut v)
+                }
+            }
+        }
+    }
+    more_limit(m,matched,mut v)
+}
+
+fn more_title_updates(m: Model, mut v: ui.View<Message>) {
+    app_text_field(m, "update-search", m.more.search, "Search titles", "more.search", mut v)
+    app_button(m,"Show all titles","more.strategy-filter",0,"",mut v)
+    app_button(m,"Show always","more.strategy-filter",0,"0",mut v)
+    app_button(m,"Show only once","more.strategy-filter",0,"1",mut v)
+    app_button(m,"Show never","more.strategy-filter",0,"2",mut v)
+    let matched:u64=0
+    for book in m.more.data.books {
+        if !book.strategy.is_empty() && (m.more.strategyFilter.is_empty() || m.more.strategyFilter==book.strategy) && more_matches(book.title, m.more.search) {
+            matched+=1
+            if matched>m.more.limit{continue}
+            more_text(m, book.title, 15.0, false, mut v)
+            app_button(m, "Always${if book.strategy == "0" { " ✓" } else { "" }}", "more.update-strategy", book.id, "0", mut v)
+            app_button(m, "Only once${if book.strategy == "1" { " ✓" } else { "" }}", "more.update-strategy", book.id, "1", mut v)
+            app_button(m, "Never${if book.strategy == "2" { " ✓" } else { "" }}", "more.update-strategy", book.id, "2", mut v)
+        }
+    }
+    more_limit(m,matched,mut v)
+}
+
+fn more_bookmarks(m: Model, highlights: bool, mut v: ui.View<Message>) {
+    more_route(m, "Chapters", "more-bookmarks", mut v)
+    more_route(m, "Highlights", "more-highlights", mut v)
+    let rows = if highlights { m.more.data.highlights } else { m.more.data.bookmarks }
+    if rows.is_empty() { more_text(m, if highlights { "No highlights yet" } else { "No saved chapters" }, 15.0, false, mut v) }
+    for index in 0..std.num.min(rows.len(),m.more.limit) {
+        let chapter=rows[index]
+        more_item_text(m, chapter.id, chapter.title, mut v)
+        app_button(m, "${chapter.name} · ${chapter.detail}", if highlights { "more.open-highlight" } else { "more.open-chapter" }, chapter.id, "", mut v)
+        app_button(m, "Remove", "more.confirm", chapter.id, if highlights { "highlight-remove" } else { "bookmark-remove" }, mut v)
+    }
+    more_limit(m,rows.len(),mut v)
+}
+
+fn more_account(m: Model, mut v: ui.View<Message>) {
+    more_text(m, m.more.data.accountStatus, 14.0, true, mut v)
+    if m.more.data.account.is_empty() {
+        app_button(m, "Sign in or create account", "more.native", 0, "signin", mut v)
+    } else if !m.more.data.busy {
+        app_button(m, "Download cloud library", "more.confirm", 0, "cloud-restore", mut v)
+        app_button(m, "Sign out", "more.confirm", 0, "signout", mut v)
+    }
+    more_text(m, "Download only. Export changes from Backup & restore.", 13.0, true, mut v)
+}
+
+fn more_connections(m: Model, mut v: ui.View<Message>) {
+    for connection in m.more.data.connections {
+        app_button(m, "${connection.name} · ${if connection.connected { "Disconnect" } else { "Connect" }}", "more.connection", connection.id, "", mut v)
+    }
+    more_toggle(m, "Update progress automatically", "tracking.autoUpdate", mut v)
+}
+
+fn more_hub(m: Model, mut v: ui.View<Message>) {
+    let t=palette(m.projection.dark)
+    let card=v.style(ui.Style{bg:.Some(t.surface),radius:9.0})
+    v.col("profile-card",ui.Box{w:.Fill,pad:ui.Insets.all(12.0),style:card}){mut v=>
+        more_index_row(m,m.more.data.name,"person.crop.circle","Edit","more.native","profile",mut v)
+        more_route(m,if m.more.data.account.is_empty(){"On-device reading · Sign in"}else{"Account · ${m.more.data.account}"},"more-account",mut v)
+    }
+    more_text(m, "Your reading", 14.0, false, mut v)
+    more_route(m, "Downloads", "more-downloads", mut v)
+    more_route(m, "Bookmarks", "more-bookmarks", mut v)
+    more_route(m, "Backup & restore", "more-backup", mut v)
+    more_route(m, "Categories", "more-categories", mut v)
+    more_route(m, "Library updates", "more-updates", mut v)
+    more_route(m, "Connections", "more-connections", mut v)
+    more_text(m, "Settings", 14.0, false, mut v)
+    more_route(m, "General", "more-general", mut v)
+    more_route(m, "Appearance", "more-appearance", mut v)
+    more_index_row(m,"Reader","textformat.size","","more.native","reader",mut v)
+    more_route(m, "Narration", "more-tts", mut v)
+    more_route(m, "Advanced", "more-advanced", mut v)
+    more_index_row(m,"Restart onboarding","arrow.counterclockwise","","more.confirm","onboarding-restart",mut v)
+    more_text(m, "About", 14.0, false, mut v)
+    more_route(m, "Statistics", "more-statistics", mut v)
+    more_route(m, "About", "more-about", mut v)
+}
+
+fn more_title(kind: str) -> str {
+    match kind {
+        "more-onboarding" => "LNReader",
+        "more-general" => "General",
+        "more-appearance" => "Appearance",
+        "more-downloads" => "Downloads",
+        "more-bookmarks" => "Bookmarks",
+        "more-highlights" => "Highlights",
+        "more-categories" => "Categories",
+        "more-category" => "Category",
+        "more-category-members" => "Titles",
+        "more-updates" => "Library updates",
+        "more-title-updates" => "Per-title updates",
+        "more-account" => "Cloud library",
+        "more-connections" => "Connections",
+        "more-advanced" => "Advanced",
+        "more-about" => "About",
+        "more-statistics" => "Statistics",
+        "more-backup" => "Backup & restore",
+        "more-backup-job" => "Backup activity",
+        "more-tts" => "Narration",
+        "more-audio" => "Audio storage",
+        "more-preference" => "Choose value",
+        _ => "More"
+    }
+}
+
+pub fn draw_more(m: Model, mut v: ui.View<Message>) {
+    let kind = m.route().kind
+    app_header(m, more_title(kind), if kind == "more" { "Your reading workspace" } else { "" }, kind != "more" && kind != "more-onboarding", mut v)
+    app_scroll("more-content", mut v, |mut v| {
+        if !m.more.data.error.is_empty() { more_text(m, m.more.data.error, 14.0, true, mut v) }
+        if !m.more.confirm.is_empty() {
+            let prompt = match m.more.confirm {
+                "cloud-restore" => "Restore cloud library? Where copies disagree, cloud progress replaces local progress.",
+                "downloads-clear" => "Delete all offline copies? Library and progress stay.",
+                "queue-cancel" => "Cancel all pending downloads?",
+                "download-remove" => "Remove this offline copy or cancel this pending download?",
+                "download-title-remove" => "Delete the selected offline copies of this title? Progress stays.",
+                "category-delete" => "Delete category? Titles remain in your library.",
+                "signout" => "Sign out? Local and cloud libraries remain.",
+                "cleanup" => "Delete unused entries and their progress, downloads and history? This cannot be undone.",
+                "reader-reset" => "Reset reader defaults?",
+                "voice-delete" => "Delete this custom voice? Downloaded chapters remain.",
+                "audio-delete" => "Delete the selected downloaded audio?",
+                "onboarding-restart" => "Show onboarding again?",
+                _ => "Remove this bookmark?"
+            }
+            more_text(m, prompt, 15.0, true, mut v)
+            app_button(m, "Confirm", "more.confirm-execute", m.more.target, "", mut v)
+            app_button(m, "Cancel", "more.confirm-cancel", 0, "", mut v)
+            return
+        }
+        match kind {
+            "more-onboarding" => {
+                more_text(m, "A new chapter starts here.", 22.0, false, mut v)
+                more_text(m, "Read on this device. Sign in is optional.", 15.0, true, mut v)
+                more_pref(m, "Choose icon pack", "appearance.icons", mut v)
+                app_button(m, "Continue on this device", "more.onboarding-skip", 0, "", mut v)
+                app_button(m, "Sign in or create account", "more.native", 0, "onboarding-signin", mut v)
+            },
+            "more-general" => more_general(m, mut v),
+            "more-appearance" => more_appearance(m, mut v),
+            "more-downloads" => more_downloads(m, mut v),
+            "more-bookmarks" => more_bookmarks(m, false, mut v),
+            "more-highlights" => more_bookmarks(m, true, mut v),
+            "more-categories" => more_categories(m, mut v),
+            "more-category" => more_category(m, mut v),
+            "more-category-members" => more_members(m, mut v),
+            "more-updates" => more_updates(m, mut v),
+            "more-title-updates" => more_title_updates(m, mut v),
+            "more-account" => more_account(m, mut v),
+            "more-connections" => more_connections(m, mut v),
+            "more-advanced" => {
+                app_button(m, "Clean up unused data", "more.confirm", 0, "cleanup", mut v)
+                app_button(m, "Reset reader settings", "more.confirm", 0, "reader-reset", mut v)
+            },
+            "more-about" => {
+                more_text(m, m.more.data.version, 15.0, true, mut v)
+                app_button(m, "LNReader iOS on GitHub", "more.website", 0, "ios", mut v)
+                app_button(m, "Report an issue", "more.website", 0, "issues", mut v)
+                app_button(m, "LNReader Android", "more.website", 0, "android", mut v)
+                app_button(m, "LNReader plugins", "more.website", 0, "plugins", mut v)
+                app_button(m, "Mihon", "more.website", 0, "mihon", mut v)
+                app_button(m, "Keiyoushi extensions", "more.website", 0, "extensions", mut v)
+            },
+            "more-statistics" => {
+                let section=""
+                let t=palette(m.projection.dark)
+                let label=v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(14.0*m.projection.scale,ui.FACE_MEDIUM)})
+                let track=v.style(ui.Style{bg:.Some(t.border),radius:2.0})
+                let fill=v.style(ui.Style{bg:.Some(t.accent),radius:2.0})
+                let width=std.f32.max(48.0,v.width()-40.0)
+                for metric in m.more.data.metrics {
+                    if section!=metric.section {section=metric.section.clone();more_text(m,section,15.0,false,mut v)}
+                    v.col("metric-${metric.section}-${metric.title}",ui.Box{gap:5.0,pad:ui.Insets.xy(0.0,3.0)}){mut v=>
+                        v.row("value",ui.Box{align:.Center}){mut v=>
+                            v.text_box("name",metric.title,.Fill,.Hug,label)
+                            v.text_box("count",metric.display,.Hug,.Hug,label)
+                        }
+                        if metric.maximum>0 {
+                            v.row("track",ui.Box{w:.Fill,h:.Fixed(5.0),style:track}){mut v=>
+                                v.rect("fill",ui.Box{w:.Fixed(width*std.f32.min(1.0,metric.value.to_f32()/metric.maximum.to_f32())),h:.Fill,style:fill})
+                            }
+                            v.decorative()
+                        }
+                    }
+                }
+                if m.more.data.metrics.is_empty(){more_text(m,m.more.data.stats,15.0,true,mut v)}
+            },
+            "more-tts" => {
+                more_toggle(m, "Enable narration", "tts.enabled", mut v)
+                more_pref(m, "Prepare audio with", "tts.provider", mut v)
+                if !m.more.data.ttsStatus.is_empty() {more_text(m,m.more.data.ttsStatus,13.0,true,mut v)}
+                for voice in m.more.data.voices {
+                    app_button(m, "${if voice.selected { "✓ " } else { "" }}${voice.name} · ${voice.description}", "more.voice-select",0,voice.id,mut v)
+                    if voice.preview {app_button(m,"Play / stop preview","more.voice-preview",0,voice.id,mut v)}
+                    else if voice.failed {app_button(m,"Retry voice preview","more.voice-retry",0,voice.id,mut v)}
+                    if voice.custom {app_button(m,"Delete custom voice","more.voice-delete-confirm",0,voice.id,mut v)}
+                }
+                app_button(m,"Add your own voice","more.native",0,"voice-create",mut v)
+                app_button(m,"Voice recording passage","more.native",0,"voice-passage",mut v)
+                app_button(m,"Refresh voices and download previews","more.tts-refresh",0,"",mut v)
+                more_route(m,"Manage downloaded audio","more-audio",mut v)
+            },
+            "more-audio" => {
+                for item in m.more.data.audio {
+                    app_button(m,"${item.title} · ${item.detail} · Remove","more.audio-delete-confirm",0,item.id,mut v)
+                }
+            },
+            "more-backup-job" => more_backup_receipt(m,mut v),
+            "more-backup" => {
+                more_toggle(m, "Encrypt backup", "backup.encrypted", mut v)
+                more_toggle(m, "Include imported EPUBs", "backup.includeLocalBooks", mut v)
+                more_text(m, "Keep the recovery key apart from an encrypted LNR backup. Restore merges rather than replacing your library.", 14.0, true, mut v)
+                if preference(m,"backup.encrypted") is .Some(p) && p.value=="true" {
+                    app_button(m,"Recovery key","more.native",0,"recovery-key",mut v)
+                }
+                app_button(m,"Export .lnbk backup","more.native",0,"backup-export",mut v)
+                app_button(m,"Choose .lnbk backup","more.native",0,"backup-import",mut v)
+                app_button(m,"Export .tachibk backup","more.native",0,"mihon-export",mut v)
+                app_button(m,"Choose .tachibk backup","more.native",0,"mihon-import",mut v)
+            },
+            "more-preference" => {
+                if preference(m, m.more.preference) is .Some(p) {
+                    for choice in p.choices {
+                        app_button(m, "${choice.label}${if choice.value == p.value { " ✓" } else { "" }}", "more.preference-set", 0, choice.value, mut v)
+                    }
+                }
+            },
+            _ => more_hub(m, mut v)
+        }
+    })
+}
+
+pub fn more_event(mut m: Model, action: str, id: u64, value: str) {
+    match action {
+        "more.backup-open" => {
+            if value==m.more.activity.id && !value.is_empty(){m.push_route("more-backup-job",0,0)}
+        },
+        "more.backup-stop" => {
+            if value==m.more.activity.id && !value.is_empty() && !m.more.activity.finished && !m.more.activity.cancelling{
+                m.emit(action,0,value)
+            }
+        },
+        "more.backup-dismiss" => {
+            if value==m.more.activity.id && !value.is_empty() && m.more.activity.finished{
+                m.emit(action,0,value)
+                if m.route().kind=="more-backup-job"{m.pop_route()}
+            }
+        },
+        "more.onboarding-skip" => {
+            m.emit("more.onboarding.complete", 0, "")
+            if m.route().kind == "more-onboarding" { m.pop_route() }
+            m.select_root("library")
+        },
+        "more.route" => {
+            m.more.search = ""
+            m.more.confirm = ""
+            m.more.limit = 50
+            m.push_route(value, 0, 0)
+        },
+        "more.preference" => {
+            m.more.preference = value.clone()
+            m.push_route("more-preference", 0, 0)
+        },
+        "more.preference-set" => {
+            // Current preference is the route owner, not an arbitrary Swift key.
+            if preference(m, m.more.preference) is .Some(p) {
+                for choice in p.choices {
+                    if choice.value == value {
+                        m.emit("more.set", 0, "${p.key}\u{1f}${value}")
+                        break
+                    }
+                }
+            }
+        },
+        "more.toggle" => {
+            if preference(m, value) is .Some(p) {
+                m.emit("more.set", 0, "${p.key}\u{1f}${if p.value == "true" { "false" } else { "true" }}")
+            }
+        },
+        "more.category-edit" => {
+            m.more.categoryID = id
+            m.more.categoryName = ""
+            for cat in m.more.data.categories {
+                if cat.id == id { m.more.categoryName = cat.name.clone() }
+            }
+            m.push_route("more-category", id, 0)
+        },
+        "more.category-name" => { m.more.categoryName = value.clone() },
+        "more.category-save" => {
+            m.emit(action, id, m.more.categoryName.clone())
+        },
+        "more.search" => { m.more.search = value.clone(); m.more.limit = 50 },
+        "more.strategy-filter" => {m.more.strategyFilter=value.clone();m.more.limit=50},
+        "more.load-more" => { m.more.limit = m.more.limit + 50 },
+        "more.download-title-confirm" => {
+            m.more.confirm="download-title-remove";m.more.target=id
+            let selected=""
+            for chapter in m.more.data.downloads {
+                if chapter.book==id{selected="${selected}${chapter.id},"}
+            }
+            m.more.confirmValue=selected
+        },
+        "more.confirm" => { m.more.confirm = value.clone(); m.more.target = id; m.more.confirmValue = "" },
+        "more.voice-delete-confirm" => {m.more.confirm = "voice-delete"; m.more.target=0; m.more.confirmValue=value.clone()},
+        "more.audio-delete-confirm" => {m.more.confirm = "audio-delete"; m.more.target=0; m.more.confirmValue=value.clone()},
+        "more.confirm-cancel" => { m.more.confirm = ""; m.more.target = 0; m.more.confirmValue="" },
+        "more.confirm-execute" => {
+            if !m.more.confirm.is_empty() { m.emit("more.${m.more.confirm}", m.more.target, m.more.confirmValue.clone()) }
+            m.more.confirm = ""; m.more.target = 0
+        },
+        _ => m.emit(action, id, value)
+    }
+}
+
+pub fn observe_more(mut m: Model, mut scene: ui.Scene<Message>) {}

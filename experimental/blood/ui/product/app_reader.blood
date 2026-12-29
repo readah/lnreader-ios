@@ -1,0 +1,928 @@
+namespace lnreader.productui
+
+/// Read-only host facts. Reader controls never look up provider URLs or invent
+/// chapter records. Stored/browse-only identity and loading state come from the
+/// actual WebKit/UIKit reader and its validated chapter directory.
+@derive(std.Json)
+pub struct ReaderChapterRow {
+    id: u64
+    ordinal: u64
+    name: str
+    scanlator: str = ""
+    number: f64 = -1.0
+    unread: bool = false
+    bookmarked: bool = false
+    downloaded: bool = false
+}
+
+@derive(std.Json)
+pub struct ReaderPref {
+    id: u64
+    value: str
+}
+
+@derive(std.Json)
+pub struct ReaderZone {
+    action: str
+    x: f32
+    y: f32
+    width: f32
+    height: f32
+}
+
+@derive(std.Json)
+pub struct ReaderData {
+    title: str = ""
+    chapter: str = ""
+    manga: bool = false
+    previous: bool = false
+    next: bool = false
+    bookmarkable: bool = false
+    bookmarked: bool = false
+    narration: str = "disabled"
+    find: bool = false
+    comments: bool = false
+    autoscroll: bool = false
+    autoreading: bool = false
+    progress: i64 = -1
+    page: u64 = 0
+    pageCount: u64 = 0
+    elapsed: f32 = 0.0
+    duration: f32 = 0.0
+    playing: bool = false
+    buffering: bool = false
+    voice: str = ""
+    rate: str = ""
+    sleep: str = ""
+    playbackStatus: str = ""
+    settingsMode: str = ""
+    prefs: Vec<ReaderPref> = []
+    zones: Vec<ReaderZone> = []
+    focusStatus: str = ""
+    focusPermission: bool = false
+    rows: Vec<ReaderChapterRow> = []
+    current: u64 = 0
+    ascending: bool = false
+    complete: bool = true
+    total: u64 = 0
+    loading: bool = false
+    error: str = ""
+    before: bool = false
+    after: bool = false
+    automaticBefore: bool = true
+    automaticAfter: bool = true
+    selectable: bool = true
+    anchor: u64 = 0
+    anchorSerial: u64 = 0
+    anchorLeading: bool = false
+}
+
+pub struct ReaderState {
+    data: ReaderData = ReaderData {}
+    query: str = ""
+    jump: str = ""
+    filter: str = "all"
+    jumpError: str = ""
+    choice: u64 = 0
+    indices: Vec<u64> = []
+    offset: f32 = 0.0
+    viewport: f32 = 600.0
+    pendingAnchor: bool = false
+    anchorID: u64 = 0
+    anchorLeading: bool = false
+    userScrolled: bool = false
+    requestedBefore: bool = false
+    requestedAfter: bool = false
+    installed: bool = false
+    scrubbing: bool = false
+    scrubTime: f32 = 0.0
+}
+
+fn ReaderState.preference(r: ReaderState, id: u64) -> str {
+    for p in r.data.prefs { if p.id == id { return p.value.clone() } }
+    ""
+}
+fn ReaderState.flag(r: ReaderState, id: u64) -> bool { r.preference(id) == "true" }
+fn ReaderState.number(r: ReaderState, id: u64, fallback: f32) -> f32 {
+    let x = std.num.parse_f32(r.preference(id)) catch { std.Malformed { .. } => return fallback }
+    if std.f32.is_finite(x) { x } else { fallback }
+}
+
+fn reader_matches(row: ReaderChapterRow, query: str, filter: str) -> bool {
+    if filter == "unread" && !row.unread { return false }
+    if filter == "downloaded" && !row.downloaded { return false }
+    if filter == "bookmarked" && !row.bookmarked { return false }
+    let q = std.text.lower(std.text.trim(query))
+    if q.is_empty() { return true }
+    if std.text.lower(row.name).contains(q) || std.text.lower(row.scanlator).contains(q) { return true }
+    let n = std.num.parse_f64(q) catch { std.Malformed { .. } => return false }
+    n == row.ordinal.to_f64() || (row.number >= 0.0 && n == row.number)
+}
+
+fn ReaderState.reindex(mut r: ReaderState) {
+    r.indices.clear()
+    for i in 0..r.data.rows.len() {
+        if reader_matches(r.data.rows[i], r.query, r.filter) { r.indices.push(i) }
+    }
+    // Host feeds are in validated oldest-first reading order. Reverse exactly
+    // once; duplicate scanlation names/numbers remain distinct rows by id.
+    if !r.data.ascending { r.indices.reverse() }
+}
+
+fn ReaderState.seek(mut r: ReaderState, id: u64, leading: bool) {
+    r.pendingAnchor = true
+    r.anchorID = id
+    r.anchorLeading = leading
+    r.userScrolled = false
+    r.requestedBefore = false
+    r.requestedAfter = false
+}
+
+fn ReaderState.apply(mut r: ReaderState, move data: ReaderData) {
+    let first = !r.installed
+    let newAnchor = first || data.anchorSerial != r.data.anchorSerial
+    let oldCount = r.data.rows.len()
+    let wasLoading = r.data.loading
+    let rowsChanged = oldCount != data.rows.len()
+    if rowsChanged || (wasLoading && !data.loading) {
+        r.requestedBefore = false
+        r.requestedAfter = false
+    }
+    r.installed = true
+    r.data = move data
+    r.reindex()
+    if newAnchor {
+        let chosen = if r.data.anchor != 0 { r.data.anchor } else { r.data.current }
+        r.seek(chosen, r.data.anchorLeading)
+    }
+}
+
+pub fn apply_reader(mut m: Model, move data: ReaderData) {
+    m.reader.apply(move data)
+}
+
+fn reader_action(m:Model,label: str, symbol: str, action: str, id: u64, enabled: bool, selected: bool, t: ui.Theme, mut v: ui.View<Message>) {
+    let st = v.style(ui.Style { color: .Some(if enabled { if selected { t.accent } else { t.text } } else { t.muted.with_alpha(0.4) }), pressed_opacity: .Some(0.72) })
+    v.row(action, ui.Box { w: .Fixed(44.0), h: .Fixed(46.0), style: st, align: .Center, justify: .Center }) { mut v =>
+        app_symbol(m,"icon", symbol, 22.0, 19.0, 1u8, .StyleInk,mut v)
+        v.decorative()
+    }
+    if enabled { v.on_click(.App(action.clone(), id, "")) }
+    v.describe_label(label)
+    if !enabled { v.describe(ui.DISABLED, "") }
+    if selected { v.describe(ui.SELECTED, "") }
+}
+
+fn reader_top(m: Model, mut v: ui.View<Message>) {
+    let d = m.reader.data
+    let t = palette(m.projection.dark)
+    let bar = v.style(ui.Style { bg: .Some(t.surface) })
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let subtitle = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    v.col("reader-top", ui.Box { w: .Fill, h: .Fill, style: bar }) { mut v =>
+        v.row("actions", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 2.0), align: .Center, gap: 2.0 }) { mut v =>
+            reader_action(m,"Close reader", "chevron.backward", "reader.dismiss", 0, true, true, t, mut v)
+            v.col("identity", ui.Box { w: .Fill, gap: 1.0, justify: .Center }) { mut v =>
+                v.text_box("book", if d.title.is_empty() { d.chapter } else { d.title }, .Fill, .Fixed(19.0), title)
+                if !d.title.is_empty() { v.text_box("chapter", d.chapter, .Fill, .Fixed(17.0), subtitle) }
+            }
+            if d.manga && d.autoscroll {
+                reader_action(m,if d.autoreading { "Stop auto scroll" } else { "Start auto scroll" },
+                    if d.autoreading { "pause.circle" } else { "play.circle" }, "reader.auto", 0, true, d.autoreading, t, mut v)
+            }
+            if !d.manga && d.narration != "disabled" {
+                reader_action(m,if d.narration == "playing" { "Stop listening" } else if d.narration == "preparing" { "Preparing narration" } else { "Listen to chapter" },
+                    if d.narration == "playing" { "stop.fill" } else if d.narration == "preparing" { "hourglass" } else { "waveform" },
+                    "reader.narrate", 0, d.narration != "preparing", d.narration == "playing", t, mut v)
+            }
+            reader_action(m,"Reader settings", if d.manga { "slider.horizontal.3" } else { "textformat.size" }, "reader.settings", 0, true, false, t, mut v)
+            if d.bookmarkable {
+                reader_action(m,if d.bookmarked { "Remove bookmark" } else { "Bookmark chapter" },
+                    if d.bookmarked { "bookmark.fill" } else { "bookmark" }, "reader.bookmark", 0, true, d.bookmarked, t, mut v)
+            }
+        }
+        v.rect("edge", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+    }
+}
+
+fn reader_bottom(m: Model, mut v: ui.View<Message>) {
+    let d = m.reader.data
+    let t = palette(m.projection.dark)
+    let bar = v.style(ui.Style { bg: .Some(t.surface) })
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    let label = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), text_align: .Some(.Center) })
+    let directory = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text), radius: 8.0, font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    v.col("reader-bottom", ui.Box { w: .Fill, h: .Fill, style: bar }) { mut v =>
+        v.rect("edge", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+        v.row("actions", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad: ui.Insets.xy(8.0, 2.0), align: .Center }) { mut v =>
+            reader_action(m,"Previous chapter", "chevron.backward", "reader.previous", 0, d.previous, false, t, mut v)
+            v.row("directory", ui.Box { w: .Fill, h: .Fixed(44.0), style: directory, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+                app_symbol(m,"icon", "list.bullet", 18.0, 14.0, 1u8, .StyleInk,mut v)
+                v.decorative()
+                if !d.manga && !d.comments || v.width() >= 350.0 { v.text_box("label", "Chapters", .Hug, .Fixed(20.0), directory) }
+            }
+            v.on_click(.App("reader.directory", 0, ""))
+            v.describe_label("Chapter directory: ${d.chapter}")
+            if d.manga && d.pageCount > 0 {
+                v.col("scrubber", ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
+                    v.text_box("position", "${d.page + 1}/${d.pageCount}", .Fill, .Fixed(14.0), label)
+                    if d.pageCount > 1 {
+                        // The platform applies the actual seek, on the open chapter
+                        // only. This slider cannot land on an adjacent chapter card.
+                        let width = std.f32.min(110.0, std.f32.max(52.0, v.width() * 0.27))
+                        reader_slider(m,"page","Page ${d.page + 1} of ${d.pageCount}",d.page.to_f32(),
+                            ReaderRange { low:0.0,high:(d.pageCount-1).to_f32(),step:1.0 },width,30.0,
+                            "reader.seek",0,mut v)
+                    }
+                }
+            } else if !d.manga {
+                let text = if d.progress < 0 { "–" } else { "${d.progress}%" }
+                v.text_box("progress", text, .Fixed(40.0), .Fixed(20.0), label)
+                v.describe_label(if d.progress < 0 { "Reading position unavailable" } else { "Reading position ${d.progress} percent" })
+                reader_action(m,"Find in chapter", "magnifyingglass", "reader.find", 0, d.find, false, t, mut v)
+                if d.comments { reader_action(m,"Chapter comments", "bubble.left.and.bubble.right", "reader.comments", 0, true, false, t, mut v) }
+            }
+            reader_action(m,"Next chapter", "chevron.forward", "reader.next", 0, d.next, false, t, mut v)
+        }
+    }
+}
+
+const READER_ROW_HEIGHT: f32 = 62.0
+fn reader_pitch(m: Model) -> f32 { std.f32.max(READER_ROW_HEIGHT, m.projection.scale * 35.0 + 10.0) }
+fn reader_window(m: Model) -> (u64, u64) {
+    let r = m.reader
+    let pitch = reader_pitch(m)
+    let start = if r.data.before { 48.0 } else { 0.0 }
+    let at = std.f32.max(0.0, r.offset - start)
+    let first = (at / pitch).to_u64().saturating_sub(2u64)
+    let end = ((at + r.viewport) / pitch).to_u64() + 3u64
+    (std.num.min(r.indices.len(), first), std.num.min(r.indices.len(), end))
+}
+
+fn reader_directory(m: Model, mut v: ui.View<Message>) {
+    let r = m.reader
+    let d = r.data
+    let t = palette(m.projection.dark)
+    let text = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0 * m.projection.scale, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * m.projection.scale, ui.FACE_REGULAR) })
+    let sel = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(13.0 * m.projection.scale, ui.FACE_SEMIBOLD) })
+    let currentStyle = v.style(ui.Style { bg: .Some(t.surface), radius: 5.0 })
+    let bg = v.style(ui.Style { bg: .Some(t.bg) })
+    let pitch = reader_pitch(m)
+    let (first, end) = reader_window(m)
+    v.col("reader-directory", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.xy(16.0, 8.0), style: bg }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.col("title", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text_box("heading", "Chapters", .Fill, .Hug, text); v.describe_heading()
+                v.text_box("book", d.title, .Fill, .Hug, sub)
+            }
+            app_button(m, "Done", "reader.close", 0, "", mut v)
+        }
+        app_text_field(m, "chapter-search", r.query, if d.complete { "Search every chapter" } else { "Search loaded chapters" }, "reader.search", mut v)
+        v.row("tools", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            app_button(m, if d.ascending { "Oldest first" } else { "Newest first" }, "reader.order", 0, "", mut v)
+            app_button(m, "Current", "reader.current", 0, "", mut v)
+            if d.complete { app_button(m, match r.filter { "unread" => "Unread", "downloaded" => "Downloaded", "bookmarked" => "Bookmarked", _ => "All" }, "reader.filter-menu", 0, "", mut v) }
+        }
+        if r.choice == 99 {
+            v.row("filters", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                for value in ["all", "unread", "downloaded", "bookmarked"] {
+                    app_button(m, value, "reader.filter", 0, value, mut v)
+                }
+            }
+        }
+        v.row("jump", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            app_text_field(m, "jump-field", r.jump, "Chapter number", "reader.jump-text", mut v)
+            app_button(m, "Go", "reader.jump", 0, "", mut v)
+        }
+        if !r.jumpError.is_empty() { v.text_box("jump-error", r.jumpError, .Fill, .Hug, sub) }
+        v.text_box("count", if d.complete { "${r.indices.len()} of ${d.total} chapters" } else { "${d.rows.len()} loaded of ${d.total} chapters" }, .Fill, .Hug, sub)
+        if d.loading { v.text_box("loading", "Loading chapters…", .Fill, .Hug, sub); v.describe_live_polite() }
+        if !d.error.is_empty() {
+            v.text_box("error", d.error, .Fill, .Hug, sub)
+            app_button(m, "Retry", "reader.retry", 0, "", mut v)
+        }
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            if d.before {
+                v.row("previous-window", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, justify: .Center }) { mut v =>
+                    app_button(m, "Load more chapters", "reader.before", 0, "", mut v)
+                }
+            }
+            if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * pitch)) }
+            for index in first..end {
+                let row = d.rows[r.indices[index]]
+                let isCurrent = row.id == d.current
+                v.row("chapter-${row.id}", ui.Box { w: .Fill, h: .Fixed(pitch), style: if isCurrent { currentStyle } else { ui.StyleId.none() }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                    v.text_box("ordinal", "${row.ordinal}", .Fixed(39.0), .Fixed(23.0), if isCurrent { sel } else { sub })
+                    v.col("name", ui.Box { w: .Fill, gap: 2.0, justify: .Center }) { mut v =>
+                        v.text_box("chapter", row.name, .Fill, .Fixed(22.0 * m.projection.scale), text)
+                        if !row.scanlator.is_empty() { v.text_box("scanlator", row.scanlator, .Fill, .Fixed(16.0 * m.projection.scale), sub) }
+                    }
+                    if isCurrent { app_symbol(m,"current", "book.fill", 22.0, 18.0, 1u8, .Color { color: t.accent },mut v); v.decorative() }
+                    if row.bookmarked { app_symbol(m,"bookmark", "bookmark.fill", 18.0, 14.0, 1u8, .Color { color: t.muted },mut v); v.decorative() }
+                    if row.downloaded { app_symbol(m,"download", "arrow.down.circle", 18.0, 14.0, 1u8, .Color { color: t.muted },mut v); v.decorative() }
+                }
+                if d.selectable { v.on_click(.App("reader.select", row.id, "")) }
+                else { v.describe(ui.DISABLED,"") }
+                v.describe_label("${row.ordinal}, ${row.name}${if row.scanlator.is_empty() { "" } else { ", ${row.scanlator}" }}${if row.bookmarked { ", bookmarked" } else { "" }}${if row.downloaded { ", downloaded" } else { "" }}")
+                if isCurrent { v.describe(ui.SELECTED, "") }
+            }
+            if end < r.indices.len() { v.spacer("below", .Fill, .Fixed((r.indices.len()-end).to_f32() * pitch)) }
+            if r.indices.is_empty() && !d.loading { v.text_box("empty", "No chapters match.", .Fill, .Hug, sub) }
+            if d.after {
+                v.row("next-window", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, justify: .Center }) { mut v =>
+                    app_button(m, "Load more chapters", "reader.after", 0, "", mut v)
+                }
+            }
+        }
+    }
+}
+
+pub fn observe_reader(mut m: Model, mut scene: ui.Scene<Message>) {
+    if m.route().kind != "reader-directory" { return }
+    let id = ui.key("root").child("viewport").child("reader-directory").child("reader-directory").child("rows")
+    let .Some(range) = scene.scroll_range_of(id) else { return }
+    let pitch = reader_pitch(m)
+    let old = reader_window(m)
+    let at = std.f32.clamp(scene.scroll_of(id), 0.0, range.most)
+    m.reader.viewport = range.height
+    if m.reader.pendingAnchor {
+        let rowIndex: u64 = 0
+        for i in 0..m.reader.indices.len() {
+            if m.reader.data.rows[m.reader.indices[i]].id == m.reader.anchorID { rowIndex = i; break }
+        }
+        let start = if m.reader.data.before { 48.0 } else { 0.0 }
+        let point = if m.reader.anchorID == 0 { 0.0 } else {
+            start + rowIndex.to_f32() * pitch - if m.reader.anchorLeading { 0.0 } else { (range.height - pitch) * 0.5 }
+        }
+        let target = std.f32.clamp(point, 0.0, range.most)
+        if scene.eph.scroll_by(id, target-at, range.most, scene.now_ns) { scene.scroll_moved = true }
+        m.reader.offset = target
+        m.reader.pendingAnchor = false
+        scene.invalidate()
+        return
+    }
+    if std.f32.abs(at - m.reader.offset) > 0.5 { m.reader.userScrolled = true }
+    m.reader.offset = at
+    if old != reader_window(m) { scene.invalidate() }
+    if !m.reader.userScrolled || !m.reader.query.is_empty() || m.reader.data.loading || !m.reader.data.error.is_empty() { return }
+    if m.reader.data.before && m.reader.data.automaticBefore && !m.reader.requestedBefore && at <= pitch {
+        m.reader.requestedBefore = true
+        m.emit("reader.before", 0, "")
+    } else if m.reader.data.after && m.reader.data.automaticAfter && !m.reader.requestedAfter && range.most-at <= pitch {
+        m.reader.requestedAfter = true
+        m.emit("reader.after", 0, "")
+    }
+}
+
+/// Stable preference identifiers are shared by the native settings adapter;
+/// labels, ranges, choices, section order, and disclosure are owned here.
+struct ReaderChoice { value: str, label: str }
+fn choices(values: [str], labels: [str]) -> Vec<ReaderChoice> {
+    let out: Vec<ReaderChoice> = []
+    for i in 0..std.num.min(values.len, labels.len) { out.push(ReaderChoice { value: values[i].clone(), label: labels[i].clone() }) }
+    move out
+}
+fn reader_options(id: u64) -> Vec<ReaderChoice> {
+    match id {
+        6 => choices(["Georgia","Palatino","Times New Roman","System","Helvetica Neue","Avenir","Charter","Iowan Old Style","Open-Dyslexic"], ["Georgia","Palatino","Times New Roman","System","Helvetica Neue","Avenir","Charter","Iowan Old Style","Open-Dyslexic"])
+        15 => choices(["1","2","3"], ["1 line","2 lines","3 lines"])
+        16 => choices(["low","mid","high"], ["Low","Medium","High"])
+        21 => choices(["none","auto","dnd","work","sleep"], ["Off","System auto","Do Not Disturb","Work Focus","Sleep Focus"])
+        50 => choices(["pager","webtoon"], ["Paged","Webtoon"])
+        51 => choices(["leftToRight","rightToLeft"], ["Left to right","Right to left"])
+        52 => choices(["standard","lShaped","kindlish","edge","disabled"], ["Default","L-shaped","Kindle-style","Edges","Disabled"])
+        57 => choices(["long","medium","short"], ["Long","Medium","Short"])
+        58 => choices(["continuous","stepped"], ["Continuous","A screen at a time"])
+        65 => choices(["true","false"], ["Swipe up","Swipe down"])
+        _ => []
+    }
+}
+
+struct ReaderRange { low: f32, high: f32, step: f32 }
+fn reader_range(id: u64) -> Option<ReaderRange> {
+    match id {
+        1 => .Some(ReaderRange { low: 12.0, high: 32.0, step: 1.0 })
+        2 => .Some(ReaderRange { low: 0.0, high: 1.0, step: 0.01 })
+        7 => .Some(ReaderRange { low: 1.0, high: 2.5, step: 0.05 })
+        8 => .Some(ReaderRange { low: 0.0, high: 48.0, step: 2.0 })
+        9 => .Some(ReaderRange { low: 0.0, high: 80.0, step: 4.0 })
+        10 => .Some(ReaderRange { low: -5.0, high: 30.0, step: 1.0 })
+        11 => .Some(ReaderRange { low: 0.0, high: 50.0, step: 2.0 })
+        12 => .Some(ReaderRange { low: 0.0, high: 100.0, step: 5.0 })
+        13 => .Some(ReaderRange { low: 0.1, high: 0.65, step: 0.05 })
+        56 => .Some(ReaderRange { low: 0.6, high: 1.0, step: 0.05 })
+        59 => .Some(ReaderRange { low: 10.0, high: 600.0, step: 5.0 })
+        61 => .Some(ReaderRange { low: 20.0, high: 1200.0, step: 10.0 })
+        62 => .Some(ReaderRange { low: 10.0, high: 600.0, step: 10.0 })
+        63 => .Some(ReaderRange { low: 100.0, high: 3000.0, step: 50.0 })
+        64 => .Some(ReaderRange { low: 0.5, high: 6.0, step: 0.1 })
+        _ => .None
+    }
+}
+
+fn reader_bool_id(id: u64) -> bool {
+    id == 3 || id == 4 || id == 14 || id == 17 || id == 22 || id == 53 || id == 54 || id == 55 || id == 60
+}
+
+fn reader_heading(m: Model, title: str, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0*m.projection.scale, ui.FACE_SEMIBOLD) })
+    v.text_box("section-${title}", title, .Fill, .Hug, st)
+    v.describe_heading()
+}
+
+fn reader_toggle(m: Model, id: u64, label: str, enabled: bool, mut v: ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let on = m.reader.flag(id)
+    let st = v.style(ui.Style { bg: .Some(t.surface), color: .Some(if enabled { t.text } else { t.muted }), radius: 7.0, pressed_opacity: .Some(0.74), font: ui.Font.sized(14.0*m.projection.scale, ui.FACE_REGULAR) })
+    let chip = v.style(ui.Style { color: .Some(if on { t.accent } else { t.muted }), font: ui.Font.sized(13.0*m.projection.scale, ui.FACE_SEMIBOLD) })
+    v.row("toggle-${id}", ui.Box { w: .Fill, h: .Fixed(std.f32.max(44.0, 28.0*m.projection.scale)), pad: ui.Insets.xy(12.0, 5.0), style: st, align: .Center }) { mut v =>
+        v.text_box("label", label, .Fill, .Hug, st)
+        v.text_box("value", if on { "On" } else { "Off" }, .Hug, .Hug, chip)
+    }
+    v.describe_switch(on); v.describe_label(label)
+    if enabled { v.on_click(.App("reader.set", id, if on { "false" } else { "true" })) }
+    else { v.describe(ui.DISABLED, "") }
+}
+
+fn reader_choice(m: Model, id: u64, label: str, mut v: ui.View<Message>) {
+    let options = reader_options(id)
+    let value = m.reader.preference(id)
+    let summary = value
+    for o in options { if o.value == value { summary = o.label; break } }
+    app_button(m, "${label} · ${summary}", "reader.choice", id, "", mut v)
+    if m.reader.choice == id {
+        v.col("options-${id}", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            for o in options {
+                app_button(m, if o.value == value { "✓ ${o.label}" } else { o.label }, "reader.set", id, o.value, mut v)
+                v.describe_radio(o.value == value)
+            }
+        }
+    }
+}
+
+fn reader_snap(n: f32, range: ReaderRange) -> f32 {
+    std.f32.clamp(range.low + std.f32.round((n-range.low)/range.step)*range.step,range.low,range.high)
+}
+
+/// Discrete, retained scrubber. Page turns and preference steps never drift
+/// between integer pages/declared detents; the service receives only one exact
+/// normalized value. No new dependency or private platform runtime.
+fn reader_slider(m: Model, key: str, label: str, value: f32, range: ReaderRange, width: f32,
+    height: f32, action: str, id:u64, mut v:ui.View<Message>) {
+    let t = palette(m.projection.dark)
+    let n = reader_snap(value,range)
+    let ratio = if range.high > range.low { (n-range.low)/(range.high-range.low) } else { 0.0 }
+    let track = v.style(ui.Style { bg:.Some(t.border), radius:2.0 })
+    let ink = v.style(ui.Style { bg:.Some(t.accent), radius:2.0 })
+    let thumb = v.style(ui.Style { bg:.Some(t.accent),radius:7.0 })
+    let next = reader_snap(n+range.step,range)
+    let previous = reader_snap(n-range.step,range)
+    v.stack(key,ui.Box { w:.Fixed(width),h:.Fixed(height) }) { mut v =>
+        v.rect("hit",ui.Box { w:.Fill,h:.Fill })
+        v.on_click(.App(action.clone(),id,"${next}"))
+        v.on_drag(|ev:ui.DragEvent| -> Option<Message> {
+            if ev.kind is .Cancel {
+                return if action == "reader.tts-seek" { .Some(.App("reader.tts-cancel",0,"")) } else { .None }
+            }
+            let r=std.f32.clamp((ev.x-ev.rect.x)/std.f32.max(1.0,ev.rect.w),0.0,1.0)
+            let snapped = reader_snap(range.low+(range.high-range.low)*r,range)
+            if action == "reader.tts-seek" {
+                return .Some(.App(if ev.kind is .End { "reader.tts-commit" } else { "reader.tts-preview" },0,"${snapped}"))
+            }
+            if snapped == n { .None } else { .Some(.App(action.clone(),id,"${snapped}")) }
+        })
+        // 0.0.26's iOS semantic ABI exposes press/focus but not range
+        // roles. The native adapter maps this explicit prefix to Apple's
+        // adjustable trait and routes increments/decrements to these keys.
+        v.describe_label("Adjustable control: ${label}")
+        v.describe_range(n,range.low,range.high,true,true)
+        v.on_key(.Left,ui.Mods{},.App(action.clone(),id,"${previous}"))
+        v.on_key(.Right,ui.Mods{},.App(action.clone(),id,"${next}"))
+        v.on_key(.Down,ui.Mods{},.App(action.clone(),id,"${previous}"))
+        v.on_key(.Up,ui.Mods{},.App(action.clone(),id,"${next}"))
+        v.row("visual",ui.Box { w:.Fill,h:.Fill,align:.Center }) { mut v =>
+            v.decorative()
+            v.stack("track",ui.Box { w:.Fill,h:.Fixed(4.0),style:track }) { mut v =>
+                v.rect("progress",ui.Box { w:.Fixed(width*ratio),h:.Fill,style:ink })
+            }
+        }
+        v.row("handle",ui.Box { w:.Fill,h:.Fill,align:.Center }) { mut v =>
+            v.decorative()
+            if ratio > 0.0 { v.spacer("position",.Fixed((width-14.0)*ratio),.Fixed(1.0)) }
+            v.rect("thumb",ui.Box { w:.Fixed(14.0),h:.Fixed(14.0),style:thumb })
+        }
+    }
+}
+
+fn reader_number(m: Model, id: u64, label: str, suffix: str, mut v: ui.View<Message>) {
+    let .Some(range) = reader_range(id) else { return }
+    let n = m.reader.number(id,range.low)
+    let t = palette(m.projection.dark)
+    let st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0*m.projection.scale, ui.FACE_REGULAR) })
+    let sub = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0*m.projection.scale, ui.FACE_REGULAR) })
+    let shown = if id == 2 || id == 13 || id == 56 { "${std.f32.round(100.0*n).to_i64()}%" }
+        else if id == 7 || id == 64 { "${std.f32.round(n*100.0)/100.0}${suffix}" }
+        else { "${std.f32.round(n).to_i64()}${suffix}" }
+    v.col("range-${id}", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(3.0, 5.0) }) { mut v =>
+        v.row("readout", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text_box("label", label, .Fill, .Hug, st)
+            v.text_box("value", shown, .Hug, .Hug, sub)
+        }
+        let width = std.f32.max(120.0, v.width() - 48.0)
+        reader_slider(m,"slider",label,n,range,width,44.0,"reader.set",id,mut v)
+    }
+}
+
+struct ReaderTheme { name: str, bg: str, ink: str, bgRGB: u32, inkRGB: u32 }
+fn reader_themes() -> Vec<ReaderTheme> {
+    [ReaderTheme { name:"Original", bg:"", ink:"", bgRGB:0xf3efe5, inkRGB:0x252e24 },
+     ReaderTheme { name:"Quiet", bg:"#0A0A0C", ink:"#BDBBC5", bgRGB:0x0a0a0c, inkRGB:0xbdbbc5 },
+     ReaderTheme { name:"Paper", bg:"#1C1C1E", ink:"#E5E5EA", bgRGB:0x1c1c1e, inkRGB:0xe5e5ea },
+     ReaderTheme { name:"Bold", bg:"#000000", ink:"#FFFFFF", bgRGB:0, inkRGB:0xffffff },
+     ReaderTheme { name:"Calm", bg:"#362E26", ink:"#EADBCC", bgRGB:0x362e26, inkRGB:0xeadbcc },
+     ReaderTheme { name:"Focus", bg:"#1C1B16", ink:"#E6DEC9", bgRGB:0x1c1b16, inkRGB:0xe6dec9 },
+     ReaderTheme { name:"Daylight", bg:"#FFFFFF", ink:"#24282E", bgRGB:0xffffff, inkRGB:0x24282e },
+     ReaderTheme { name:"Ivory", bg:"#F8F3E8", ink:"#39352E", bgRGB:0xf8f3e8, inkRGB:0x39352e },
+     ReaderTheme { name:"Sepia", bg:"#F5E6CE", ink:"#514030", bgRGB:0xf5e6ce, inkRGB:0x514030 },
+     ReaderTheme { name:"Sage", bg:"#E6EDE5", ink:"#293C32", bgRGB:0xe6ede5, inkRGB:0x293c32 },
+     ReaderTheme { name:"Dusk", bg:"#242135", ink:"#E0DAEA", bgRGB:0x242135, inkRGB:0xe0daea },
+     ReaderTheme { name:"Midnight", bg:"#101827", ink:"#D6E0EE", bgRGB:0x101827, inkRGB:0xd6e0ee },
+     ReaderTheme { name:"Forest", bg:"#15241F", ink:"#D6E6DD", bgRGB:0x15241f, inkRGB:0xd6e6dd }]
+}
+fn reader_theme_cards(m: Model, compact: bool, mut v: ui.View<Message>) {
+    let themes = reader_themes()
+    let n = if compact { 6u64 } else { themes.len() }
+    let t = palette(m.projection.dark)
+    for line in 0..((n+2u64)/3u64) {
+        v.row("theme-row-${line}", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+            for i in line*3u64..std.num.min(n,line*3u64+3u64) {
+                let p = themes[i]
+                let selected = m.reader.preference(19) == p.bg && m.reader.preference(20) == p.ink
+                let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(p.bgRGB,1.0)),
+                    color: .Some(ui.Color.from_rgb(p.inkRGB,1.0)),
+                    border: .Some(if selected { t.accent } else { t.border }), radius: 8.0,
+                    text_align: .Some(.Center), pressed_opacity: .Some(0.74) })
+                v.col("theme-${i}", ui.Box { w: .Fill, h: .Fixed(74.0), style: st, justify: .Center, align: .Center, gap: 4.0 }) { mut v =>
+                    let large = v.style(ui.Style { color: .Some(ui.Color.from_rgb(p.inkRGB,1.0)), font: ui.Font.sized(25.0,ui.FACE_MEDIUM), text_align: .Some(.Center) })
+                    v.text_box("sample", "Aa", .Fill, .Fixed(31.0), large); v.decorative()
+                    v.text_box("name", if selected { "✓ ${p.name}" } else { p.name }, .Fill, .Fixed(24.0), st); v.decorative()
+                }
+                v.on_click(.App("reader.theme", i, "")); v.describe_label(p.name)
+                if selected { v.describe(ui.SELECTED, "") }
+            }
+        }
+    }
+}
+
+fn reader_focus_options(m: Model, mut v: ui.View<Message>) {
+    reader_heading(m,"Haptics & Focus",mut v)
+    reader_toggle(m,22,"Scroll haptics",m.reader.flag(23),mut v)
+    reader_choice(m,21,"Active Focus display",mut v)
+    if m.reader.preference(21) == "auto" {
+        if m.reader.data.focusPermission { app_button(m,"Allow access to Focus status","reader.focus-access",0,"",mut v) }
+        else if !m.reader.data.focusStatus.is_empty() {
+            let st = v.style(ui.Style { color: .Some(palette(m.projection.dark).muted), font: ui.Font.sized(13.0*m.projection.scale,ui.FACE_REGULAR) })
+            v.text_box("focus-status",m.reader.data.focusStatus,.Fill,.Hug,st)
+        }
+    }
+}
+
+fn novel_reader_settings(m: Model, compact: bool, global: bool, mut v: ui.View<Message>) {
+    reader_theme_cards(m,compact,mut v)
+    reader_number(m,1,"Text size"," pt",mut v)
+    reader_toggle(m,3,"Justify text",true,mut v)
+    reader_toggle(m,4,"Bionic reading",true,mut v)
+    if compact {
+        reader_number(m,2,"Brightness","",mut v)
+        app_button(m,"Customize theme","reader.customize",0,"",mut v)
+        return
+    }
+    app_button(m,"Custom background","reader.color",19,"",mut v)
+    app_button(m,"Custom text color","reader.color",20,"",mut v)
+    app_button(m,"Reset to theme colors","reader.reset-colors",0,"",mut v)
+    reader_number(m,12,"Paper grain","%",mut v)
+    app_button(m,"Word highlight color","reader.color",18,"",mut v)
+    app_button(m,"Use theme highlight","reader.reset-highlight",0,"",mut v)
+    reader_number(m,13,"Highlight strength","",mut v)
+    reader_heading(m,"Typography & Reading",mut v)
+    reader_choice(m,6,"Font family",mut v)
+    reader_toggle(m,17,"Keep screen on",true,mut v)
+    reader_heading(m,"Spacing & Margins",mut v)
+    reader_number(m,7,"Line spacing","×",mut v)
+    reader_number(m,8,"Horizontal margins"," pt",mut v)
+    reader_number(m,9,"Vertical padding"," pt",mut v)
+    reader_number(m,10,"Character spacing","%",mut v)
+    reader_number(m,11,"Word spacing","%",mut v)
+    reader_heading(m,"Line Focus",mut v)
+    reader_toggle(m,14,"Line focus ruler",true,mut v)
+    if m.reader.flag(14) {
+        reader_choice(m,15,"Focused lines",mut v)
+        reader_choice(m,16,"Background dimming",mut v)
+    }
+    reader_focus_options(m,mut v)
+    if global { app_button(m,"Reset novel defaults","reader.reset-novel",0,"",mut v) }
+}
+
+/// These are the identical normalized regions from the actual native input
+/// engine. Blood paints them; neither renderer nor host duplicates the gesture
+/// boundaries or guesses at inverted/RTL behavior.
+fn reader_zone_diagram(m: Model, mut v:ui.View<Message>) {
+    let zones = m.reader.data.zones
+    if zones.is_empty() { return }
+    let t = palette(m.projection.dark)
+    let w = 160.0; let h = 184.0
+    let bg = v.style(ui.Style{bg:.Some(t.surface),radius:8.0,clip_children:true})
+    v.row("tap-diagram-lane",ui.Box{w:.Fill,h:.Fixed(h+8.0),align:.Center,justify:.Center}){mut v=>
+        v.stack("tap-diagram",ui.Box{w:.Fixed(w),h:.Fixed(h),style:bg}){mut v=>
+            for i in 0..zones.len() {
+                let z=zones[i]
+                if z.x<0.0 || z.y<0.0 || z.width<=0.0 || z.height<=0.0 || z.x+z.width>1.001 || z.y+z.height>1.001 { continue }
+                let color=if z.action=="Back" { ui.Color.from_rgb(0xad431f,0.45) }
+                    else if z.action=="Next" { ui.Color.from_rgb(0x668f62,0.52) } else { t.bg }
+                let st=v.style(ui.Style{bg:.Some(color),color:.Some(t.text),
+                    font:ui.Font.sized(11.0,ui.FACE_SEMIBOLD),text_align:.Some(.Center),border:.Some(t.border)})
+                v.col("zone-${i}",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets{left:z.x*w,top:z.y*h,right:0.0,bottom:0.0}}){mut v=>
+                    v.text_box("label",z.action,.Fixed(z.width*w),.Fixed(z.height*h),st)
+                }
+                v.decorative()
+            }
+        }
+        v.describe_label("Tap zones preview: Back, Menu, Next regions as currently configured")
+    }
+}
+fn manga_reader_settings(m: Model, compact: bool, global: bool, mut v: ui.View<Message>) {
+    reader_heading(m,"Reading mode",mut v)
+    reader_choice(m,50,"Mode",mut v)
+    if !compact && (global || m.reader.preference(50) == "pager") { reader_choice(m,51,"Page direction",mut v) }
+    reader_choice(m,52,"Tap zones",mut v)
+    reader_toggle(m,53,"Invert tap zones",true,mut v)
+    reader_zone_diagram(m,mut v)
+    reader_choice(m,58,"Auto scroll style",mut v)
+    reader_toggle(m,60,"Hold to scroll",true,mut v)
+    if compact { app_button(m,"More settings","reader.customize",0,"",mut v); return }
+    reader_toggle(m,54,"Volume buttons",true,mut v)
+    if m.reader.flag(54) { reader_toggle(m,55,"Invert volume buttons",true,mut v) }
+    if global || m.reader.preference(50) == "webtoon" {
+        reader_heading(m,"Webtoon strip",mut v)
+        reader_number(m,56,"Strip width","",mut v)
+        reader_choice(m,57,"Scroll momentum",mut v)
+        reader_number(m,59,"Auto scroll speed"," pt/s",mut v)
+        if m.reader.flag(60) {
+            reader_heading(m,"Hold to scroll",mut v)
+            reader_number(m,61,"Base speed"," pt/s",mut v)
+            reader_number(m,62,"Minimum speed"," pt/s",mut v)
+            reader_number(m,63,"Maximum speed"," pt/s",mut v)
+            reader_number(m,64,"Drag sensitivity"," pt/s per pt",mut v)
+            reader_choice(m,65,"Faster when swiping",mut v)
+        }
+    }
+    if !global {
+        reader_heading(m,"Settings scope",mut v)
+        if m.reader.flag(66) {
+            app_button(m,"Use for all series","reader.make-default",0,"",mut v)
+            app_button(m,"Reset this series to default","reader.reset-series",0,"",mut v)
+        }
+    }
+    reader_focus_options(m,mut v)
+    if global { app_button(m,"Reset manga defaults","reader.reset-manga",0,"",mut v) }
+}
+
+fn reader_settings(m: Model, mut v: ui.View<Message>) {
+    let mode = m.reader.data.settingsMode
+    let compact = mode == "novel-quick" || mode == "manga-quick"
+    let global = mode == "novel-global" || mode == "manga-global"
+    let t = palette(m.projection.dark)
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(23.0*m.projection.scale, ui.FACE_SEMIBOLD) })
+    let bg = v.style(ui.Style { bg: .Some(t.bg) })
+    v.col("reader-settings", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.xy(16.0,8.0), style: bg }) { mut v =>
+        if !global {
+            v.row("header", ui.Box { w: .Fill, h: .Fixed(48.0), gap: 4.0, align: .Center }) { mut v =>
+                reader_action(m,"Close", "xmark", "reader.close", 0, true, false, t, mut v)
+                v.text_box("title", if m.reader.data.manga { "Manga settings" } else if compact { "Themes & Settings" } else { "Customize theme" }, .Fill, .Hug, title); v.describe_heading()
+                if !compact && !m.reader.data.manga { reader_action(m,"Keep changes", "checkmark", "reader.keep", 0, true, true, t, mut v) }
+            }
+        }
+        v.scroll("settings-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            if m.reader.data.manga { manga_reader_settings(m,compact,global,mut v) }
+            else { novel_reader_settings(m,compact,global,mut v) }
+        }
+    }
+}
+
+fn reader_time(seconds: f32) -> str {
+    let n = std.f32.max(0.0,seconds).to_u64()
+    let h = n/3600
+    let min = (n/60)%60
+    let sec = n%60
+    let mm = if min<10 { "0${min}" } else { "${min}" }
+    let ss = if sec<10 { "0${sec}" } else { "${sec}" }
+    if h>0 { "${h}:${mm}:${ss}" } else { "${min}:${ss}" }
+}
+
+fn reader_tts(m: Model, mut v:ui.View<Message>) {
+    let r = m.reader
+    let d = r.data
+    let t = palette(m.projection.dark)
+    let bar = v.style(ui.Style { bg:.Some(t.surface) })
+    let status = v.style(ui.Style { color:.Some(t.muted),font:ui.Font.sized(12.0,ui.FACE_MEDIUM),text_align:.Some(.Center) })
+    let time = if r.scrubbing { r.scrubTime } else { d.elapsed }
+    v.col("reader-tts",ui.Box { w:.Fill,h:.Fill,pad:ui.Insets.xy(16.0,3.0),gap:2.0,style:bar }) { mut v =>
+        if d.duration > 0.0 {
+            let width = std.f32.max(120.0,v.width()-32.0)
+            reader_slider(m,"playback","Playback progress",std.f32.clamp(time,0.0,d.duration),
+                ReaderRange { low:0.0,high:d.duration,step:0.1 },width,30.0,"reader.tts-seek",0,mut v)
+        }
+        v.row("time",ui.Box { w:.Fill,align:.Center,gap:8.0 }) { mut v =>
+            v.text_box("elapsed",reader_time(time),.Hug,.Fixed(16.0),status)
+            v.text_box("status",d.playbackStatus,.Fill,.Fixed(16.0),status)
+            v.text_box("remaining","-${reader_time(d.duration-time)}",.Hug,.Fixed(16.0),status)
+        }
+        v.row("transport",ui.Box { w:.Fill,h:.Fixed(46.0),align:.Center,justify:.Center,gap:7.0 }) { mut v =>
+            reader_action(m,if d.sleep.is_empty() || d.sleep=="Off" { "Sleep timer" } else { "Sleep timer: ${d.sleep}" },
+                "moon.zzz.fill","reader.tts-sleep",0,true,!d.sleep.is_empty()&&d.sleep!="Off",t,mut v)
+            reader_action(m,"Rewind 15 seconds","gobackward.15","reader.tts-back",0,true,false,t,mut v)
+            reader_action(m,if d.buffering { "Buffering" } else if d.playing { "Pause" } else { "Play" },
+                if d.buffering { "hourglass" } else if d.playing { "pause.fill" } else { "play.fill" },
+                "reader.tts-play",0,true,true,t,mut v)
+            reader_action(m,"Fast forward 30 seconds","goforward.30","reader.tts-forward",0,true,false,t,mut v)
+            app_button(m,d.rate,"reader.tts-rate",0,"",mut v)
+        }
+        v.row("secondary",ui.Box { w:.Fill,h:.Fixed(46.0),align:.Center,gap:6.0 }) { mut v =>
+            reader_action(m,"Reader settings","textformat.size","reader.tts-settings",0,true,false,t,mut v)
+            app_button(m,"Voice · ${d.voice}","reader.tts-voice",0,"",mut v)
+            if d.bookmarkable {
+                reader_action(m,"Bookmark chapter",if d.bookmarked { "bookmark.fill" } else { "bookmark" },"reader.tts-bookmark",0,true,d.bookmarked,t,mut v)
+            }
+        }
+    }
+}
+
+pub fn draw_reader(m: Model, mut v: ui.View<Message>) {
+    match m.route().kind {
+        "reader-top" => reader_top(m,mut v)
+        "reader-bottom" => reader_bottom(m,mut v)
+        "reader-directory" => reader_directory(m,mut v)
+        "reader-settings" => reader_settings(m,mut v)
+        "reader-tts" => reader_tts(m,mut v)
+        "reader-follow" => { app_button(m,"Back to current","reader.tts-follow",0,"",mut v) }
+        _ => ()
+    }
+}
+
+fn reader_valid_pref(r: ReaderState, id: u64, value: str) -> bool {
+    // A control must refer to a present, valid host preference. Unrelated or
+    // stale commands from a replaced settings projection cannot write defaults.
+    let found = false
+    for p in r.data.prefs { if p.id == id { found = true; break } }
+    if !found || (id == 22 && !r.flag(23)) { return false }
+    if reader_bool_id(id) { return value == "true" || value == "false" }
+    if reader_range(id) is .Some(range) {
+        let n = std.num.parse_f32(value) catch { std.Malformed { .. } => return false }
+        return std.f32.is_finite(n) && n >= range.low - 0.0001 && n <= range.high + 0.0001
+    }
+    for o in reader_options(id) { if o.value == value { return true } }
+    false
+}
+
+pub fn reader_event(mut m: Model, action: str, id: u64, value: str) {
+    let kind = m.route().kind
+    let d = m.reader.data
+    if kind == "reader-top" {
+        match action {
+            "reader.dismiss" => m.emit(action,0,"")
+            "reader.settings" => m.emit(action,0,"")
+            "reader.bookmark" => { if d.bookmarkable { m.emit(action,0,"") } }
+            "reader.narrate" => { if d.narration != "disabled" && d.narration != "preparing" { m.emit(action,0,"") } }
+            "reader.auto" => { if d.autoscroll { m.emit(action,0,"") } }
+            _ => ()
+        }
+        return
+    }
+    if kind == "reader-bottom" {
+        match action {
+            "reader.directory" => m.emit(action,0,"")
+            "reader.previous" => { if d.previous { m.emit(action,0,"") } }
+            "reader.next" => { if d.next { m.emit(action,0,"") } }
+            "reader.find" => { if d.find { m.emit(action,0,"") } }
+            "reader.comments" => { if d.comments { m.emit(action,0,"") } }
+            "reader.seek" => {
+                let n = std.num.parse_f32(value) catch { std.Malformed { .. } => return }
+                if d.manga && d.pageCount > 1 && std.f32.is_finite(n) && n >= 0.0 && n <= (d.pageCount-1).to_f32() { m.emit(action,std.f32.round(n).to_u64(),"") }
+            }
+            _ => ()
+        }
+        return
+    }
+    if kind == "reader-follow" {
+        if action == "reader.tts-follow" { m.emit(action,0,"") }
+        return
+    }
+    if kind == "reader-tts" {
+        match action {
+            "reader.tts-preview" | "reader.tts-commit" | "reader.tts-seek" => {
+                let n = std.num.parse_f32(value) catch { std.Malformed { .. } => return }
+                if d.duration <= 0.0 {
+                    if m.reader.scrubbing { m.reader.scrubbing=false; m.emit("reader.tts-cancel",0,"") }
+                    return
+                }
+                if !std.f32.is_finite(n) || n < 0.0 || (action == "reader.tts-seek" && n > d.duration+0.001) { return }
+                // A live rendition's duration may change while the finger is
+                // down. Commit the clamped final value and end preview state.
+                let at = std.f32.clamp(n,0.0,d.duration)
+                m.reader.scrubbing = action == "reader.tts-preview"
+                m.reader.scrubTime = at
+                m.emit(if m.reader.scrubbing { "reader.tts-preview" } else { "reader.tts-seek" },0,"${at}")
+            }
+            "reader.tts-cancel" => { m.reader.scrubbing = false; m.emit(action,0,"") }
+            "reader.tts-bookmark" => { if d.bookmarkable { m.emit(action,0,"") } }
+            "reader.tts-play" | "reader.tts-back" | "reader.tts-forward" | "reader.tts-rate" |
+            "reader.tts-sleep" | "reader.tts-voice" | "reader.tts-settings" => m.emit(action,0,"")
+            _ => ()
+        }
+        return
+    }
+    if kind == "reader-directory" {
+        match action {
+            "reader.close" => m.emit(action,0,"")
+            "reader.search" => { if value.len() <= 2048 { m.reader.query = value.clone(); m.reader.reindex(); m.reader.seek(0,true) } }
+            "reader.filter-menu" => { m.reader.choice = if m.reader.choice == 99 { 0 } else { 99 } }
+            "reader.filter" => {
+                if d.complete && (value == "all" || value == "unread" || value == "downloaded" || value == "bookmarked") {
+                    m.reader.filter = value.clone(); m.reader.choice = 0; m.reader.reindex(); m.reader.seek(0,true)
+                }
+            }
+            "reader.order" => {
+                let order = !d.ascending
+                let current = d.current
+                m.reader.data.ascending = order
+                m.reader.reindex()
+                m.reader.seek(current,false)
+                m.emit(action,0,if order { "true" } else { "false" })
+            }
+            "reader.jump-text" => { if value.len() <= 24 { m.reader.jump = value.clone() } }
+            "reader.current" => {
+                let complete = d.complete; let current = d.current
+                m.reader.query = ""; m.reader.filter = "all"; m.reader.jumpError = ""
+                m.reader.reindex()
+                if complete { m.reader.seek(current,false) } else { m.emit(action,0,"") }
+            }
+            "reader.jump" | "reader.jump-text.submit" => {
+                let complete = d.complete
+                let total = d.total
+                let raw = if action == "reader.jump-text.submit" { value.clone() } else { m.reader.jump.clone() }
+                let n = std.num.parse_u64(std.text.trim(raw)) catch { _ => { m.reader.jumpError = "Enter a chapter number from this book."; return } }
+                if n == 0 || (!complete && n > total) { m.reader.jumpError = "Enter a chapter number from this book."; return }
+                let wanted = 0u64
+                if complete { for row in d.rows { if row.ordinal == n { wanted = row.id; break } } }
+                m.reader.query = ""; m.reader.filter = "all"; m.reader.jumpError = ""; m.reader.jump = ""
+                m.reader.reindex()
+                if !complete { m.emit("reader.jump",n,""); return }
+                if wanted != 0 { m.reader.seek(wanted,false); return }
+                m.reader.jumpError = "That chapter is not in the directory."
+            }
+            "reader.select" => {
+                if !d.selectable { return }
+                let exists = false
+                for row in d.rows { if row.id == id { exists = true; break } }
+                if exists { m.emit(action,id,"") }
+            }
+            "reader.before" => { if d.before && !d.loading && !m.reader.requestedBefore { m.reader.requestedBefore = true; m.emit(action,0,"") } }
+            "reader.after" => { if d.after && !d.loading && !m.reader.requestedAfter { m.reader.requestedAfter = true; m.emit(action,0,"") } }
+            "reader.retry" => { if !d.loading && !d.error.is_empty() { m.emit(action,0,"") } }
+            _ => ()
+        }
+        return
+    }
+    if kind != "reader-settings" { return }
+    match action {
+        "reader.choice" => {
+            if !reader_options(id).is_empty() {
+                m.reader.choice = if m.reader.choice == id { 0 } else { id }
+            }
+        }
+        "reader.set" => {
+            if reader_valid_pref(m.reader,id,value) {
+                m.reader.choice = 0
+                for i in 0..m.reader.data.prefs.len() {
+                    if m.reader.data.prefs[i].id == id { m.reader.data.prefs[i].value = value.clone(); break }
+                }
+                m.emit(action,id,value)
+            }
+        }
+        "reader.theme" => {
+            let themes = reader_themes()
+            if !d.manga && id < themes.len() {
+                let p = themes[id]
+                m.emit(action,id,"${p.bg}|${p.ink}")
+            }
+        }
+        "reader.color" => { if !d.manga && (id == 18 || id == 19 || id == 20) { m.emit(action,id,"") } }
+        "reader.close" | "reader.keep" | "reader.customize" | "reader.reset-colors" |
+        "reader.reset-highlight" | "reader.reset-novel" | "reader.reset-manga" |
+        "reader.make-default" | "reader.reset-series" | "reader.focus-access" => m.emit(action,0,"")
+        _ => ()
+    }
+}

@@ -1,321 +1,288 @@
+// Browse's Apple adapter. The retained Blood domain owns the screens, routes,
+// drafts, selections, and controls; this file only projects registered sources
+// and persistent records, translates requests, and activates platform services.
+import Foundation
 import SwiftData
-import SwiftUI
 
-enum BrowseKind: String, CaseIterable, Identifiable {
-    case novels, manga
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .novels: "Light Novels"
-        case .manga: "Manga"
-        }
-    }
-
-    var contentKind: ContentKind {
-        switch self {
-        case .novels: .novel
-        case .manga: .manga
-        }
-    }
-}
-
-struct BrowseView: View {
-    @Environment(SourceManager.self) private var sourceManager
-    @Environment(\.isReaderPresented) private var isReaderPresented
-    @AppStorage("browse.kind") private var kindRaw = BrowseKind.novels.rawValue
-    @AppStorage("general.defaultDisplayMode") private var displayMode = DisplayMode.comfortable
-    @State private var searchText = ""
-    @AppStorage("browse.compactSources") private var compactSources = false
-    @State private var showDisplay = false
-    @State private var showMangaSearch = false
-    @State private var migratingSource: MigratingSource?
-    @State private var openSource: SourceTarget?
-    @State private var sourceHandles = BloodCatalogHandles()
-    @State private var heldCounts = HeldCounts()
-    @Query(filter: #Predicate<Entry> { $0.inLibrary }) private var libraryEntries: [Entry]
-
-    private var kind: BrowseKind { BrowseKind(rawValue: kindRaw) ?? .novels }
-
-    /// Hold counts while a reader is updating progress under the mounted tab.
-    private var libraryCounts: [String: Int] {
-        if isReaderPresented, let held = heldCounts.value { return held }
-        let counts = Dictionary(grouping: libraryEntries, by: \.sourceKey).mapValues(\.count)
-        heldCounts.value = counts
-        return counts
-    }
-
-    private var visibleSources: [any CatalogSource] {
-        let all = sourceManager.sources(of: kind.contentKind)
-        let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return term.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(term) }
-    }
-
-    var body: some View {
-        AppNavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                CatalogPageHeader(title: "Browse", subtitle: "Browse by source") {
-                    if kind == .novels {
-                        AppNavigationLink { GlobalSearchView(kind: .novels) } label: {
-                            CatalogActionIcon(symbol: "text.magnifyingglass")
-                        }
-                        .accessibilityLabel("Search across novel sources")
-                    }
-                    Menu {
-                        Toggle("Compact source rows", isOn: $compactSources)
-                        Button("Catalog display", systemImage: "rectangle.grid.2x2") { showDisplay = true }
-                        if kind == .manga {
-                            Button("Search manga sources", systemImage: "magnifyingglass") { showMangaSearch = true }
-                        }
-                    } label: { CatalogActionIcon(symbol: "slider.horizontal.3") }
-                    .accessibilityLabel("Browse options")
-                }
-                CatalogSegmentedPicker(
-                    label: "Catalogue", choices: BrowseKind.allCases,
-                    selection: Binding(get: { kind }, set: { kindRaw = $0.rawValue }),
-                    title: { $0.title }
-                )
-                .padding(.horizontal, 20)
-                CatalogSearchField(text: $searchText, prompt: "Search sources")
-                    .padding(.horizontal, 20)
-                CatalogSectionLabel("Sources · \(visibleSources.count)")
-                sourcesList.appPeerArrival(trigger: kind)
-            }
-            .appBackdrop()
-            .toolbarVisibility(.hidden, for: .navigationBar)
-            .appNavigationDestination(item: $openSource) { target in
-                SourceDetailView(sourceKey: target.key, title: target.name)
-            }
-            .appNavigationDestination(isPresented: $showMangaSearch) { GlobalSearchView(kind: .manga) }
-            .appSheet(isPresented: $showDisplay) {
-                AppNavigationStack {
-                    DisplayOptionsList(displayMode: $displayMode)
-                        .appNavigationTitle("Display")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .appToolbar {
-                            AppToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { showDisplay = false }.bold()
-                            }
-                        }
-                }
-                .appPresentationDetents([.medium, .large])
-            }
-            .appSheet(item: $migratingSource) { source in
-                MigrateSourceSheet(sourceKey: source.key) { migratingSource = nil }
-            }
-        }
-    }
-
-    private var sourcesList: some View {
-        let sources = visibleSources
-        let counts = libraryCounts
-        let rows = sources.map { source in
-            let count = counts[source.key, default: 0]
-            var parts: [String] = []
-            if !source.lang.isEmpty { parts.append(source.lang.uppercased()) }
-            if source.isAdult { parts.append("18+") }
-            if !source.supportsLatest { parts.append("Popular only") }
-            parts.append("\(count) in library")
-            return BloodUIRow(id: sourceHandles.id(for: source.key), title: source.name,
-                              subtitle: parts.joined(separator: " · "), coverURL: source.iconURL,
-                              assetName: source.iconAsset, supportsOptions: count > 0)
-        }
-        let empty = searchText.isEmpty ? "No visible sources" : "No matching sources"
-        return BloodRowsView(rows: rows, layout: .sources(compact: compactSources), status: rows.isEmpty ? empty : nil,
-                             hasMore: false, onTap: { id in
-            guard let key = sourceHandles.key(for: id),
-                  let source = sources.first(where: { $0.key == key }) else { return }
-            openSource = SourceTarget(key: key, name: source.name)
-        }, onOptions: { id in
-            guard let key = sourceHandles.key(for: id), counts[key, default: 0] > 0,
-                  sources.contains(where: { $0.key == key }) else { return }
-            migratingSource = MigratingSource(key: key)
-        })
-    }
-}
-
-/// The heading keeps its subtitle and controls outside the Blood scroll surface;
-/// iOS owns text input, focus and navigation, and Blood owns the scrolling rows.
-struct CatalogPageHeader<Actions: View>: View {
-    let title: String
-    let subtitle: String
-    var source: (any CatalogSource)? = nil
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let source {
-                SourceIconView(source: source, size: 48)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(Typography.largeTitle)
-                    .foregroundStyle(AppTheme.foreground)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(Typography.caption)
-                    .foregroundStyle(AppTheme.mutedForeground)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            actions()
-        }
-        .buttonStyle(AppPlainButtonStyle())
-        .padding(.horizontal, 20)
-        .padding(.top, 7)
-        .padding(.bottom, 3)
-    }
-}
-
-struct CatalogBackBar<Actions: View>: View {
-    @Environment(\.dismiss) private var dismiss
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        HStack {
-            Button { dismiss() } label: {
-                Label("Browse", systemImage: "chevron.left")
-                    .font(Typography.caption)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel("Back to Browse")
-            Spacer()
-            actions()
-        }
-        .buttonStyle(AppPlainButtonStyle())
-        .foregroundStyle(AppTheme.foreground)
-        .padding(.horizontal, 20)
-    }
-}
-
-struct CatalogActionIcon: View {
-    let symbol: String
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.body.weight(.medium))
-            .foregroundStyle(AppTheme.foreground)
-            .frame(width: 44, height: 44)
-            .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(AppTheme.subtleBorder).allowsHitTesting(false) }
-            .contentShape(.rect)
-    }
-}
-
-struct CatalogSectionLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(.caption.weight(.semibold))
-            .tracking(1)
-            .foregroundStyle(AppTheme.mutedForeground)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.horizontal, 20)
-    }
-}
-
-/// Same affordance for catalog kind and a source's actual supported listings.
-struct CatalogSegmentedPicker<Value: Hashable>: View {
-    @Namespace private var indicator
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let label: String
-    let choices: [Value]
-    @Binding var selection: Value
-    let title: (Value) -> String
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(choices, id: \.self) { choice in
-                Button {
-                    guard choice != selection else { return }
-                    Haptics.shared.selection()
-                    selection = choice
-                } label: {
-                    Text(title(choice))
-                        .font(Typography.caption)
-                        .foregroundStyle(choice == selection ? AppTheme.foreground : AppTheme.mutedForeground)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background {
-                            if choice == selection {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(AppTheme.raised)
-                                    .matchedGeometryEffect(id: "selected", in: indicator)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .contentShape(.rect)
-                }
-                .buttonStyle(AppPlainButtonStyle())
-                .accessibilityAddTraits(choice == selection ? .isSelected : [])
-            }
-        }
-        .animation(AppMotion.layoutSettle(reduceMotion: reduceMotion), value: selection)
-        .padding(3)
-        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(AppTheme.subtleBorder).allowsHitTesting(false) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
-    }
-}
-
-struct CatalogSearchField: View {
-    @Binding var text: String
-    let prompt: String
-    var submit: () -> Void = {}
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(AppTheme.mutedForeground)
-                .accessibilityHidden(true)
-            TextField(prompt, text: $text)
-                .font(Typography.body)
-                .foregroundStyle(AppTheme.foreground)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($focused)
-                .onSubmit { submit(); focused = false }
-                .accessibilityLabel(prompt)
-            if !text.isEmpty {
-                Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(AppTheme.mutedForeground)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(AppPlainButtonStyle())
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, text.isEmpty ? 12 : 0)
-        .frame(minHeight: 44)
-        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? AppTheme.selectionAccent : AppTheme.subtleBorder, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-    }
-}
-
-/// Bulk migration is scoped to the selected native source.
-struct MigratingSource: Identifiable {
-    let key: String
-    var id: String { key }
-}
-
-private struct SourceTarget: Identifiable, Hashable {
-    let key: String
+struct BrowseWireSource: Encodable {
+    let id: UInt64
     let name: String
-    var id: String { key }
+    let kind: String
+    let detail: String
+    var cover = false
+    var saved = 0
+    var latest = false
+    var website = false
+    var login = false
 }
 
-private final class HeldCounts {
-    var value: [String: Int]?
+struct BrowseWireRow: Encodable {
+    let id: UInt64
+    let title: String
+    var subtitle = ""
+    var cover = false
+    var showsTitle = true
+    var supportsOptions = false
+    var owned = false
+}
+
+struct BrowseWireOption: Encodable {
+    let key: String
+    let title: String
+}
+
+struct BrowseWireValue: Codable, Equatable {
+    let field: UInt64
+    var text = ""
+    var selected: [String] = []
+    var excluded: [String] = []
+    var checked = false
+    var tri = 0
+    var index = 0
+    var ascending = false
+}
+
+struct BrowseWireFilter: Encodable {
+    let id: UInt64
+    let title: String
+    var kind: String
+    var hint = ""
+    var options: [BrowseWireOption] = []
+    var initial: BrowseWireValue
+}
+
+struct BrowseWireRequest: Decodable {
+    let generation: UInt64
+    let query: String
+    let listing: String
+    let values: [BrowseWireValue]
+    let retry: Bool
+}
+
+struct BrowseWireData: Encodable {
+    let part: String
+    var source: UInt64 = 0
+    var generation: UInt64 = 0
+    var sources: [BrowseWireSource] = []
+    var kind = "novel"
+    var compact = false
+    var display = DisplayMode.comfortable.rawValue
+    var columns = 0
+    var rows: [BrowseWireRow] = []
+    var busy = false
+    var hasMore = false
+    var error = ""
+    var filters: [BrowseWireFilter] = []
+    var filterReady = false
+    var filterRemote = false
+    var filterStatus = ""
+    var eligible = 0
+    var failures: [BrowseWireRow] = []
+    var migration: BrowseMigrationWireData?
+}
+
+@MainActor
+final class BloodBrowseBridge {
+    unowned let host: BloodAppHost
+    private var sourceByID: [UInt64: String] = [:]
+    private var idBySource: [String: UInt64] = [:]
+    private static let sourceNamespace: UInt64 = 0x4000_0000_0000_0000
+
+    // Provider catalog cursor and asynchronous services. Every provider entry
+    // retains its original source key and source-relative URL.
+    var catalogSource: UInt64 = 0
+    var catalogRequest: BrowseWireRequest?
+    var listing = SourceListingRequest<SourceEntry>()
+    var catalogTask: Task<Void, Never>?
+    var activePage: SourceListingRequest<SourceEntry>.Page?
+    var definitions: [SourceFilter] = []
+    var filterSource: UInt64 = 0
+    var filterEpoch: UInt64 = 0
+    var filterTask: Task<Void, Never>?
+    var filterDefinitionsByID: [UInt64: SourceFilter] = [:]
+    var filterIDsByKey: [String: UInt64] = [:]
+    var filterReady = false
+    var filterBusy = false
+    var filterStatus = ""
+    var filterFetchedAt: Date?
+
+    struct GlobalReport: Sendable {
+        let sourceKey: String
+        let entries: [SourceEntry]
+        let failure: String?
+    }
+    var globalTask: Task<Void, Never>?
+    var globalRequest: BrowseWireRequest?
+    var globalReports: [String: GlobalReport] = [:]
+    var globalBusy = false
+    var globalSources: [any CatalogSource] = []
+
+    // Source and single-entry migration share the existing paced, authoritative
+    // migration service. UI choices are Blood values, applied only on commands.
+    var migrationEpoch: UInt64 = 0
+    var migrationOrigin: (String, UInt64)?
+    var migrationKey = ""
+    var migrationKind: ContentKind = .novel
+    var migrationModel: BulkMigrationModel?
+    var migrationTask: Task<Void, Never>?
+    var migrationSearchTask: Task<Void, Never>?
+    var migrationSearchEpoch: UInt64 = 0
+    var migrationChoiceFor: UInt64 = 0
+    var migrationChoices: [UInt64: MigrationCandidate] = [:]
+    var migrationChoiceOrder: [UInt64] = []
+    var migrationSearchBusy = false
+    var migrationSearchError = ""
+    var migrationLastSearch: BrowseMigrationWireRequest?
+    var migrationNeedsSearch = false
+    var migrationPreviewTask: Task<Void, Never>?
+    var migrationPreviewBusy = false
+    var migrationPreviewError = ""
+    var migrationPrepared: (candidateID: String, details: SourceEntry, chapters: [SourceChapter])?
+    var migrationNewEntry: UInt64 = 0
+
+    init(host: BloodAppHost) {
+        self.host = host
+    }
+
+    func handle(_ command: BloodCommand) {
+        switch command.action {
+        case "browse.route":
+            routeChanged(kind: command.value, id: command.id)
+        case "browse.preference.kind":
+            guard command.value == "novel" || command.value == "manga" else { return }
+            UserDefaults.standard.set(command.value == "novel" ? "novels" : "manga", forKey: "browse.kind")
+        case "browse.preference.compact":
+            UserDefaults.standard.set(command.value == "true", forKey: "browse.compactSources")
+        case "browse.preference.display":
+            guard DisplayMode(rawValue: command.value) != nil else { return }
+            UserDefaults.standard.set(command.value, forKey: "general.defaultDisplayMode")
+            host.refresh()
+        case "browse.preference.columns":
+            guard let count = Int(command.value), count == LibraryGridColumns.automatic || LibraryGridColumns.range.contains(count) else { return }
+            UserDefaults.standard.set(count, forKey: LibraryGridColumns.key)
+            host.refresh()
+        case "browse.catalog.load":
+            guard let request: BrowseWireRequest = decode(command.value) else { return }
+            loadCatalog(sourceID: command.id, request: request)
+        case "browse.catalog.next":
+            guard let request: BrowseWireRequest = decode(command.value) else { return }
+            appendCatalog(sourceID: command.id, request: request)
+        case "browse.filters.load":
+            loadFilters(sourceID: command.id)
+        case "browse.filters.refresh":
+            refreshFilters(sourceID: command.id)
+        case "browse.catalog.website":
+            guard let source = source(id: command.id), let url = source.homepage else { return }
+            host.openWebsite(url, title: source.name)
+        case "browse.catalog.login":
+            guard let source = source(id: command.id),
+                  let site = CommentSite.site(for: SourceKey.identifier(from: source.key)) else { return }
+            let original = command.id
+            host.login(site: site) { [weak self] in
+                guard let self, catalogSource == original, let request = catalogRequest else { return }
+                loadCatalog(sourceID: original, request: request)
+            }
+        case "browse.global.search":
+            guard let request: BrowseWireRequest = decode(command.value) else { return }
+            searchGlobally(request)
+        default:
+            handleMigration(command)
+        }
+    }
+
+    func refresh() {
+        publishDirectory()
+        if catalogRequest != nil { publishCatalog() }
+        if globalRequest != nil { publishGlobal() }
+        if migrationModel != nil { publishMigration() }
+    }
+
+    private func routeChanged(kind: String, id: UInt64) {
+        switch kind {
+        case "browse-migrate-source", "browse-migrate-entry":
+            if migrationOrigin?.0 != kind || migrationOrigin?.1 != id {
+                startMigration(kind: kind, id: id)
+            } else { publishMigration() }
+        case "browse-migration-choices":
+            resumeMigrationChoiceSearch()
+            publishMigration()
+        case "browse-migration-review", "browse-migration-destinations", "browse-migration-options":
+            publishMigration()
+        case "browse":
+            clearMigrationIfIdle()
+            publishDirectory()
+        case "source":
+            clearMigrationIfIdle()
+            publishDirectory()
+            if catalogSource == id { publishCatalog() }
+        case "global-search":
+            publishDirectory()
+        default:
+            break
+        }
+    }
+
+    func decode<T: Decodable>(_ text: String) -> T? {
+        try? JSONDecoder().decode(T.self, from: Data(text.utf8))
+    }
+
+    func sourceID(_ key: String) -> UInt64 {
+        if let id = idBySource[key] { return id }
+        let id = Self.sourceNamespace + UInt64(idBySource.count) + 1
+        idBySource[key] = id
+        sourceByID[id] = key
+        return id
+    }
+
+    func source(id: UInt64) -> (any CatalogSource)? {
+        guard let key = sourceByID[id] else { return nil }
+        return host.sourceManager.source(forKey: key)
+    }
+
+    func libraryEntries() -> [Entry] {
+        (try? host.modelContext.fetch(FetchDescriptor<Entry>(predicate: #Predicate<Entry> { $0.inLibrary }))) ?? []
+    }
+
+    func bookID(_ entry: SourceEntry, saved: Entry? = nil) -> UInt64 {
+        let id = host.bookID(sourceKey: entry.sourceKey, path: entry.url, title: saved?.displayTitle ?? entry.title, kind: entry.kind)
+        // The same opaque book may also be mounted on the library shelf. Never
+        // overwrite its custom artwork with the provider's thumbnail.
+        host.cover(id: id, url: saved?.displayThumbnailURL ?? entry.thumbnailURL, asset: nil)
+        return id
+    }
+
+    func libraryIdentityMap() -> [String: Entry] {
+        Dictionary(libraryEntries().map { ("\($0.sourceKey)::\($0.url)", $0) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    func bookID(_ entry: Entry) -> UInt64 {
+        let id = host.bookID(sourceKey: entry.sourceKey, path: entry.url, title: entry.displayTitle, kind: entry.kind)
+        host.cover(id: id, url: entry.displayThumbnailURL, asset: nil)
+        return id
+    }
+
+    func wireSource(_ source: any CatalogSource, saved: Int = 0) -> BrowseWireSource {
+        let id = sourceID(source.key)
+        host.cover(id: id, url: source.iconURL, asset: source.iconAsset)
+        var detail = [source.kind.displayName]
+        if !source.lang.isEmpty { detail.append(source.lang.uppercased()) }
+        if source.isAdult { detail.append("18+") }
+        if !source.supportsLatest { detail.append("Popular only") }
+        detail.append("\(saved) in library")
+        return BrowseWireSource(id: id, name: source.name, kind: source.kind.rawValue, detail: detail.joined(separator: " · "),
+            cover: source.iconURL != nil || source.iconAsset != nil, saved: saved, latest: source.supportsLatest,
+            website: source.homepage != nil, login: CommentSite.site(for: SourceKey.identifier(from: source.key)) != nil)
+    }
+
+    func publishDirectory() {
+        let counts = Dictionary(grouping: libraryEntries(), by: \.sourceKey).mapValues(\.count)
+        let sources = host.sourceManager.allSources.map { wireSource($0, saved: counts[$0.key, default: 0]) }
+        let defaults = UserDefaults.standard
+        host.send("browse.directory", BrowseWireData(part: "directory", sources: sources,
+            kind: defaults.string(forKey: "browse.kind") == "manga" ? "manga" : "novel",
+            compact: defaults.bool(forKey: "browse.compactSources"),
+            display: defaults.string(forKey: "general.defaultDisplayMode") ?? DisplayMode.comfortable.rawValue,
+            columns: max(0, defaults.integer(forKey: LibraryGridColumns.key))))
+    }
 }

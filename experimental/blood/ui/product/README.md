@@ -1,13 +1,10 @@
-# Product UI surfaces
+# Native Blood product
 
-The experimental app embeds these Blood-driven retained surfaces into the existing, real
-LNReader shell. SwiftData and production source/cover services remain authoritative; the
-Swift host supplies display projections and maps stable nonzero row IDs back to current
-native entries. Blood draws/scrolls the Library and catalog rows/cards, controls selected
-tabs, emits named options, visible-cover demand/eviction and near-end events. The existing
-native navigation stack, reader, downloads, settings, data management and platform services
-remain in use, not simulated. The SwiftUI fallback is deliberately visible if the Metal
-surface cannot initialize or a projection cannot be accepted.
+The experimental app mounts a single retained Blood app scene. Its domain modules
+own ordinary route state, drawing, controls and navigation; SwiftData and Apple
+platform/service adapters remain authoritative for existing saved records, network,
+documents and native reader content. See [Architecture](ARCHITECTURE.md) for
+the ownership contract, compatibility boundary and validation limits.
 
 Build from the parent UI workspace using the pinned Blood compiler:
 `blood build lnreader.productui --emit staticlib --target ios-arm64 --rt-prefix lnr_product_ui`.
@@ -24,8 +21,8 @@ bottom panel as a layout sibling, not a transparent inset or overlay. The Blood 
 is a flat, edge-to-edge 62-point panel (at least 74 at accessibility sizes), with a
 vermilion selection accent, centered symbols and labels, and a 34×2-point
 selection rule at the upper edge instead of a floating pill. A subtle boundary separates it from content;
-the solid surface continues through the home-indicator safe area. Native VoiceOver
-and large-text recovery retain all routes and real rows. The Blood palette mirrors
+the solid surface continues through the home-indicator safe area. Native VoiceOver and large-text access use the toolkit’s semantic tree translated
+by the host. Reader accessibility-specific recovery is separate. The Blood palette mirrors
 AppTheme's semantic canvas, panel, border, text, muted foreground and selection accent
 in light and dark appearances.
 

@@ -1,0 +1,160 @@
+namespace lnreader.productui
+
+fn library_test_book(id:u64)->LibraryBookData {
+    LibraryBookData { row: Row {id,title:"Saved title ${id}",subtitle:"Real source",cover:true,showsTitle:true,supportsOptions:true,unread:3,progress:0.25} }
+}
+fn library_test_snapshot(count:u64)->LibraryData {
+    let books:Vec<LibraryBookData>=[]
+    for i in 1..count+1 {books.push(library_test_book(100+i))}
+    LibraryData{
+        books,libraryCount:count, summary:"${count} titles",mixed:true,hasManga:true,
+        allTitle:"All titles",categories:[
+            LibraryCategoryData{id:17,title:"All"},
+            LibraryCategoryData{id:42,title:"Default",excluded:true},
+            LibraryCategoryData{id:61,title:"🌙 今読んでいる"}
+        ]
+    }
+}
+fn library_frame(mut m:Model,mut scene:ui.Scene<Message>,mut sh:ui.Window) {
+    // Explicit projections/route commands use the same invalidation boundary
+    // as the production lnr_product_data ABI, rather than a passive idle tick.
+    scene.invalidate()
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    observe_library(mut m,mut scene)
+}
+test "library domain actions use actual category IDs, separate an actual All category, and reject stale query echoes" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    apply_library(mut m,library_test_snapshot(20))
+    m.app.commands.clear()
+    let scene=ui.Scene.open<Message>(256,393.0,844.0)
+    scene.prefer(.Reduced)
+    let sh=ui.Window.headless(.Dark)
+    library_frame(mut m,mut scene,mut sh)
+    let rail=ui.key("root").child("viewport").child("library").child("scope").child("categories")
+    assert scene.a11y.speak(rail.child("category-all")).contains("All titles")
+    tap(mut m,mut scene,rail.child("cat-17"))
+    assert m.library.query.category==17
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="library.query"
+    let reply=std.json.decode<LibraryQuery>(m.app.commands[0].value) catch {std.json.Bad{..}=>{assert false;return}}
+    assert reply.category==17
+    apply_library(mut m,library_test_snapshot(20))
+    assert m.library.query.category==17 && m.library.data.books.is_empty()
+    let fresh=library_test_snapshot(3)
+    fresh.query.category=17
+    apply_library(mut m,move fresh)
+    assert m.library.data.books.len()==3
+    library_frame(mut m,mut scene,mut sh)
+    assert scene.a11y.speak(rail.child("cat-17")).contains("selected")
+    library_event(mut m,"library.categories",0,"")
+    assert m.route().kind=="library-categories"
+    library_frame(mut m,mut scene,mut sh)
+    let list=ui.key("root").child("viewport").child("library-categories").child("categories")
+    assert scene.a11y.speak(list.child("cat-42").child("select")).contains("excluded")
+    // The toolkit's diagnostic speak() replaces non-ASCII with '?'. Verify
+    // actual semantic UTF-8 bytes sent to the iOS accessibility host instead.
+    let .Some(node)=scene.a11y.node(list.child("cat-61").child("select")) else {assert false;return}
+    let bytes=scene.a11y.curr.name_bytes()
+    let start=node.label_at.to_u64()
+    let end=start+node.label_len.to_u64()
+    let label=std.text.from_utf8_slice(bytes[start..end]) ?? ""
+    assert label=="🌙 今読んでいる"
+}
+test "library shelf routes a cover and its independent menu without an index lookup; artwork demand stays bounded" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    apply_library(mut m,library_test_snapshot(500))
+    let scene=ui.Scene.open<Message>(256,393.0,844.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    library_frame(mut m,mut scene,mut sh)
+    assert m.app.wanted.len()>0 && m.app.wanted.len()<45
+    let shelf=ui.key("root").child("viewport").child("library").child("shelf")
+    let card=shelf.child("line-0").child("book-101")
+    assert scene.rect_of(card.child("tools").child("more")) is .Some(_)
+    tap(mut m,mut scene,card.child("tools").child("more"))
+    assert m.route().kind=="library-entry-options" && m.route().id==101
+    m.pop_route()
+    library_frame(mut m,mut scene,mut sh)
+    assert scene.rect_of(card.child("hit").child("art-101")) is .Some(_)
+    tap(mut m,mut scene,card.child("hit").child("art-101"))
+    assert m.route().kind=="entry" && m.route().id==101
+}
+test "library preference and chapter controls keep the persisted target; history expands without host work" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    let data=library_test_snapshot(10)
+    data.historyCount=2
+    data.history=[LibraryFeedRun{id:71,day:"Today",rows:[
+        LibraryFeedRow{id:72,book:101,chapter:500,title:"A title",name:"Chapter 2",detail:"30%",read:false},
+        LibraryFeedRow{id:71,book:101,chapter:501,title:"A title",name:"Chapter 1",detail:"Read",read:true}
+    ]}]
+    data.updates=[LibraryFeedRun{id:502,day:"Today",rows:[
+        LibraryFeedRow{id:502,book:102,chapter:502,title:"Another title",name:"Chapter 10",detail:"Unread",transfer:"none"}
+    ]}]
+    apply_library(mut m,move data)
+    m.app.commands.clear()
+    m.select_root("history")
+    m.app.commands.clear()
+    let scene=ui.Scene.open<Message>(256,393.0,844.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    library_frame(mut m,mut scene,mut sh)
+    let history=ui.key("root").child("viewport").child("history").child("feed")
+    assert scene.rect_of(history.child("feed-71")) is .None
+    assert scene.rect_of(history.child("feed-72").child("body").child("expand")) is .Some(_)
+    tap(mut m,mut scene,history.child("feed-72").child("body").child("expand"))
+    assert m.library.expanded.contains(71) && m.app.commands.is_empty()
+    library_frame(mut m,mut scene,mut sh)
+    assert scene.rect_of(history.child("feed-71")) is .Some(_)
+    m.select_root("updates");m.app.commands.clear()
+    library_frame(mut m,mut scene,mut sh)
+    let row=ui.key("root").child("viewport").child("updates").child("feed").child("feed-502").child("body")
+    assert scene.rect_of(row.child("transfer")) is .Some(_)
+    tap(mut m,mut scene,row.child("transfer"))
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="library.download.start" && m.app.commands[0].id==502
+    m.app.commands.clear()
+    tap(mut m,mut scene,row.child("chapter-hit"))
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="library.chapter.open" && m.app.commands[0].id==502
+}
+test "library notice dismiss never cancels an active run; receipt retains the chosen immutable failures" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    let data=library_test_snapshot(4)
+    data.notice=LibraryNoticeData{id:"run-one",headline:"Updating library…",detail:"2 of 4 titles",fraction:0.5,canStop:true}
+    apply_library(mut m,move data)
+    m.app.commands.clear()
+    let scene=ui.Scene.open<Message>(256,393.0,844.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    library_frame(mut m,mut scene,mut sh)
+    let banner=ui.key("root").child("library-activity").child("notice")
+    tap(mut m,mut scene,banner.child("dismiss"))
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="library.notice.dismiss" && m.app.commands[0].value=="run-one"
+    m.app.commands.clear()
+    tap(mut m,mut scene,banner.child("stop"))
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="library.notice.stop"
+    let finished=library_test_snapshot(4)
+    finished.notice=LibraryNoticeData{id:"run-one",headline:"Library update finished with issues",failures:[
+        LibraryFailureData{book:101,title:"Title",source:"Source",detail:"Network error"}
+    ]}
+    apply_library(mut m,move finished)
+    library_event(mut m,"library.notice.receipt",0,"run-one")
+    assert m.route().kind=="library-receipt" && m.library.receipt.len()==1
+    apply_library(mut m,library_test_snapshot(4))
+    assert m.library.receipt[0].detail=="Network error"
+}
+
+test "library minimal mode draws only the shared root navigation strip" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    apply_library(mut m,library_test_snapshot(4))
+    m.set_minimal(true)
+    let scene=ui.Scene.open<Message>(256,393.0,844.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    library_frame(mut m,mut scene,mut sh)
+    assert scene.rect_of(ui.key("root").child("minimal-navigation")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("viewport").child("library").child("minimal-pages")) is .None
+    assert scene.rect_of(ui.key("root").child("dock")) is .None
+}

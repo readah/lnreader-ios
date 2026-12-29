@@ -1,0 +1,140 @@
+namespace lnreader.productui
+
+fn entry_fixture()->EntryData {
+    EntryData{bookID:42,title:"The archive",author:"Author",source:"Atsumaru",kind:"Manga",status:"Ongoing",
+        categories:[EntryChoice{id:1,title:"Weekend queue",active:true}],
+        scanlators:[EntryChoice{id:7,title:"Lagoon",active:true},EntryChoice{id:8,title:"Vortex",active:true}],
+        saved:true,coverID:42,resumeID:101,resumeName:"Chapter 110",
+        chapters:[EntryChapter{id:101,title:"Chapter 110",subtitle:"Lagoon"},EntryChapter{id:102,title:"Chapter 110",subtitle:"Vortex"}],
+        total:900,count:2,more:true}
+}
+test "entry opens exact release and preserves category and scanlator handles" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"entry",id:42})
+    apply_entry(mut m,entry_fixture())
+    assert m.entry.data.chapters.len()==2
+    assert m.entry.data.chapters[0].id!=m.entry.data.chapters[1].id
+    entry_event(mut m,"entry.chapter-menu",102,"")
+    assert m.entry.panel=="chapter"
+    entry_event(mut m,"entry.begin-select",42,"")
+    assert m.entry.selected.contains(102)&&!m.entry.selected.contains(101)
+    entry_event(mut m,"entry.chapter",101,"")
+    assert m.entry.selected.len()==2
+    entry_event(mut m,"entry.mark-read",42,"")
+    assert m.entry.selected.is_empty()
+    let cmd=m.app.commands[m.app.commands.len()-1]
+    assert cmd.action=="entry.mark-read"&&cmd.id==42&&cmd.value.contains("101")&&cmd.value.contains("102")
+    entry_event(mut m,"entry.categories",42,"")
+    assert m.entry.panel=="categories"
+    entry_event(mut m,"entry.category",1,"")
+    assert m.app.commands[m.app.commands.len()-1].id==1
+    entry_event(mut m,"entry.close",42,"")
+    entry_event(mut m,"entry.chapter",102,"")
+    assert m.route().kind=="reader"&&m.route().id==42&&m.route().aux==102
+}
+test "entry search and paging commands use current book and ignore stale snapshot" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"entry",id:42})
+    apply_entry(mut m,entry_fixture())
+    apply_entry(mut m,EntryData{bookID:99,title:"Previous result"})
+    assert m.entry.data.bookID==42
+    entry_event(mut m,"entry.search",0,"110.5")
+    assert m.entry.query.text=="110.5"
+    assert m.app.commands[m.app.commands.len()-1].action=="entry.query"
+    let count=m.app.commands.len()
+    entry_event(mut m,"entry.more",42,"");entry_event(mut m,"entry.more",42,"")
+    assert m.app.commands.len()==count+1
+    apply_entry(mut m,entry_fixture())
+    entry_event(mut m,"entry.more",42,"")
+    assert m.app.commands.len()==count+2
+}
+test "entry native scene has one reachable scroll and separate chapter controls" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"entry",id:42})
+    apply_entry(mut m,entry_fixture())
+    let scene=ui.Scene.open<Message>(256,393.0,852.0)
+    let host=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut host,ui.OutlineText{},draw)
+    let scroll=ui.key("root").child("viewport").child("entry").child("entry-scroll")
+    assert scene.scroll_range_of(scroll) is .Some(_)
+    let first=scroll.child("chapter-101").child("line")
+    let chapter=first.child("button-entry.chapter-101-")
+    let options=first.child("button-entry.chapter-menu-101-")
+    assert scene.rect_of(chapter) is .Some(_)
+    assert scene.rect_of(options) is .Some(_)
+    let .Some(a)=scene.rect_of(chapter) else {assert false;return}
+    let .Some(b)=scene.rect_of(options) else {assert false;return}
+    assert a.w>=44.0&&b.w>=44.0&&a.x+a.w<=b.x
+    let .Some(r)=scene.scroll_range_of(scroll) else{assert false;return}
+    let _=scene.eph.scroll_by(scroll,r.most,r.most,20)
+    let _=scene.step_with(m,mut host,ui.OutlineText{},draw)
+    m.entry.scrollTop=true
+    entry_observe(mut m,mut scene)
+    assert scene.scroll_of(scroll)==0.0
+}
+
+test "entry narration and cover controls emit real service requests, not native sheet routes" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"entry",id:42})
+    let d=entry_fixture()
+    d.audioVoices=[EntryChoice{id:81,title:"Miles"},EntryChoice{id:82,title:"Nora"}]
+    apply_entry(mut m,move d)
+    entry_event(mut m,"entry.audio",42,"")
+    assert m.entry.panel=="audio"
+    entry_event(mut m,"entry.audio-voice",82,"")
+    entry_event(mut m,"entry.audio-from",0,"2")
+    entry_event(mut m,"entry.audio-through",0,"5")
+    entry_event(mut m,"entry.audio-prepare",42,"")
+    let cmd=m.app.commands[m.app.commands.len()-1]
+    assert cmd.action=="entry.audio-prepare" && cmd.id==42 && cmd.value.contains("82") && !cmd.value.contains("81")
+    entry_event(mut m,"entry.close",42,"")
+    entry_event(mut m,"entry.cover",42,"")
+    assert m.entry.panel=="cover"
+    let cover=m.app.commands[m.app.commands.len()-1]
+    assert cover.action=="entry.cover-search" && cover.value=="The archive"
+    entry_event(mut m,"entry.cover-url",0,"https://example.org/cover.jpg")
+    entry_event(mut m,"entry.cover-paste",42,"")
+    assert m.app.commands[m.app.commands.len()-1].value=="https://example.org/cover.jpg"
+}
+
+test "standalone native reader audio preserves initial chapter and preferred voice" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"entry-audio",id:42})
+    let d=entry_fixture()
+    d.audioCount=7;d.audioInitial=4;d.audioPreferred=81
+    d.audioVoices=[EntryChoice{id:81,title:"Selected voice"}]
+    apply_entry(mut m,move d)
+    assert m.entry.panel=="audio"
+    assert m.entry.audioFrom=="4" && m.entry.audioThrough=="4"
+    assert m.entry.audioSelected.contains(81)
+    entry_event(mut m,"entry.close",42,"")
+    assert m.app.commands[m.app.commands.len()-1].action=="entry.audio-dismiss"
+    assert m.route().kind=="entry-audio"
+}
+
+test "entry realizes bounded chapter rows and keeps the end after 500 exposed rows" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"entry",id:42})
+    let d=entry_fixture()
+    d.chapters=[]
+    for i in 1..601 {d.chapters.push(EntryChapter{id:i,title:"Chapter ${i}"})}
+    d.total=600;d.count=600;d.more=false
+    apply_entry(mut m,move d)
+    let scene=ui.Scene.open<Message>(256,393.0,852.0)
+    let host=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut host,ui.OutlineText{},draw)
+    entry_observe(mut m,mut scene)
+    let _=scene.step_with(m,mut host,ui.OutlineText{},draw)
+    let (first,end)=entry_window(m)
+    assert end-first<30
+    let scroll=ui.key("root").child("viewport").child("entry").child("entry-scroll")
+    assert scene.rect_of(scroll.child("chapter-600")) is .None
+    let .Some(r)=scene.scroll_range_of(scroll) else {assert false;return}
+    let _=scene.eph.scroll_by(scroll,r.most,r.most,20)
+    let _=scene.step_with(m,mut host,ui.OutlineText{},draw)
+    entry_observe(mut m,mut scene)
+    let _=scene.step_with(m,mut host,ui.OutlineText{},draw)
+    let (left,right)=entry_window(m)
+    assert right==600 && right-left<30
+    assert scene.rect_of(scroll.child("chapter-600")) is .Some(_)
+}

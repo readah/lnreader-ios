@@ -15,7 +15,7 @@ enum { WantsFrame = 1, Dragging = 16 };
 @property(nonatomic) BOOL inFlight, retry, dragging, controlDrag, closed;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
-@property(nonatomic, strong) NSData *projection;
+@property(nonatomic, strong) NSMutableArray<NSDictionary<NSString *, id> *> *pendingData;
 @property(nonatomic, strong) CADisplayLink *link;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *textures;
 @property(nonatomic, strong) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
@@ -29,16 +29,27 @@ enum { WantsFrame = 1, Dragging = 16 };
 
 @interface LNRBloodElement : UIAccessibilityElement
 @property(nonatomic) uint64_t node;
+@property(nonatomic) BOOL adjustable;
 @end
 
 @implementation LNRBloodElement
 - (BOOL)accessibilityActivate {
-    if (!(self.accessibilityTraits & UIAccessibilityTraitButton) ||
+    if (!(self.accessibilityTraits & (UIAccessibilityTraitButton | UIAccessibilityTraitAdjustable)) ||
         (self.accessibilityTraits & UIAccessibilityTraitNotEnabled)) return NO;
     LNRBloodProductSurface *surface = self.accessibilityContainer;
     if (surface.elements[@(_node)] != self) return NO;
     return [surface send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_PRESS a:(int32_t)_node b:(int32_t)(_node >> 32)];
 }
+- (void)adjust:(int32_t)key {
+    if (!_adjustable || (self.accessibilityTraits & UIAccessibilityTraitNotEnabled)) return;
+    LNRBloodProductSurface *s = self.accessibilityContainer;
+    if (s.elements[@(_node)] != self) return;
+    if ([s send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_FOCUS a:(int32_t)_node b:(int32_t)(_node >> 32)]) {
+        [s send:UI_EV_KEY mods:0 a:key b:0];
+    }
+}
+- (void)accessibilityIncrement { [self adjust:UI_KEY_RIGHT]; }
+- (void)accessibilityDecrement { [self adjust:UI_KEY_LEFT]; }
 @end
 
 // Only synchronous native callbacks can borrow a live surface. Handles are opaque
@@ -102,10 +113,25 @@ uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t coun
         NSNumber *key = @(node->id);
         LNRBloodElement *e = (LNRBloodElement *)s.elements[key] ?: [[LNRBloodElement alloc] initWithAccessibilityContainer:s];
         e.node = node->id;
-        e.accessibilityLabel = label(p, n, node->label_at, node->label_len);
+        NSString *speech = label(p, n, node->label_at, node->label_len);
+        NSString *rangePrefix = @"Adjustable control: ";
+        e.adjustable = [speech hasPrefix:rangePrefix];
+        e.accessibilityLabel = e.adjustable ? [speech substringFromIndex:rangePrefix.length] : speech;
         e.accessibilityValue = label(p, n, node->value_at, node->value_len);
         e.accessibilityFrameInContainerSpace = CGRectMake(node->x, node->y, node->w, node->h);
-        UIAccessibilityTraits traits = node->role == UI_A11Y_ROLE_BUTTON ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+        UIAccessibilityTraits traits = UIAccessibilityTraitStaticText;
+        switch (node->role) {
+            case UI_A11Y_ROLE_BUTTON:
+            case UI_A11Y_ROLE_RADIO_BUTTON:
+            case UI_A11Y_ROLE_SWITCH:
+            case UI_A11Y_ROLE_TEXT_FIELD:
+                traits = UIAccessibilityTraitButton; break;
+            case UI_A11Y_ROLE_HEADING: traits = UIAccessibilityTraitHeader; break;
+            case UI_A11Y_ROLE_IMAGE: traits = UIAccessibilityTraitImage; break;
+            default: break;
+        }
+        if (node->role == UI_A11Y_ROLE_SWITCH) e.accessibilityValue = (node->flags & UI_A11Y_FLAG_CHECKED) ? @"On" : @"Off";
+        if (e.adjustable) traits = UIAccessibilityTraitAdjustable;
         if (node->flags & UI_A11Y_FLAG_DISABLED) traits |= UIAccessibilityTraitNotEnabled;
         if (node->flags & UI_A11Y_FLAG_SELECTED) traits |= UIAccessibilityTraitSelected;
         e.accessibilityTraits = traits;
@@ -151,6 +177,7 @@ static BOOL trapped(void) {
     self.isAccessibilityElement = NO;
     self.clipsToBounds = YES;
     _textures = [NSMutableDictionary dictionary];
+    _pendingData = [NSMutableArray array];
     _rowHold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(heldRow:)];
     _rowHold.minimumPressDuration = 0.45;
     _rowHold.allowableMovement = 7;
@@ -210,10 +237,12 @@ static BOOL trapped(void) {
         if (!runtimeReady()) { [self fail]; return; }
         _handle = lnr_product_open();
         if (trapped() || !_handle) { _handle = 0; [self fail]; return; }
-        if (_projection) {
-            BOOL installed = lnr_product_project(_handle, _projection.bytes, _projection.length);
-            if (trapped() || !installed) { [self fail]; return; }
+        for (NSDictionary *pending in _pendingData) {
+            NSData *topic = pending[@"topic"], *data = pending[@"data"];
+            BOOL ok = lnr_product_data(_handle, topic.bytes, topic.length, data.bytes, data.length);
+            if (trapped() || !ok) { [self fail]; return; }
         }
+        [_pendingData removeAllObjects];
     }
     if (!_renderer) _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
     else ui_metal_resize(_renderer, size.width, size.height, scale);
@@ -252,16 +281,34 @@ static BOOL trapped(void) {
             if (s && !s.closed && s.handle == h && s.actionHandler) s.actionHandler(type, rowID);
         });
     }
+	// Strings are copied out of Blood before any UIKit/Swift callback. Delivery
+    // is deferred exactly like artwork requests; no runtime reentrancy.
+    for (;;) {
+        uint64_t needed = lnr_product_command(h, NULL, 0);
+        if (trapped()) { [self fail]; return NO; }
+        if (!needed) break;
+        if (needed > 16 * 1024 * 1024) { [self fail]; return NO; }
+        NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)needed];
+        if (lnr_product_command(h, data.mutableBytes, needed) != needed || trapped()) {
+            [self fail]; return NO;
+        }
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LNRBloodProductSurface *s = weakSelf;
+            if (s && !s.closed && s.handle == h && s.commandHandler) s.commandHandler(data);
+        });
+    }
     return YES;
 }
-- (BOOL)applyProjection:(NSData *)data {
-    if (_closed) return NO;
-    if (_projection && [_projection isEqualToData:data]) return YES;
+- (BOOL)applyTopic:(NSString *)topic data:(NSData *)data {
+    if (_closed || !topic.length || data.length > 16 * 1024 * 1024) return NO;
+    NSData *key = [topic dataUsingEncoding:NSUTF8StringEncoding];
     if (_handle) {
-        BOOL ok = lnr_product_project(_handle, data.bytes, data.length);
+        BOOL ok = lnr_product_data(_handle, key.bytes, key.length, data.bytes, data.length);
         if (trapped() || !ok) return NO;
+    } else {
+        [_pendingData addObject:@{@"topic":key, @"data":[data copy]}];
     }
-    _projection = [data copy];
     if (_renderer) _link.paused = NO;
     return YES;
 }

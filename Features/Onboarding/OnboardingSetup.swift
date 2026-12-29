@@ -5,14 +5,14 @@ import SwiftUI
 @MainActor
 final class OnboardingSetup {
     enum Step: Hashable {
-        case icons, identifier, username, email, password, signedIn
+        case identifier, username, email, password, signedIn
     }
 
     enum Mode: Hashable {
         case signIn, register
     }
 
-    var step: Step = .icons
+    var step: Step = .identifier
     var mode: Mode = .signIn
     var identifier = ""
     var username = ""
@@ -29,12 +29,6 @@ final class OnboardingSetup {
         error = nil
 
         switch step {
-        case .icons:
-            if sync.currentUser != nil {
-                changeStep(.signedIn, reduceMotion: reduceMotion)
-            } else {
-                beginSignIn(reduceMotion: reduceMotion)
-            }
         case .identifier:
             identifier = trimmed(identifier)
             guard !identifier.isEmpty else {
@@ -113,10 +107,8 @@ final class OnboardingSetup {
     func back(reduceMotion: Bool) -> Bool {
         guard !isSubmitting else { return true }
         switch step {
-        case .icons:
-            return false
         case .identifier, .username, .signedIn:
-            changeStep(.icons, reduceMotion: reduceMotion)
+            return false
         case .email:
             changeStep(.username, reduceMotion: reduceMotion)
         case .password:
@@ -166,9 +158,7 @@ struct OnboardingSetupContent: View {
     var onSubmit: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(IconPack.storageKey) private var packRaw = IconPack.swiftIcons.rawValue
     @ScaledMetric(relativeTo: .largeTitle) private var fieldSize: CGFloat = 34
-    @ScaledMetric(relativeTo: .title2) private var previewSize: CGFloat = 56
     @FocusState private var focusedField: OnboardingSetup.Step?
     @State private var showsPassword = false
 
@@ -176,8 +166,6 @@ struct OnboardingSetupContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             switch setup.step {
-            case .icons:
-                iconChoices
             case .signedIn:
                 Text("You’re signed in")
                     .font(Typography.largeTitle)
@@ -198,7 +186,7 @@ struct OnboardingSetupContent: View {
         .onChange(of: setup.step, initial: true) { _, step in
             showsPassword = false
             switch step {
-            case .icons, .signedIn:
+            case .signedIn:
                 focusedField = nil
             case .identifier, .username, .email, .password:
                 focusedField = step
@@ -208,81 +196,6 @@ struct OnboardingSetupContent: View {
         .onChange(of: setup.error) { _, error in
             if let error {
                 AccessibilityNotification.Announcement(error).post()
-            }
-        }
-    }
-
-    private var iconChoices: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            Text("Choose Icons")
-                .font(Typography.largeTitle)
-                .accessibilityAddTraits(.isHeader)
-
-            HStack(alignment: .top, spacing: 20) {
-                ForEach(IconPack.allCases) { pack in
-                    Button {
-                        Haptics.shared.selection()
-                        withAnimation(AppMotion.onboardingControl(reduceMotion: reduceMotion)) {
-                            packRaw = pack.rawValue
-                        }
-                    } label: {
-                        VStack(spacing: 18) {
-                            previewIcon("books.vertical", pack: pack)
-                                .frame(width: min(previewSize, 72), height: min(previewSize, 72))
-                            Rectangle()
-                                .fill(selectedPack == pack ? Color.primary : Color.clear)
-                                .frame(height: 2)
-                        }
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(AppPlainButtonStyle())
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(pack.displayName)
-                    .accessibilityAddTraits(selectedPack == pack ? .isSelected : [])
-                }
-            }
-        }
-    }
-
-    private var selectedPack: IconPack {
-        IconPack(rawValue: packRaw) ?? .swiftIcons
-    }
-
-    @ViewBuilder
-    private func previewIcon(_ symbol: String, pack: IconPack) -> some View {
-        switch pack {
-        case .swiftIcons:
-            Image(systemName: symbol)
-                .resizable()
-                .scaledToFit()
-        case .paperIcons:
-            if let asset = IconPackCatalog.paperAsset(for: symbol) {
-                Image(asset)
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                Image(systemName: symbol)
-                    .resizable()
-                    .scaledToFit()
-            }
-        case .modernArt:
-            Image(IconPackCatalog.modernArtAsset(for: symbol))
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-        case .pastelIcons:
-            if let asset = IconPackCatalog.pastelAsset(for: symbol) {
-                Image(asset)
-                    .renderingMode(.original)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                Image(systemName: symbol)
-                    .resizable()
-                    .scaledToFit()
             }
         }
     }
@@ -354,7 +267,7 @@ struct OnboardingSetupContent: View {
             }
             .textContentType(setup.mode == .register ? .newPassword : .password)
             .focused($focusedField, equals: .password)
-        case .icons, .signedIn:
+        case .signedIn:
             EmptyView()
         }
     }

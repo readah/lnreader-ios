@@ -250,6 +250,7 @@ fn tab_bar(p: Projection, mut v: ui.View<Message>) {
 }
 
 pub fn draw(m: Model, mut v: ui.View<Message>) {
+    if m.app.active {draw_app(m,mut v);return}
     let p = m.projection
     if p.tabs { tab_bar(p, mut v); return }
     let t = palette(p.dark)
@@ -291,6 +292,7 @@ pub fn on(mut m: Model, move msg: Message, move cmds: ui.Cmds<Message>) -> ui.Cm
 }
 
 pub fn observe(mut m: Model, mut scene: ui.Scene<Message>) {
+    if m.app.active {observe_app(mut m,mut scene);return}
     if m.projection.tabs { return }
     let id = ui.key("root").child("rows")
     let .Some(range) = scene.scroll_range_of(id) else { return }

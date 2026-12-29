@@ -1,0 +1,132 @@
+namespace lnreader.productui
+
+fn more_test_model() -> Model {
+    let m=Model{}
+    assert m.start_route(Route{kind:"more"})
+    m.app.commands.clear()
+    apply_more(mut m,MoreData{
+        name:"Actual profile",
+        preferences:[
+            MorePreference{key:"general.showUnreadBadges",value:"true"},
+            MorePreference{key:"general.defaultSortOrder",value:"Last Read",choices:[
+                MoreChoice{value:"Alphabetical",label:"Alphabetical"},
+                MoreChoice{value:"Last Read",label:"Last Read"}
+            ]}
+        ],
+        categories:[MoreCategory{id:81,name:"Weekend serials",excluded:false,members:[22]}],
+        books:[MoreBook{id:22,title:"Stored work",source:"Stored source",strategy:"0"}],
+        bookmarks:[MoreChapter{id:54,book:22,title:"Stored work",name:"Chapter 2",detail:"Group A"}]
+    })
+    m
+}
+
+test "Blood More navigation covers real settings destinations, not fixture categories" {
+    let m=more_test_model()
+    let destinations=["more-downloads","more-bookmarks","more-backup","more-categories","more-updates","more-connections","more-general","more-appearance","more-tts","more-advanced","more-statistics","more-about","more-account"]
+    for kind in destinations {
+        more_event(mut m,"more.route",0,kind)
+        assert m.route().kind==kind
+        m.pop_route()
+        assert m.route().kind=="more"
+    }
+    more_event(mut m,"more.category-edit",81,"")
+    assert m.more.categoryName=="Weekend serials" && m.route().kind=="more-category"
+    more_event(mut m,"more.category-name",0,"Retitled")
+    m.app.commands.clear()
+    more_event(mut m,"more.category-save",81,"")
+    assert m.app.commands.len()==1 && m.app.commands[0].id==81 && m.app.commands[0].value=="Retitled"
+}
+
+test "More settings mutations are constrained to live preferences and validate choices" {
+    let m=more_test_model()
+    more_event(mut m,"more.toggle",0,"general.showUnreadBadges")
+    more_event(mut m,"more.toggle",0,"nonexistent")
+    assert m.app.commands.len()==1
+    assert m.app.commands[0].action=="more.set" && m.app.commands[0].value=="general.showUnreadBadges\u{1f}false"
+    more_event(mut m,"more.preference",0,"general.defaultSortOrder")
+    m.app.commands.clear()
+    more_event(mut m,"more.preference-set",0,"invented")
+    assert m.app.commands.is_empty()
+    more_event(mut m,"more.preference-set",0,"Alphabetical")
+    assert m.app.commands.len()==1 && m.app.commands[0].value=="general.defaultSortOrder\u{1f}Alphabetical"
+}
+
+test "More destructive confirmations preserve selected identity and cancel emits nothing" {
+    let m=more_test_model()
+    more_event(mut m,"more.confirm",54,"bookmark-remove")
+    assert m.app.commands.is_empty()
+    more_event(mut m,"more.confirm-cancel",0,"")
+    more_event(mut m,"more.confirm-execute",0,"")
+    assert m.app.commands.is_empty()
+    more_event(mut m,"more.confirm",54,"bookmark-remove")
+    more_event(mut m,"more.confirm-execute",0,"")
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="more.bookmark-remove" && m.app.commands[0].id==54
+}
+
+test "Blood More hub renders actual profile and directory row as accessible hit targets" {
+    let m=more_test_model()
+    let scene=ui.Scene.open<Message>(256,393.0,852.0)
+    scene.prefer(.Instant)
+    let window=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut window,ui.OutlineText{},draw_app)
+    let base=ui.key("root").child("viewport").child("more").child("more-content")
+    let profile=base.child("profile-card").child("index-more.native-profile").child("hit")
+    let row=base.child("index-more.route-more-downloads").child("hit")
+    assert scene.a11y.speak(profile).contains("Actual profile")
+    assert scene.a11y.speak(row).contains("Downloads")
+    let .Some(rect)=scene.rect_of(row) else {assert false;return}
+    assert rect.h>=44.0 && rect.w<=393.0
+    tap(mut m,mut scene,row)
+    assert m.route().kind=="more-downloads"
+}
+
+test "More title download confirmation freezes exact offline IDs" {
+    let m=more_test_model()
+    m.more.data.downloads=[
+        MoreChapter{id:37,book:5,title:"One",name:"Chapter 1"},
+        MoreChapter{id:38,book:5,title:"One",name:"Chapter 2"},
+        MoreChapter{id:39,book:6,title:"Two",name:"Chapter 1"}
+    ]
+    more_event(mut m,"more.download-title-confirm",5,"")
+    m.more.data.downloads.push(MoreChapter{id:40,book:5,title:"One",name:"New chapter"})
+    more_event(mut m,"more.confirm-execute",0,"")
+    assert m.app.commands.len()==1 && m.app.commands[0].id==5
+    assert m.app.commands[0].value=="37,38,"
+}
+
+test "More onboarding replay clears intro stack and preserves the existing icon preference" {
+    let m=more_test_model()
+    m.more.data.preferences.push(MorePreference{key:"appearance.icons",value:"Paper Icons",choices:[
+        MoreChoice{value:"Paper Icons",label:"Paper Icons"},
+        MoreChoice{value:"Modern Art",label:"Modern Art"}
+    ]})
+    m.push_route("more-onboarding",0,0)
+    more_event(mut m,"more.preference",0,"appearance.icons")
+    assert m.route().kind=="more-preference"
+    more_event(mut m,"more.preference-set",0,"Modern Art")
+    assert m.app.commands[m.app.commands.len()-1].value=="appearance.icons\u{1f}Modern Art"
+    m.pop_route()
+    more_event(mut m,"more.onboarding-skip",0,"")
+    assert m.route().kind=="library"
+    m.select_root("more")
+    assert m.route().kind=="more"
+}
+
+test "More backup activity is route-independent and stale operation IDs cannot stop newer jobs" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    apply_more_activity(mut m,MoreActivityData{id:"restore-A",headline:"Restoring",fraction:0.4})
+    m.app.commands.clear()
+    more_event(mut m,"more.backup-stop",0,"previous-restore")
+    more_event(mut m,"more.backup-dismiss",0,"restore-A")
+    assert m.app.commands.is_empty()
+    more_event(mut m,"more.backup-stop",0,"restore-A")
+    assert m.app.commands.len()==1 && m.app.commands[0].action=="more.backup-stop" && m.app.commands[0].value=="restore-A"
+    more_event(mut m,"more.backup-open",0,"restore-A")
+    assert m.route().kind=="more-backup-job"
+    apply_more_activity(mut m,MoreActivityData{id:"restore-A",headline:"Restore complete",fraction:1.0,finished:true})
+    m.app.commands.clear()
+    more_event(mut m,"more.backup-dismiss",0,"restore-A")
+    assert m.route().kind=="library"
+    assert m.app.commands[0].action=="more.backup-dismiss"
+}

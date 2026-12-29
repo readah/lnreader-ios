@@ -44,9 +44,7 @@ struct LNReaderApp: App {
 
     var body: some Scene {
         WindowGroup {
-            OnboardingHost {
-                ContentView()
-            }
+            ContentView()
                 .environment(\.modelContext, syncManager.restoredContext ?? Self.modelContainer.mainContext)
                 .toggleStyle(AppToggleStyle())
                 .appKeyboardDismissOnTap()

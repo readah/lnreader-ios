@@ -4,8 +4,6 @@ import SwiftUI
 
 struct MangaReaderSettingsSheet: View {
     @Environment(\.appDismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     /// Per-series layout and tap zones.
     let series: MangaSeriesSettings
     /// Volume keys, auto scroll, hold to scroll: these follow the user.
@@ -25,215 +23,28 @@ struct MangaReaderSettingsSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ReaderSheetHeader(title: "Manga Settings") { dismiss() }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-
-            ScrollView { compactContent.padding(.bottom, 12) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppTheme.canvas)
-        .appSheet(isPresented: $showAllSettings, systemBackground: true) { allSettingsSheet }
+        bloodContent(compact: true)
+            .appSheet(isPresented: $showAllSettings, systemBackground: true) {
+                bloodContent(compact: false)
+                    .appPresentationDetents([.large])
+                    .presentationDragIndicator(.hidden)
+            }
     }
 
-    /// The rest of the settings, on a sheet of their own rather than growing
-    /// this one.
-    private var allSettingsSheet: some View {
-        VStack(spacing: 0) {
-            ReaderSheetHeader(title: "Manga Settings") { showAllSettings = false }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-
-            expandedContent
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .appPresentationDetents([.large])
-        .presentationDragIndicator(.hidden)
-    }
-
-    // MARK: - Half Sheet
-
-    /// Everything worth changing mid-chapter, and nothing else: how the pages
-    /// flow, where taps land, and the two scrolling aids.
-    private var compactContent: some View {
-        VStack(spacing: 0) {
-            readingModeCards
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-
-            tapZoneCard
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-            quickRows
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-            SheetActionButton(title: "More settings", systemImage: "slider.horizontal.3") {
-                showAllSettings = true
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-
-            Spacer(minLength: 0)
-        }
-        .transition(.opacity)
-    }
-
-    /// The layout as five words you can see at once, and the invert switch
-    /// underneath.
-    private var tapZoneCard: some View {
-        VStack(spacing: 12) {
-            AppPicker("Tap zones", selection: tapZoneBinding) {
-                ForEach(MangaTapZoneLayout.allCases) { layout in
-                    Text(layout.shortName).tag(layout)
-                }
-            }
-            .appPickerStyle(.segmented)
-            .labelsHidden()
-
-            Toggle(isOn: invertTapZones) {
-                Text("Invert tap zones")
-                    .font(.system(size: 15))
-            }
-            .tint(AppTheme.controlFill)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .readerControlSurface()
-    }
-
-    private var tapZoneBinding: Binding<MangaTapZoneLayout> {
-        Binding(
-            get: { series.resolved.tapZones },
-            set: { layout in
-                withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                    series.setTapZones(layout)
-                }
-            }
-        )
-    }
-
-    private var invertTapZones: Binding<Bool> {
-        Binding(
-            get: { series.resolved.invertTapZones },
-            set: { invert in
-                withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                    series.setInvertTapZones(invert)
-                }
-            }
-        )
-    }
-
-    private var readingModeCards: some View {
-        HStack(spacing: 12) {
-            ForEach(MangaReadingMode.allCases) { mode in
-                ReadingModeCard(
-                    mode: mode,
-                    isSelected: series.resolved.readingMode == mode
-                ) {
-                    series.setReadingMode(mode)
-                }
-            }
-        }
-    }
-
-    /// Auto scroll style and hold to scroll in one card: the two things a
-    /// reader reaches for while the strip is already moving.
-    private var quickRows: some View {
-        VStack(spacing: 0) {
-            AppMenu {
-                AppPicker("Scroll style", selection: $controls.autoScrollStyle) {
-                    ForEach(AutoScrollStyle.allCases) { style in
-                        Text(style.displayName).tag(style)
-                    }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    AppIcon(systemName: "play.circle", size: 15, relativeTo: .body)
-                        .font(.system(size: 15))
-                        .frame(width: 22)
-                        .foregroundStyle(.secondary)
-
-                    Text("Auto scroll")
-                        .font(.system(size: 15))
-
-                    Spacer(minLength: 8)
-
-                    Text(controls.autoScrollStyle.displayName)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-
-                    AppIcon(systemName: "chevron.up.chevron.down", size: 10, relativeTo: .body)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .foregroundStyle(.primary)
-                .frame(height: 40)
-                .contentShape(.rect)
-            }
-
-            Divider()
-                .padding(.leading, 32)
-
-            Toggle(isOn: $controls.holdScrollEnabled) {
-                HStack(spacing: 10) {
-                    AppIcon(systemName: "hand.point.up.left", size: 15, relativeTo: .body)
-                        .font(.system(size: 15))
-                        .frame(width: 22)
-                        .foregroundStyle(.secondary)
-
-                    Text("Hold to scroll")
-                        .font(.system(size: 15))
-                }
-            }
-            .tint(AppTheme.controlFill)
-            .frame(height: 40)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 2)
-        .readerControlSurface()
-    }
-
-    // MARK: - Full Sheet
-
-    private var expandedContent: some View {
+    private func bloodContent(compact: Bool) -> some View {
         MangaReaderSettingsContent(
-            readingMode: Binding(
-                get: { series.resolved.readingMode },
-                set: { mode in
-                    series.setReadingMode(mode)
-                }
-            ),
-            direction: Binding(
-                get: { series.resolved.direction },
-                set: { dir in
-                    series.setDirection(dir)
-                }
-            ),
-            tapZones: Binding(
-                get: { series.resolved.tapZones },
-                set: { layout in
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.setTapZones(layout)
-                    }
-                }
-            ),
-            invertTapZones: Binding(
-                get: { series.resolved.invertTapZones },
-                set: { invert in
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.setInvertTapZones(invert)
-                    }
-                }
-            ),
+            readingMode: Binding(get: { series.resolved.readingMode }, set: { series.setReadingMode($0) }),
+            direction: Binding(get: { series.resolved.direction }, set: { series.setDirection($0) }),
+            tapZones: Binding(get: { series.resolved.tapZones }, set: { series.setTapZones($0) }),
+            invertTapZones: Binding(get: { series.resolved.invertTapZones }, set: { series.setInvertTapZones($0) }),
             controls: $controls,
             unconditional: false,
             hidesBackground: true,
-            layoutScope: {
-                scopeSection
-            }
+            bloodCompact: compact,
+            bloodSeries: series,
+            bloodClose: { if compact { dismiss() } else { showAllSettings = false } },
+            bloodCustomize: { showAllSettings = true },
+            layoutScope: { scopeSection }
         )
     }
 
@@ -275,6 +86,12 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
     /// The settings screen embeds this form on the app backdrop; the reader's
     /// own sheet keeps its system background.
     var hidesBackground: Bool = false
+    var bloodCompact = false
+    var bloodSeries: MangaSeriesSettings?
+    var bloodClose: (() -> Void)?
+    var bloodCustomize: (() -> Void)?
+    @State private var bloodRendererFailed = false
+    @State private var confirmReset = false
     @ViewBuilder var layoutScope: () -> LayoutScope
     @ViewBuilder var bottomContent: () -> BottomContent
 
@@ -282,6 +99,7 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
     @AppStorage(Haptics.scrollEnabledKey) private var scrollHaptics = false
     @ObservedObject private var focusManager = FocusModeManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(
         readingMode: Binding<MangaReadingMode>,
@@ -291,6 +109,10 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
         controls: Binding<MangaControlSettings>,
         unconditional: Bool = false,
         hidesBackground: Bool = false,
+        bloodCompact: Bool = false,
+        bloodSeries: MangaSeriesSettings? = nil,
+        bloodClose: (() -> Void)? = nil,
+        bloodCustomize: (() -> Void)? = nil,
         @ViewBuilder layoutScope: @escaping () -> LayoutScope = { EmptyView() },
         @ViewBuilder bottomContent: @escaping () -> BottomContent = { EmptyView() }
     ) {
@@ -301,11 +123,115 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
         self._controls = controls
         self.unconditional = unconditional
         self.hidesBackground = hidesBackground
+        self.bloodCompact = bloodCompact
+        self.bloodSeries = bloodSeries
+        self.bloodClose = bloodClose
+        self.bloodCustomize = bloodCustomize
         self.layoutScope = layoutScope
         self.bottomContent = bottomContent
     }
 
     var body: some View {
+        if bloodRendererFailed || dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 0) {
+                if let bloodClose { ReaderSheetHeader(title: "Manga settings", onClose: bloodClose).padding(.horizontal) }
+                nativeRecovery
+            }
+        } else {
+            BloodReaderSurface(route: "reader-settings", data: bloodProjection,
+                               command: handleBloodSetting, failure: { bloodRendererFailed = true })
+                .appConfirmationDialog("Reset manga defaults?", isPresented: $confirmReset, titleVisibility: .visible) {
+                    Button("Reset manga defaults", role: .destructive) { resetBloodDefaults() }
+                } message: { Text("Reading mode, page direction, tap zones, and scroll controls will return to defaults.") }
+        }
+    }
+
+    private var bloodProjection: BloodReaderProjection {
+        var p = BloodReaderProjection()
+        p.manga = true
+        p.settingsMode = unconditional ? "manga-global" : bloodCompact ? "manga-quick" : "manga-full"
+        p.prefs = [
+            .init(21, focusManager.overrideType), .init(22, scrollHaptics), .init(23, hapticsEnabled),
+            .init(50, readingMode.rawValue), .init(51, direction.rawValue), .init(52, tapZones.rawValue),
+            .init(53, invertTapZones), .init(54, controls.volumeKeys), .init(55, controls.volumeKeysInverted),
+            .init(56, controls.stripWidth), .init(57, controls.momentum.rawValue),
+            .init(58, controls.autoScrollStyle.rawValue), .init(59, controls.autoScrollSpeed),
+            .init(60, controls.holdScrollEnabled), .init(61, controls.hold.baseSpeed),
+            .init(62, controls.hold.minSpeed), .init(63, controls.hold.maxSpeed),
+            .init(64, controls.hold.speedPerPoint), .init(65, controls.hold.upIncreases),
+            .init(66, bloodSeries?.hasOverrides == true)
+        ]
+        p.zones = tapZones.zones(in: CGSize(width: 1, height: 1),
+                                 inverted: invertTapZones, rightToLeft: readingMode == .pager && direction == .rightToLeft).map { zone in
+            let action: String
+            switch zone.action {
+            case .previous: action = "Back"
+            case .next: action = "Next"
+            case .menu: action = "Menu"
+            }
+            return BloodReaderZone(action: action, x: Double(zone.rect.minX), y: Double(zone.rect.minY),
+                                   width: Double(zone.rect.width), height: Double(zone.rect.height))
+        }
+        let status = bloodReaderFocusStatus(focusManager)
+        p.focusStatus = status.text; p.focusPermission = status.canRequest
+        return p
+    }
+
+    private func handleBloodSetting(_ c: BloodCommand) {
+        func number(_ bounds: ClosedRange<Double>) -> Double? {
+            guard let n = Double(c.value), n.isFinite,
+                  n >= bounds.lowerBound - 0.0001, n <= bounds.upperBound + 0.0001 else { return nil }
+            return min(bounds.upperBound, max(bounds.lowerBound, n))
+        }
+        switch c.action {
+        case "reader.close": bloodClose?()
+        case "reader.customize": bloodCustomize?()
+        case "reader.make-default": bloodSeries?.makeDefault()
+        case "reader.reset-series": bloodSeries?.reset()
+        case "reader.reset-manga": if unconditional { confirmReset = true }
+        case "reader.focus-access": focusManager.requestAuthorization()
+        case "reader.set":
+            let flag = c.value == "true"
+            switch c.id {
+            case 21:
+                if ["none", "auto", "dnd", "work", "sleep"].contains(c.value) {
+                    focusManager.overrideType = c.value; focusManager.updateFocusStatus()
+                }
+            case 22:
+                if hapticsEnabled {
+                    scrollHaptics = flag
+                    if flag { Haptics.shared.scroll(ScrollFeel.detent(speed: 800)) }
+                }
+            case 50: if let v = MangaReadingMode(rawValue: c.value) { readingMode = v }
+            case 51: if let v = MangaPagingDirection(rawValue: c.value) { direction = v }
+            case 52: if let v = MangaTapZoneLayout(rawValue: c.value) { tapZones = v }
+            case 53: invertTapZones = flag
+            case 54: controls.volumeKeys = flag
+            case 55: controls.volumeKeysInverted = flag
+            case 56: if let v = number(MangaControlSettings.stripWidthRange) { controls.stripWidth = v }
+            case 57: if let v = WebtoonMomentum(rawValue: c.value) { controls.momentum = v }
+            case 58: if let v = AutoScrollStyle(rawValue: c.value) { controls.autoScrollStyle = v }
+            case 59: if let v = number(MangaControlSettings.autoSpeedRange) { controls.autoScrollSpeed = v }
+            case 60: controls.holdScrollEnabled = flag
+            case 61: if let v = number(HoldScrollConfig.baseRange) { controls.hold.baseSpeed = v }
+            case 62: if let v = number(10...600) { controls.hold.minSpeed = v }
+            case 63: if let v = number(100...3000) { controls.hold.maxSpeed = v }
+            case 64: if let v = number(HoldScrollConfig.stepRange) { controls.hold.speedPerPoint = v }
+            case 65: controls.hold.upIncreases = flag
+            default: break
+            }
+        default: break
+        }
+    }
+
+    private func resetBloodDefaults() {
+        MangaReaderPreferences.resetDefaults()
+        readingMode = .pager; direction = .leftToRight; tapZones = .standard; invertTapZones = false
+        controls = MangaControlSettings()
+        Haptics.shared.notify(.warning)
+    }
+
+    private var nativeRecovery: some View {
         AppForm {
             readingModeSection
 

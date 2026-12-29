@@ -1,0 +1,198 @@
+namespace lnreader.productui
+
+fn reader_test_model(kind: str) -> Model {
+    let m = Model {}
+    assert m.start_route(Route { kind: kind.clone() })
+    m.app.commands.clear()
+    move m
+}
+fn reader_test_rect(scene: ui.Scene<Message>, id: ui.Id) -> ui.Rect {
+    scene.rect_of(id) ?? ui.Rect.zero()
+}
+fn reader_test_tap(mut scene: ui.Scene<Message>, mut m: Model, id: ui.Id) {
+    let rect = reader_test_rect(scene,id)
+    assert rect.w > 0.0 && rect.h > 0.0
+    let x = ((rect.x + rect.w*0.5)*16.0).to_i32()
+    let y = ((rect.y + rect.h*0.5)*16.0).to_i32()
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent { kind:ui.engine.EV_DOWN,mods:0,a:x,b:y,t_ns:100 },draw,on)
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent { kind:ui.engine.EV_UP,mods:0,a:x,b:y,t_ns:200 },draw,on)
+}
+fn reader_test_expected(m:Model,action:str,id:u64) -> bool {
+    if m.app.commands.len()!=1 { return false }
+    m.app.commands[0].action == action && m.app.commands[0].id == id
+}
+
+test "actual Blood reader top strip exposes only real supported actions and keeps target bounds" {
+    for width in [320.0f32,393.0f32,430.0f32] {
+        let m=reader_test_model("reader-top")
+        apply_reader(mut m,ReaderData { title:"A real stored title", chapter:"Chapter 50 · Group", bookmarkable:true, bookmarked:true, narration:"ready", find:true })
+        let scene=ui.Scene.open<Message>(256,width,52.0)
+        scene.prefer(.Instant)
+        let sh=ui.Window.headless(.Dark)
+        let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+        let p=ui.key("root").child("viewport").child("reader-top").child("reader-top").child("actions")
+        for action in ["reader.dismiss","reader.narrate","reader.settings","reader.bookmark"] {
+            let rect=reader_test_rect(scene,p.child(action))
+            assert rect.w>=44.0 && rect.h>=44.0 && rect.x>=0.0 && rect.x+rect.w<=width+0.1
+            assert rect.y>=0.0 && rect.y+rect.h<=52.1
+        }
+        assert scene.a11y.speak(p.child("reader.bookmark")).contains("Remove bookmark")
+        reader_test_tap(mut scene,mut m,p.child("reader.bookmark"))
+        assert reader_test_expected(m,"reader.bookmark",0)
+        m.app.commands.clear()
+        apply_reader(mut m,ReaderData { chapter:"Browse only", narration:"preparing" })
+        scene.invalidate()
+        let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+        assert scene.rect_of(p.child("reader.bookmark")) is .None
+        reader_event(mut m,"reader.bookmark",0,"")
+        reader_event(mut m,"reader.narrate",0,"")
+        assert m.app.commands.is_empty()
+    }
+}
+
+test "manga Blood bottom scrubber reaches every actual page and cannot seek beyond current chapter" {
+    for width in [320.0f32,393.0f32,430.0f32] {
+        let m=reader_test_model("reader-bottom")
+        apply_reader(mut m,ReaderData { manga:true,chapter:"Chapter 52",previous:true,next:false,page:52,pageCount:105 })
+        let scene=ui.Scene.open<Message>(256,width,52.0)
+        scene.prefer(.Instant)
+        let sh=ui.Window.headless(.Dark)
+        let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+        let p=ui.key("root").child("viewport").child("reader-bottom").child("reader-bottom").child("actions")
+        let prev=reader_test_rect(scene,p.child("reader.previous"))
+        let next=reader_test_rect(scene,p.child("reader.next"))
+        assert prev.w>=44.0 && next.w>=44.0 && next.x+next.w<=width+0.1
+        let bar=reader_test_rect(scene,p.child("scrubber").child("page").child("hit"))
+        assert bar.w>45.0 && bar.x>=0.0 && bar.x+bar.w<=width
+        reader_test_tap(mut scene,mut m,p.child("directory"))
+        assert reader_test_expected(m,"reader.directory",0)
+        m.app.commands.clear()
+        reader_event(mut m,"reader.seek",0,"104")
+        assert reader_test_expected(m,"reader.seek",104)
+        m.app.commands.clear()
+        reader_event(mut m,"reader.seek",0,"105")
+        reader_event(mut m,"reader.next",0,"")
+        assert m.app.commands.is_empty()
+        for n in 0..105u64 {
+            let snapped=reader_snap(n.to_f32()+0.19,ReaderRange{low:0.0,high:104.0,step:1.0})
+            assert snapped == n.to_f32()
+        }
+    }
+}
+
+test "chapter directory retains distinct same-number scanlators, search and anchored virtual layout" {
+    let m=reader_test_model("reader-directory")
+    let rows:Vec<ReaderChapterRow>=[]
+    for i in 1..1051u64 {
+        rows.push(ReaderChapterRow { id:i+7000,ordinal:i,name:"Chapter ${i}",number:i.to_f64(),scanlator:if i%2==0 {"Lagoon"} else {"Asura"},unread:i%2==1,bookmarked:i==522,downloaded:i==523 })
+    }
+    // Same number, distinct real row identities.
+    rows[522].number=522.0
+    apply_reader(mut m,ReaderData { title:"A library chapter feed",rows:move rows,current:7522,total:1050,ascending:true })
+    let scene=ui.Scene.open<Message>(256,393.0,720.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    observe_reader(mut m,mut scene)
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    observe_reader(mut m,mut scene)
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    let p=ui.key("root").child("viewport").child("reader-directory").child("reader-directory").child("rows")
+    let visible=reader_test_rect(scene,p.child("chapter-7522"))
+    assert visible.h>44.0 && visible.y>=0.0 && visible.y+visible.h<=720.1
+    assert scene.rect_of(p.child("chapter-7001")) is .None
+    reader_event(mut m,"reader.search",0,"522")
+    assert m.reader.indices.len()>=2
+    reader_event(mut m,"reader.search",0,"Lagoon")
+    assert m.reader.indices.len()==525
+    reader_event(mut m,"reader.search",0,"")
+    reader_event(mut m,"reader.select",7522,"")
+    assert reader_test_expected(m,"reader.select",7522)
+    m.app.commands.clear()
+    reader_event(mut m,"reader.select",7523,"")
+    assert reader_test_expected(m,"reader.select",7523)
+    m.app.commands.clear()
+    reader_event(mut m,"reader.select",999999,"")
+    assert m.app.commands.is_empty()
+}
+test "paged directory only issues a single request and jump carries actual verified ordinal" {
+    let m=reader_test_model("reader-directory")
+    apply_reader(mut m,ReaderData{complete:false,total:4001,before:true,after:true,rows:[ReaderChapterRow{id:5,ordinal:51,name:"Same chapter",scanlator:"One"}]})
+    reader_event(mut m,"reader.after",0,"")
+    reader_event(mut m,"reader.after",0,"")
+    assert reader_test_expected(m,"reader.after",0)
+    m.app.commands.clear()
+    reader_event(mut m,"reader.jump-text",0,"51")
+    reader_event(mut m,"reader.jump",0,"")
+    assert reader_test_expected(m,"reader.jump",51)
+    m.app.commands.clear()
+    reader_event(mut m,"reader.jump-text",0,"4002")
+    reader_event(mut m,"reader.jump",0,"")
+    assert m.app.commands.is_empty() && !m.reader.jumpError.is_empty()
+}
+test "reader settings are typed and narration preview is not a committed seek" {
+    let m=reader_test_model("reader-settings")
+    apply_reader(mut m,ReaderData{settingsMode:"novel-global",prefs:[ReaderPref{id:1,value:"18"},ReaderPref{id:3,value:"false"},ReaderPref{id:23,value:"false"},ReaderPref{id:22,value:"false"}]})
+    reader_event(mut m,"reader.set",1,"22")
+    assert reader_test_expected(m,"reader.set",1) && m.reader.preference(1)=="22"
+    m.app.commands.clear()
+    reader_event(mut m,"reader.set",1,"100")
+    reader_event(mut m,"reader.set",22,"true")
+    reader_event(mut m,"reader.set",1000,"true")
+    assert m.app.commands.is_empty()
+    reader_event(mut m,"reader.set",3,"true")
+    assert reader_test_expected(m,"reader.set",3) && m.reader.flag(3)
+    let n=reader_test_model("reader-tts")
+    apply_reader(mut n,ReaderData{duration:123.0,elapsed:9.0,voice:"Real voice"})
+    reader_event(mut n,"reader.tts-preview",0,"43.5")
+    assert n.reader.scrubbing && reader_test_expected(n,"reader.tts-preview",0)
+    n.app.commands.clear()
+    reader_event(mut n,"reader.tts-commit",0,"43.6")
+    assert !n.reader.scrubbing && reader_test_expected(n,"reader.tts-seek",0)
+    n.app.commands.clear()
+    reader_event(mut n,"reader.tts-seek",0,"124")
+    assert n.app.commands.is_empty()
+}
+
+test "retained narration drag previews while held and commits exactly once on release" {
+    let m=reader_test_model("reader-tts")
+    apply_reader(mut m,ReaderData{duration:100.0,elapsed:20.0,voice:"Voice",rate:"1x"})
+    let scene=ui.Scene.open<Message>(256,393.0,154.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    let key=ui.key("root").child("viewport").child("reader-tts").child("reader-tts").child("playback").child("hit")
+    let hit=reader_test_rect(scene,key)
+    assert hit.w>200.0 && hit.h>20.0
+    let y=((hit.y+hit.h/2.0)*16.0).to_i32()
+    let a=((hit.x+hit.w*0.4)*16.0).to_i32()
+    let b=((hit.x+hit.w*0.6)*16.0).to_i32()
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent{kind:ui.engine.EV_DOWN,mods:0,a,b:y,t_ns:100},draw,on)
+    assert m.reader.scrubbing && reader_test_expected(m,"reader.tts-preview",0)
+    m.app.commands.clear()
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent{kind:ui.engine.EV_MOVE,mods:0,a:b,b:y,t_ns:150},draw,on)
+    assert m.reader.scrubbing && reader_test_expected(m,"reader.tts-preview",0)
+    m.app.commands.clear()
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent{kind:ui.engine.EV_UP,mods:0,a:b,b:y,t_ns:200},draw,on)
+    assert !m.reader.scrubbing && reader_test_expected(m,"reader.tts-seek",0)
+}
+
+test "native accessibility focus plus keyboard lanes adjusts a reader slider in both directions" {
+    let m=reader_test_model("reader-bottom")
+    apply_reader(mut m,ReaderData{manga:true,chapter:"Actual chapter",page:52,pageCount:105})
+    let scene=ui.Scene.open<Message>(256,393.0,52.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    let id=ui.key("root").child("viewport").child("reader-bottom").child("reader-bottom").child("actions").child("scrubber").child("page").child("hit")
+    assert scene.a11y.speak(id).contains("Adjustable control")
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent {
+        kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,
+        a:(id.bits&0xFFFFFFFFu64).to_u32().to_i32(),b:(id.bits>>32).to_u32().to_i32(),t_ns:100
+    },draw,on)
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent{kind:ui.engine.EV_KEY,mods:0,a:ui.engine.HOST_KEY_LEFT,b:0,t_ns:200},draw,on)
+    assert reader_test_expected(m,"reader.seek",51)
+    m.app.commands.clear()
+    ui.ios.route_with(mut scene,mut m,ui.engine.HostEvent{kind:ui.engine.EV_KEY,mods:0,a:ui.engine.HOST_KEY_RIGHT,b:0,t_ns:300},draw,on)
+    assert reader_test_expected(m,"reader.seek",53)
+}

@@ -50,11 +50,8 @@ struct ReaderView: View {
     @State private var chapterLoadID = UUID()
     @State private var baseURL: URL? = nil
     @State private var isLoading = true
-    @Namespace private var controlSpace
     @State private var chrome: ReaderChromeState = .control
     @State private var chromeOrigin: ReaderChromeOrigin?
-    @State private var sheetOrigin: ReaderControlID?
-    @State private var narrationOriginChapter: String?
     @State private var showSettings = false
     @State private var showChapterList = false
     @State private var startTTSWhenReady = false
@@ -131,11 +128,6 @@ struct ReaderView: View {
         setChrome(chrome.toggled, from: origin)
     }
 
-    private func openSettings(from control: ReaderControlID) {
-        sheetOrigin = control
-        showSettings = true
-    }
-
     /// Single tap moves between the two states: focus shows the page, control
     /// shows every action.
     private func setChrome(_ state: ReaderChromeState, from origin: ReaderChromeOrigin? = nil) {
@@ -187,8 +179,6 @@ struct ReaderView: View {
             }
             .onChange(of: currentChapterPath) { _, _ in
                 chromeOrigin = nil
-                narrationOriginChapter = nil
-                sheetOrigin = nil
             }
             .onChange(of: ttsBridge.isReady) { _, ready in handleBridgeReady(ready) }
             .onReceive(ttsManager.$currentBlockIndex) { newIndex in handleBlockIndex(newIndex) }
@@ -235,16 +225,16 @@ struct ReaderView: View {
             })
             .onChange(of: chrome) { _, state in ttsBridge.setControlsVisible(state.isControl) }
             .appSheet(isPresented: $showSettings, systemBackground: true) {
-                settingsSheet.readerControlDestination(sheetOrigin, in: controlSpace, reduceMotion: reduceMotion)
+                settingsSheet
             }
             .fullScreenCover(isPresented: $showChapterList) {
-                chapterListSheet.readerControlDestination(.chapters, in: controlSpace, reduceMotion: reduceMotion)
+                chapterListSheet
             }
             .appSheet(isPresented: $showCommentsSheet) {
-                commentsSheet.readerControlDestination(.comments, in: controlSpace, reduceMotion: reduceMotion)
+                commentsSheet
             }
             .appSheet(isPresented: $showAudioDownloads) {
-                audioDownloadsSheet.readerControlDestination(sheetOrigin, in: controlSpace, reduceMotion: reduceMotion)
+                audioDownloadsSheet
             }
             .alert("Chapters", isPresented: chapterDirectoryAlert) {
                 Button("OK", role: .cancel) { directoryError = nil }
@@ -382,7 +372,6 @@ struct ReaderView: View {
             ReaderToolbar(
                 visible: chrome.isControl,
                 origin: chromeOrigin,
-                controlSpace: controlSpace,
                 bookTitle: bookTitle,
                 chapterName: currentChapterName,
                 chapterPath: currentChapterPath,
@@ -392,7 +381,7 @@ struct ReaderView: View {
                 hasNext: hasNextChapter,
                 isPreparingTTS: isPreparingTTS,
                 onDismiss: { dismiss() },
-                onSettings: { openSettings(from: .settings) },
+                onSettings: { showSettings = true },
                 onFind: {
                     #if os(iOS)
                     guard ttsBridge.isReady, let find = ttsBridge.webView?.findInteraction else { return }
@@ -401,7 +390,7 @@ struct ReaderView: View {
                     #endif
                 },
                 canFind: ttsBridge.isReady && !isLoading && errorMessage == nil,
-                onTTSStart: { isCurrentSpeech ? stopTTSPlayback() : startTTSPlayback(fromControl: true) },
+                onTTSStart: { isCurrentSpeech ? stopTTSPlayback() : startTTSPlayback() },
                 onPreviousChapter: navigateToPreviousChapter,
                 onNextChapter: navigateToNextChapter,
                 onChapterClick: { cancelNavigation(); showChapterList = true },
@@ -470,7 +459,7 @@ struct ReaderView: View {
     }
 
     private var audioDownloadsSheet: some View {
-        BookAudioDownloadsView(
+        BloodReaderAudioPanel(
             bookId: audioBookId,
             bookTitle: fetchEntry()?.displayTitle ?? currentChapterName,
             sourceKey: sourceKey,
@@ -1022,7 +1011,6 @@ struct ReaderView: View {
         let active = ttsManager.isSpeaking && ttsManager.manifest?.bookId == audioBookId && ttsManager.manifest?.chapterId == currentChapterPath
         if isCurrentSpeechActive != active {
             chromeOrigin = nil
-            if !active { narrationOriginChapter = nil }
             isCurrentSpeechActive = active
             handleSpeechChange(active)
         }
@@ -1035,14 +1023,12 @@ struct ReaderView: View {
     private func toggleTTSPlayback() {
         if isCurrentSpeech { ttsManager.togglePause() } else { startTTSPlayback() }
     }
-    private func startTTSPlayback(from startIndex: Int? = nil, fromControl: Bool = false) {
+    private func startTTSPlayback(from startIndex: Int? = nil) {
         let voice = audioLibrary.selectedVoice(bookId: audioBookId, chapterId: currentChapterPath)
         guard let record = audioLibrary.downloaded(bookId: audioBookId, chapterId: currentChapterPath, voiceId: voice) ?? audioLibrary.downloads(bookId: audioBookId, chapterId: currentChapterPath).first(where: { $0.rendition.voiceId == voice && $0.rendition.completedChunks > 0 }) else {
-            sheetOrigin = fromControl ? .narration : nil
             showAudioDownloads = true
             return
         }
-        narrationOriginChapter = fromControl ? currentChapterPath : nil
         ttsManager.attachCover(url: fetchEntry()?.displayThumbnailURL, bookId: audioBookId)
         if record.isAvailable { ttsManager.play(renditionID: record.id, paragraph: startIndex) }
         else { ttsManager.playAvailable(record) }
@@ -1063,13 +1049,18 @@ struct ReaderView: View {
     private var ttsControlsOverlay: some View {
         ReaderTTSControlsHost(
             ttsBridge: ttsBridge,
-            controlSpace: controlSpace,
-            matchTransport: narrationOriginChapter == currentChapterPath,
             ttsVoiceId: ttsVoiceId,
-            onSettings: { openSettings(from: .playerSettings) },
+            onSettings: { showSettings = true },
             onRate: { showSpeedPicker = true },
-            onVoice: { sheetOrigin = .voice; showAudioDownloads = true },
-            onBookmark: { if let chapter = currentChapter { chapter.bookmark.toggle(); try? modelContext.save() } },
+            onVoice: { showAudioDownloads = true },
+            chapter: currentChapter,
+            onBookmark: {
+                guard let chapter = currentChapter else { return }
+                let previous = chapter.bookmark
+                chapter.bookmark.toggle()
+                do { try modelContext.save() }
+                catch { chapter.bookmark = previous; ttsErrorMessage = error.localizedDescription }
+            },
             onSleep: { showSleepPicker = true },
             onScrub: { time in
                 let wasScrubbing = speechScrubTime != nil
@@ -1078,6 +1069,7 @@ struct ReaderView: View {
                 ttsBridge.setActiveWord(displayedSpeechWord)
             }
         )
+        .id(currentChapterPath)
     }
 
 }
@@ -1090,20 +1082,17 @@ private struct ReaderTTSControlsHost: View {
     @ObservedObject private var audioLibrary = TTSOfflineLibrary.shared
     @ObservedObject var ttsBridge: ReaderContentBridge
 
-    let controlSpace: Namespace.ID
-    let matchTransport: Bool
     let ttsVoiceId: String
     let onSettings: () -> Void
     let onRate: () -> Void
     let onVoice: () -> Void
+    let chapter: Chapter?
     let onBookmark: () -> Void
     let onSleep: () -> Void
     let onScrub: (Double?) -> Void
 
     var body: some View {
         TTSPlaybackControls(
-            controlSpace: controlSpace,
-            matchTransport: matchTransport,
             isPlaying: !ttsManager.isPaused,
             isBuffering: ttsManager.isBuffering,
             elapsed: ttsManager.elapsed,
@@ -1114,6 +1103,8 @@ private struct ReaderTTSControlsHost: View {
             isFollowing: ttsBridge.isFollowing,
             sleepTimerLabel: ttsManager.sleepTimerLabel,
             playbackStatus: ttsManager.playbackStatus,
+            bookmarkable: chapter != nil,
+            bookmarked: chapter?.bookmark == true,
             onSettings: onSettings,
             onPlayPause: { ttsManager.togglePause() },
             onSkipBack: { ttsManager.skip(-15) },

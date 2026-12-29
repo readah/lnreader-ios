@@ -44,10 +44,16 @@ const EVICT: u32 = 5
 @derive(Copy)
 pub struct Artwork { image: u32, width: u32, height: u32 }
 
-@derive(Copy, Eq)
-pub enum Message { Tap(u64), Options(u64) }
+@derive(Eq)
+pub enum Message { Tap(u64), Options(u64), App(str,u64,str) }
 
 pub struct Model {
+    app: AppState = AppState {}
+    library: LibraryState = LibraryState {}
+    browse: BrowseState = BrowseState {}
+    entry: EntryState = EntryState {}
+    more: MoreState = MoreState {}
+    reader: ReaderState = ReaderState {}
     projection: Projection = Projection {}
     keys: Set<u64> = []
     art: Map<u64, Artwork> = []
@@ -94,7 +100,11 @@ pub fn Model.replace(mut m: Model, move p: Projection) -> bool {
 }
 
 pub fn Model.click(mut m: Model, msg: Message) {
-    let (kind, id) = match msg { .Tap(id) => (TAP, id), .Options(id) => (OPTIONS, id) }
+    let (kind, id) = match msg {
+        .Tap(id) => (TAP,id)
+        .Options(id) => (OPTIONS,id)
+        .App(action,id,value) => { app_event(mut m,action,id,value); return }
+    }
     if !m.keys.contains(id) { return }
     if kind == OPTIONS {
         if !m.projection.options { return }
@@ -110,7 +120,7 @@ pub fn Model.artwork(mut m: Model, id: u64, image: u32, width: u32, height: u32)
         let _ = m.art.remove(id)
         return true
     }
-    if !m.keys.contains(id) || width == 0 || height == 0 || !m.visible.contains(id) { return false }
+    if (!m.app.active && !m.keys.contains(id)) || width == 0 || height == 0 || !m.visible.contains(id) { return false }
     m.art.insert(id, Artwork { image, width, height })
     true
 }

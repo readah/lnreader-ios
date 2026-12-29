@@ -3,8 +3,6 @@ import SwiftUI
 
 struct TTSPlaybackControls: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let controlSpace: Namespace.ID
-    let matchTransport: Bool
     let isPlaying: Bool
     let isBuffering: Bool
     let elapsed: Double
@@ -15,6 +13,8 @@ struct TTSPlaybackControls: View {
     let isFollowing: Bool
     let sleepTimerLabel: String
     let playbackStatus: String?
+    var bookmarkable = false
+    var bookmarked = false
     let onSettings: () -> Void
     let onPlayPause: () -> Void
     let onSkipBack: () -> Void
@@ -29,8 +29,68 @@ struct TTSPlaybackControls: View {
 
     @State private var scrubValue: Double = 0.0
     @State private var isScrubbing: Bool = false
+    @State private var rendererFailed = false
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
+        if rendererFailed || dynamicType.isAccessibilitySize { nativeRecovery }
+        else {
+            VStack(spacing: 0) {
+                if !isFollowing {
+                    BloodReaderSurface(route: "reader-follow", data: projection,
+                                       command: handle, failure: { rendererFailed = true })
+                        .frame(height: 48)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 72)
+                        .transition(reduceMotion ? .identity : .opacity)
+                }
+                Spacer()
+                BloodReaderSurface(route: "reader-tts", data: projection,
+                                   command: handle, failure: { rendererFailed = true })
+                    .frame(height: safeDuration > 0 ? 154 : 124)
+                    .background(AppTheme.bar)
+            }
+            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isFollowing)
+            .onDisappear { onScrub(nil) }
+        }
+    }
+
+    private var projection: BloodReaderProjection {
+        var p = BloodReaderProjection()
+        p.elapsed = clampedElapsed; p.duration = safeDuration
+        p.playing = isPlaying; p.buffering = isBuffering
+        p.voice = voiceName; p.rate = formatRate(rate)
+        p.sleep = sleepTimerLabel; p.playbackStatus = playbackStatus ?? ""
+        p.bookmarkable = bookmarkable; p.bookmarked = bookmarked
+        return p
+    }
+
+    private func handle(_ c: BloodCommand) {
+        switch c.action {
+        case "reader.tts-follow": onFollow()
+        case "reader.tts-back": onSkipBack()
+        case "reader.tts-forward": onSkipForward()
+        case "reader.tts-play": onPlayPause()
+        case "reader.tts-rate": onRate()
+        case "reader.tts-sleep": onSleep()
+        case "reader.tts-voice": onVoice()
+        case "reader.tts-settings": onSettings()
+        case "reader.tts-bookmark": if bookmarkable { onBookmark() }
+        case "reader.tts-preview":
+            if let n = Double(c.value), n.isFinite, safeDuration > 0 {
+                onScrub(min(max(0,n),safeDuration))
+            }
+        case "reader.tts-seek":
+            if let n = Double(c.value), n.isFinite, safeDuration > 0 {
+                onSeek(min(max(0,n),safeDuration))
+            }
+            onScrub(nil)
+        case "reader.tts-cancel": onScrub(nil)
+        default: break
+        }
+    }
+
+    private var nativeRecovery: some View {
         VStack(spacing: 0) {
             if !isFollowing {
                 followBanner
@@ -117,7 +177,6 @@ struct TTSPlaybackControls: View {
             transportButton("gobackward.15", label: "Rewind 15 seconds", action: onSkipBack)
 
             playPauseButton
-                .readerTransportMatch(in: controlSpace, enabled: matchTransport && !reduceMotion)
                 .frame(maxWidth: .infinity)
 
             transportButton("goforward.30", label: "Fast forward 30 seconds", action: onSkipForward)
@@ -176,7 +235,6 @@ struct TTSPlaybackControls: View {
                 }
                 .buttonStyle(AppBorderlessButtonStyle())
                 .foregroundStyle(.primary)
-                .readerControlSource(.playerSettings, in: controlSpace)
 
                 Spacer()
 
@@ -189,6 +247,7 @@ struct TTSPlaybackControls: View {
                 }
                 .buttonStyle(AppBorderlessButtonStyle())
                 .foregroundStyle(.primary)
+                .disabled(!bookmarkable)
             }
 
             Button(action: onVoice) {
@@ -198,7 +257,6 @@ struct TTSPlaybackControls: View {
             }
             .buttonStyle(AppPlainButtonStyle())
             .accessibilityLabel("Voice: \(voiceName)")
-            .readerControlSource(.voice, in: controlSpace)
             .padding(.horizontal, 52)
         }
     }

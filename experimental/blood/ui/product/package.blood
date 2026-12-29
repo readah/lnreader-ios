@@ -11,5 +11,7 @@ Package {
         "lnr_product_event"
         "lnr_product_action"
         "lnr_product_artwork"
+        "lnr_product_data"
+        "lnr_product_command"
     ] }
 }

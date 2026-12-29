@@ -1,0 +1,149 @@
+namespace lnreader.productui
+
+test "Blood route stack owns navigation, tab retention, and a selected tab reselect" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    assert !m.start_route(Route{kind:"browse"})
+    assert m.route()==Route{kind:"library"}
+    m.push_route("entry",91,0)
+    m.push_route("reader",91,712)
+    assert m.route()==Route{kind:"reader",id:91,aux:712}
+    m.pop_route()
+    assert m.route()==Route{kind:"entry",id:91}
+    m.select_root("browse")
+    m.push_route("source",70,0)
+    assert m.route()==Route{kind:"source",id:70}
+    m.select_root("library")
+    assert m.route()==Route{kind:"entry",id:91}
+    m.select_root("library")
+    assert m.route()==Route{kind:"library"}
+    m.select_root("browse")
+    assert m.route()==Route{kind:"source",id:70}
+    m.push_route("unexpected",9,0)
+    assert m.route()==Route{kind:"source",id:70}
+    m.set_minimal(true)
+    assert m.app.minimal && m.route().kind=="library"
+    m.set_minimal(false)
+    assert !m.app.minimal
+    // Triggered by Blood, not by a data snapshot or host's selected index.
+    let routed=false
+    for command in m.app.commands {
+        if command.action=="reader.open"{
+            assert command.id==91 && command.value=="712"
+            routed=true
+        }
+    }
+    assert routed
+}
+
+test "host malformed data cannot replace or corrupt the canonical Blood route" {
+    let m=Model{}
+    assert decode_data(mut m,"route","{\"kind\":\"library\",\"id\":0,\"aux\":0}")
+    assert !decode_data(mut m,"route","{\"kind\":\"browse\",\"id\":0,\"aux\":0}")
+    assert !decode_data(mut m,"navigate","{}oops")
+    assert !decode_data(mut m,"different-topic","{}")
+    assert !decode_data(mut m,"configuration","{\"dark\":false,\"scale\":4.0,\"minimal\":false}")
+    assert m.route().kind=="library" && m.projection.dark
+    assert decode_data(mut m,"configuration","{\"dark\":false,\"scale\":1.65,\"minimal\":false}")
+    assert !m.projection.dark
+    assert decode_data(mut m,"navigate","{\"kind\":\"entry\",\"id\":54,\"aux\":0}")
+    assert m.route().id==54 && m.route().kind=="entry"
+}
+
+test "standalone reader controls do not change root dock ownership" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"reader-settings"})
+    assert m.app.standalone
+    m.select_root("browse")
+    assert m.route().kind=="reader-settings"
+}
+
+test "reader dismissal before deep-link navigation retains the new entry destination" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"browse"})
+    m.push_route("source",71,0)
+    m.push_route("entry",91,0)
+    m.push_route("reader",91,712)
+    // Apple host explicitly pops existing reader and disarms its deferred close
+    // callback, before it queues selection of Library and its linked destination.
+    assert decode_data(mut m,"navigate","{\"kind\":\"shell.back\",\"id\":0,\"aux\":0}")
+    assert decode_data(mut m,"navigate","{\"kind\":\"library\",\"id\":0,\"aux\":0}")
+    assert decode_data(mut m,"navigate","{\"kind\":\"entry\",\"id\":812,\"aux\":0}")
+    assert m.route()==Route{kind:"entry",id:812}
+    m.pop_route()
+    assert m.route()==Route{kind:"library"}
+    m.select_root("browse")
+    assert m.route()==Route{kind:"entry",id:91}
+}
+
+test "saved Minimal Mode normalizes a More opening preference and never strands the hidden dock" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"more"})
+    assert decode_data(mut m,"configuration","{\"dark\":true,\"scale\":1,\"minimal\":true}")
+    assert m.app.minimal && m.app.tab==0 && m.route().kind=="library"
+    m.select_root("browse")
+    assert m.route().kind=="library"
+    m.set_minimal(false)
+    m.select_root("more")
+    assert m.route().kind=="more"
+}
+test "More destructive confirmation cannot follow Back or peer tab selection" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"more"})
+    m.push_route("more-downloads",0,0)
+    m.more.confirm="download-title-remove";m.more.target=95;m.more.confirmValue="51"
+    m.pop_route()
+    assert m.more.confirm.is_empty() && m.more.target==0 && m.more.confirmValue.is_empty()
+    m.more.confirm="cloud-restore";m.select_root("library")
+    assert m.more.confirm.is_empty()
+}
+
+test "selected icon pack requests a bounded real artwork ID and renders it in place of a system symbol" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    let id=0x6000000000000001u64
+    m.app.icons.push(AppIconAsset{symbol:"books.vertical",id})
+    let scene=ui.Scene.open<Message>(256,390.0,750.0)
+    scene.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    observe(mut m,mut scene)
+    let seen=false
+    while m.take() is .Some(action) {if action.kind==ART && action.id==id{seen=true}}
+    assert seen
+    let dock=ui.key("root").child("dock")
+    let tab=dock.child("library")
+    let hit=scene.rect_of(tab)
+    assert m.artwork(id,81,48,48)
+    scene.invalidate()
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    assert scene.rect_of(tab.child("icon").child("asset")) is .Some(_)
+    assert scene.rect_of(tab)==hit && scene.a11y.speak(tab).contains("Library")
+    m.app.icons.clear()
+    scene.invalidate()
+    let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+    observe(mut m,mut scene)
+    assert scene.rect_of(tab.child("icon").child("asset")) is .None
+    assert scene.rect_of(tab)==hit
+}
+
+test "host navigation receives one scoped acknowledgement after its actual route commands" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    m.app.commands.clear()
+    assert decode_data(mut m,"navigate","{\"kind\":\"entry\",\"id\":91,\"aux\":0,\"token\":\"accepted-link\"}")
+    assert m.route()==Route{kind:"entry",id:91}
+    let count=0u64
+    for c in m.app.commands{if c.action=="shell.ack"{assert c.value=="accepted-link";count+=1}}
+    assert count==1 && m.app.commands[m.app.commands.len()-1].action=="shell.ack"
+}
+
+test "a rejected large-domain response shows scoped error without replacing its active route" {
+    let m=Model{}
+    assert m.start_route(Route{kind:"library"})
+    assert decode_data(mut m,"domain-error","{\"topic\":\"library\",\"message\":\"Narrow the search and retry.\"}")
+    assert m.route().kind=="library" && m.app.errors.get_cloned("library") is .Some(_)
+    assert !decode_data(mut m,"domain-error","{\"topic\":\"not-a-domain\",\"message\":\"wrong\"}")
+    assert decode_data(mut m,"domain-error","{\"topic\":\"library\",\"message\":\"\"}")
+    assert m.app.errors.get_cloned("library") is .None
+}
