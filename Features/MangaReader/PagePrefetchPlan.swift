@@ -19,34 +19,9 @@ enum PagePrefetchPlan {
         ahead: Int = 6,
         behind: Int = 1
     ) -> [Int] {
-        #if LNREADER_BLOOD
-        if let order = BloodReading.prefetchOrder(current: current, count: pageCount, ahead: ahead, behind: behind) {
-            return order
-        }
-        #endif
-        guard pageCount > 0 else { return [] }
-        let current = min(max(current, 0), pageCount - 1)
-
-        var order = [current]
-        var seen: Set<Int> = [current]
-
-        if ahead > 0 {
-            for offset in 1...ahead {
-                let forward = current + offset
-                if forward < pageCount, seen.insert(forward).inserted {
-                    order.append(forward)
-                }
-                // Going back matters less than going forward, so it trails behind.
-                if offset <= behind {
-                    let backward = current - offset
-                    if backward >= 0, seen.insert(backward).inserted {
-                        order.append(backward)
-                    }
-                }
-            }
-        }
-
-        return order
+        // Prefetch is optional. A failed plan warms nothing; PageLoader still
+        // serves the page the reader explicitly requests.
+        BloodReading.prefetchOrder(current: current, count: pageCount, ahead: ahead, behind: behind) ?? []
     }
 
     /// Whether the reader is close enough to the end to start the next chapter.

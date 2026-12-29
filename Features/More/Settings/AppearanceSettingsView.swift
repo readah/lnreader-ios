@@ -19,7 +19,7 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("Interface")
             } footer: {
-                Text("Use soft frosted materials, blurred navigation bars and a custom tab dock instead of Liquid Glass. Applies throughout the app; onboarding stays unchanged.")
+                Text("Use frosted materials and blurred navigation bars for native screens instead of Liquid Glass. The Blood navigation bar and onboarding stay unchanged.")
             }
 
             Section {

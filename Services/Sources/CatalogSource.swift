@@ -189,9 +189,7 @@ actor ChapterDirectorySession: Hashable {
     /// Native paged offsets are already authoritative: never reverse them. A one-shot
     /// index is normalized oldest-first and deduplicated by exact source identity.
     private nonisolated static func directoryRows(_ input: [SourceChapter], orderIsAuthoritative: Bool) -> [SourceChapter] {
-        #if LNREADER_BLOOD
-        if !orderIsAuthoritative, let result = try? BloodLibraryPolicy.directory(input) { return result }
-        #endif
+        if !orderIsAuthoritative, let result = try? BloodChapterDirectory.directory(input) { return result }
         let ordered = orderIsAuthoritative ? input : SourceChapter.oldestFirst(input)
         var seen = Set<String>()
         return ordered.filter { !$0.url.isEmpty && seen.insert($0.url).inserted }
@@ -219,15 +217,7 @@ actor ChapterDirectorySession: Hashable {
         if let cached = pages.values.first(where: { $0.contains(position) || $0.total == 0 }) { return cached }
         let result: SourceChapterPage
         if let full {
-            #if LNREADER_BLOOD
-            let range = try BloodLibraryPolicy.window(total: full.count, position: position, newestFirst: newestAligned)
-            #else
-            let limit = SourceChapterPage.maximumCount
-            let leading = newestAligned ? full.count % limit : 0
-            let offset = position < leading ? 0 : leading + ((position - leading) / limit) * limit
-            let end = position < leading ? leading : offset + min(limit, full.count - offset)
-            let range = offset..<end
-            #endif
+            let range = try BloodChapterDirectory.window(total: full.count, position: position, newestFirst: newestAligned)
             result = try SourceChapterPage(offset: range.lowerBound, total: full.count, chapters: Array(full[range]))
         } else if let paged = source as? any PagedChapterSource {
             result = try await paged.chapterPage(entry, containing: position)

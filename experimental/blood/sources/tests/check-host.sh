@@ -13,7 +13,7 @@ printf '%s\n' 'module LNReaderBlood { header "LNReaderBlood.h" export * }' > "$w
 run() {
     check=$1
     shift
-    "${SWIFTC:-swiftc}" -parse-as-library -swift-version 5 -D LNREADER_BLOOD -I "$work" \
+    "${SWIFTC:-swiftc}" -parse-as-library -swift-version 5 -I "$work" \
         "$root/experimental/blood/app/Host/BloodRuntime.swift" \
         "$root/experimental/blood/app/Catalog/BloodSourceListingRequest.swift" \
         "$root/Features/Browse/SourceListingRequest.swift" "$@" "$archive" -o "$work/$check"

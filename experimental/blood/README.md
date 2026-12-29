@@ -1,6 +1,6 @@
 # LNReader in Blood: experimental port
 
-The [physical iPhone app](app/README.md) combines these Blood packages with LNReader's real production services in an isolated Xcode build configuration. From the repository root, run `./scripts/install-blood.sh fast`. No fixture data or simulator is involved. Regular Debug/Release remain the Swift product; the Blood configuration is an experimental hybrid, not a wholesale replacement of Apple's frameworks.
+The [physical iPhone app](app/README.md) combines these Blood packages with LNReader's real production services in an isolated Xcode build configuration. From the repository root, run `./scripts/install-blood.sh fast`. No fixture data or simulator is involved. This branch builds only the isolated Blood app; the ordinary Swift product remains on main. The product deliberately retains native Apple framework integrations and accessible UI fallbacks.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ If needed, set `BLOOD` to the compiler executable and `BLOOD_CC` to clang. This 
 | [Chapters and navigation](core/README.md) | Stable source/title/chapter keys, oldest-first normalization, scanlator-preserving deduplication, bounded feed windows, resume and verified refresh decisions | Source fetches, UI event delivery, atomic database writes |
 | [Sources](sources/README.md) | MangaPill and NovGo catalog requests/metadata mapping and Omega/HeanCMS JSON decoding | HTTP, HTML extraction, chapter contents, media and most provider adapters |
 | [Library backups](persistence/README.md) | Strict plaintext v2 archive decoding/encoding, inspection, and a non-destructive restore plan | SwiftData, backup envelopes, Apple property lists and committing a restore |
-| [Downloads and sync](jobs/README.md) | Queue state/recovery and lifecycle of refresh and conditional cloud uploads | Networking, file installation, background execution, atomic server commit |
+| [Downloads and sync](jobs/README.md) | Queue state/recovery and refresh planning; conditional upload policy remains a testable contract | Networking, file installation, background execution, download-only cloud restore |
 | [Product UI](ui/product/) | Projected real library, catalog and navigation surfaces | Native screen flows, SwiftData, real cover loaders, platform readers and advanced controls |
 
 The common [lifecycle fixture](integration/library_lifecycle_tests.blood) exercises a catalog match, scanlator variants, chapter ordering, offline/online queue transitions, relaunch, and the saved reading position together. [PORTING.md](PORTING.md) documents the Apple toolchain floor, ABI rules, and separate Apple-only verification gates. Runtime or compiler success on Linux is not a device test.

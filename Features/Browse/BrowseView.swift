@@ -1,16 +1,8 @@
-// BrowseView.swift
-// Sources, split by kind: light novels and manga are separate catalogues.
-//
-// Every source is built into the app, so each catalogue is just the registry filtered by kind.
-// A shared ultra-thin material selector switches between them in place.
-
 import SwiftData
 import SwiftUI
 
-/// Which catalogue the browse screen is showing.
 enum BrowseKind: String, CaseIterable, Identifiable {
-    case novels
-    case manga
+    case novels, manga
 
     var id: String { rawValue }
 
@@ -31,60 +23,65 @@ enum BrowseKind: String, CaseIterable, Identifiable {
 
 struct BrowseView: View {
     @Environment(SourceManager.self) private var sourceManager
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+    @Environment(\.isReaderPresented) private var isReaderPresented
     @AppStorage("browse.kind") private var kindRaw = BrowseKind.novels.rawValue
-    @State private var searchText = ""
-    @Environment(\.noLiquidGlass) private var classic
-    private var pageSearch: AppPageSearch { AppPageSearch(text: $searchText, prompt: searchPrompt) }
-    @State private var swipeInteraction = LibrarySwipeInteraction()
-    @GestureState private var isKindDragging = false
-    @State private var showDisplay = false
-    /// Same keys as the Library's default display, so the two always agree.
     @AppStorage("general.defaultDisplayMode") private var displayMode = DisplayMode.comfortable
-    /// The source whose entries are being migrated, if any.
+    @State private var searchText = ""
+    @State private var showDisplay = false
     @State private var migratingSource: MigratingSource?
-    /// The source whose catalogue is open.
     @State private var openSource: SourceTarget?
-    #if LNREADER_BLOOD
     @State private var sourceHandles = BloodCatalogHandles()
-    #endif
-    /// The bottom of the pinned kind slider, in global coordinates. Rows blur
-    /// progressively as they scroll up under it, the way the Minimal library's
-    /// rows blur under their title.
-    @State private var headerBottom: CGFloat = 0
-
-    /// Library entries, only to count them per source: a source row says how many
-    /// of its books are in the library, and offers to migrate them.
+    @State private var heldCounts = HeldCounts()
     @Query(filter: #Predicate<Entry> { $0.inLibrary }) private var libraryEntries: [Entry]
 
-    private var kind: BrowseKind {
-        BrowseKind(rawValue: kindRaw) ?? .novels
-    }
+    private var kind: BrowseKind { BrowseKind(rawValue: kindRaw) ?? .novels }
 
-    /// How many library entries came from each source.
+    /// Hold counts while a reader is updating progress under the mounted tab.
     private var libraryCounts: [String: Int] {
         if isReaderPresented, let held = heldCounts.value { return held }
         let counts = Dictionary(grouping: libraryEntries, by: \.sourceKey).mapValues(\.count)
         heldCounts.value = counts
         return counts
     }
-    @Environment(\.isReaderPresented) private var isReaderPresented
-    /// Held while the reader is open: this view stays mounted under it, and
-    /// reading `libraryEntries` after each save re-fetches the whole library.
-    @State private var heldCounts = HeldCounts()
+
+    private var visibleSources: [any CatalogSource] {
+        let all = sourceManager.sources(of: kind.contentKind)
+        let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(term) }
+    }
 
     var body: some View {
         AppNavigationStack {
-            content
-                .appNavigationTitle("Browse")
-                .navigationBarTitleDisplayMode(.large)
-                .appPageSearch(pageSearch)
-                .appToolbar { toolbarContent }
-                .appSheet(isPresented: $showDisplay) {
-                    AppNavigationStack {
-                        DisplayOptionsList(displayMode: $displayMode)
+            VStack(spacing: 6) {
+                CatalogPageHeader(title: "Sources") {
+                    Button { showDisplay = true } label: {
+                        CatalogActionIcon(symbol: "rectangle.grid.2x2")
+                    }
+                    .accessibilityLabel("Display")
+                    AppNavigationLink { GlobalSearchView(kind: kind) } label: {
+                        CatalogActionIcon(symbol: "text.magnifyingglass")
+                    }
+                    .accessibilityLabel("Search all \(kind == .novels ? "novel" : "manga") sources")
+                }
+                CatalogSearchField(text: $searchText, prompt: "Find a source")
+                Picker("Catalogue", selection: $kindRaw) {
+                    ForEach(BrowseKind.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 2)
+                sourcesList
+            }
+            .appBackdrop()
+            .toolbarVisibility(.hidden, for: .navigationBar)
+            .appNavigationDestination(item: $openSource) { target in
+                SourceDetailView(sourceKey: target.key, title: target.name)
+            }
+            .appSheet(isPresented: $showDisplay) {
+                AppNavigationStack {
+                    DisplayOptionsList(displayMode: $displayMode)
                         .appNavigationTitle("Display")
                         .navigationBarTitleDisplayMode(.inline)
                         .appToolbar {
@@ -92,165 +89,16 @@ struct BrowseView: View {
                                 Button("Done") { showDisplay = false }.bold()
                             }
                         }
-                    }
-                    .appPresentationDetents([.medium, .large])
                 }
-                // Holding a source with entries offers to move all of them, which
-                // is the only bulk migration there is: the source is the unit.
-                .appSheet(item: $migratingSource) { source in
-                    MigrateSourceSheet(sourceKey: source.key) { migratingSource = nil }
-                }
-        }
-    }
-
-    // MARK: - Toolbar
-
-    @AppToolbarBuilder
-    private var toolbarContent: some AppToolbarContent {
-        AppToolbarItem(placement: .topBarTrailing) {
-            Button { showDisplay = true } label: {
-                AppIcon(systemName: "rectangle.grid.2x2", size: 17, relativeTo: .body)
+                .appPresentationDetents([.medium, .large])
             }
-            .accessibilityLabel("Display")
-        }
-        #if LNREADER_BLOOD
-        AppToolbarItem(placement: .topBarTrailing) {
-            AppNavigationLink { BloodCatalogSearchView(kind: kind) } label: {
-                AppIcon(systemName: "text.magnifyingglass", size: 17, relativeTo: .body)
-            }
-            .accessibilityLabel("Search all \(kind == .novels ? "novel" : "manga") sources")
-        }
-        #else
-        if kind == .novels {
-            AppToolbarItem(placement: .topBarTrailing) {
-                AppNavigationLink {
-                    GlobalSearchView()
-                } label: {
-                    AppIcon(systemName: "text.magnifyingglass", size: 17, relativeTo: .body)
-                }
-                .accessibilityLabel("Search all sources")
-            }
-        }
-        #endif
-    }
-
-    // MARK: - Kind switcher
-
-    private var kindSwitcher: some View {
-        AppSlidingPicker(
-            title: "Catalogue",
-            selection: $kindRaw,
-            options: BrowseKind.allCases.map(\.rawValue)
-        ) { raw in
-            (BrowseKind(rawValue: raw) ?? .novels).title
-        }
-    }
-
-    private var searchPrompt: String {
-        kind == .novels ? "Search novel sources" : "Search manga sources"
-    }
-
-    // MARK: - Content
-
-    /// Search and catalogue selection stay together above one shared source list.
-    private var content: some View {
-        Group {
-            #if LNREADER_BLOOD
-            VStack(spacing: 0) {
-                if classic { pageSearch.field }
-                bloodSources
-            }
-            .appBackdrop()
-            #else
-            AppForm {
-                if classic { Section { pageSearch.field } }
-                sourcesContent
-            }
-            #endif
-        }
-        // The band every row measures itself against while it scrolls.
-        .environment(\.progressiveBlurBand, headerBottom)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            kindSwitcher
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .global).maxY
-                } action: { headerBottom = $0 }
-        }
-        .animation(AppMotion.tabSwitch(reduceMotion: reduceMotion), value: kindRaw)
-        .simultaneousGesture(kindSwipe)
-        .onChange(of: isKindDragging) { _, dragging in
-            if !dragging { swipeInteraction.ended(at: ProcessInfo.processInfo.systemUptime) }
-        }
-        // Rows are buttons, not links: the hold needs to own the touch (see
-        // `SourceRow`), so navigation goes through a destination instead.
-        .appNavigationDestination(item: $openSource) { target in
-            SourceDetailView(sourceKey: target.key, title: target.name)
-        }
-    }
-
-    /// Steps between catalogues on a clearly horizontal swipe. Only reacts when
-    /// the drag ends, so vertical scrolling is never touched.
-    private var kindSwipe: some Gesture {
-        DragGesture(minimumDistance: 10)
-            .updating($isKindDragging) { _, dragging, _ in dragging = true }
-            .onChanged { value in
-                swipeInteraction.changed(horizontal: value.translation.width, vertical: value.translation.height)
-            }
-            .onEnded { value in
-                swipeInteraction.ended(at: ProcessInfo.processInfo.systemUptime)
-                let dx = value.translation.width
-                guard abs(dx) > 80, abs(dx) > abs(value.translation.height) * 2 else { return }
-                let target: BrowseKind = dx < 0 ? .manga : .novels
-                if target != kind { kindRaw = target.rawValue }
-            }
-    }
-
-    @ViewBuilder
-    private var sourcesContent: some View {
-        if visibleSources.isEmpty {
-            Section {
-                if searchText.isEmpty {
-                    ContentUnavailableView(
-                        kind == .novels ? "No novel sources" : "No manga sources",
-                        systemImage: "books.vertical"
-                    )
-                    .frame(maxWidth: .infinity, minHeight: 220)
-                } else {
-                    ContentUnavailableView.search(text: searchText)
-                        .frame(maxWidth: .infinity, minHeight: 220)
-                }
-            }
-        } else {
-            // Counted once for the whole list rather than per row.
-            let counts = libraryCounts
-            Section {
-                ForEach(visibleSources, id: \.key) { source in
-                    SourceRow(
-                        source: source,
-                        inLibrary: counts[source.key] ?? 0,
-                        onOpen: {
-                            guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
-                            openSource = SourceTarget(key: source.key, name: source.name)
-                        },
-                        onMigrate: {
-                            guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
-                            migratingSource = MigratingSource(key: source.key)
-                        }
-                    )
-                    .progressiveTopBlur()
-                }
-            } header: {
-                Text("Sources · \(visibleSources.count)")
-                    .progressiveTopBlur()
+            .appSheet(item: $migratingSource) { source in
+                MigrateSourceSheet(sourceKey: source.key) { migratingSource = nil }
             }
         }
     }
 
-    #if LNREADER_BLOOD
-    private var bloodSources: some View {
+    private var sourcesList: some View {
         let sources = visibleSources
         let counts = libraryCounts
         let rows = sources.map { source in
@@ -267,9 +115,8 @@ struct BrowseView: View {
         let empty = searchText.isEmpty ? "No visible sources" : "No matching sources"
         return BloodRowsView(rows: rows, layout: .list, status: rows.isEmpty ? empty : nil,
                              hasMore: false, onTap: { id in
-            guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime),
-                  let key = sourceHandles.key(for: id), let source = sources.first(where: { $0.key == key })
-            else { return }
+            guard let key = sourceHandles.key(for: id),
+                  let source = sources.first(where: { $0.key == key }) else { return }
             openSource = SourceTarget(key: key, name: source.name)
         }, onOptions: { id in
             guard let key = sourceHandles.key(for: id), counts[key, default: 0] > 0,
@@ -277,127 +124,97 @@ struct BrowseView: View {
             migratingSource = MigratingSource(key: key)
         })
     }
-    #endif
+}
 
-    // MARK: - Filtering
+/// Apple owns the keyboard and navigation controls, Blood owns the scrollable
+/// surfaces. A single compact title line avoids the inherited large-title
+/// reservation / separate toolbar over the rendered content.
+struct CatalogPageHeader<Actions: View>: View {
+    let title: String
+    var showsBack = false
+    @ViewBuilder var actions: () -> Actions
+    @Environment(\.dismiss) private var dismiss
 
-    private var visibleSources: [any CatalogSource] {
-        let all = sourceManager.sources(of: kind.contentKind)
-        guard !searchText.isEmpty else { return all }
-        return all.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    var body: some View {
+        HStack(spacing: 2) {
+            if showsBack {
+                Button { dismiss() } label: { CatalogActionIcon(symbol: "chevron.left") }
+                    .accessibilityLabel("Back")
+            }
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            actions()
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .frame(minHeight: 44)
+        .padding(.horizontal, 12)
     }
 }
 
-/// A source selected for bulk migration. A `String` key is not `Identifiable`,
-/// and the sheet needs one.
+struct CatalogActionIcon: View {
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.body.weight(.medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+struct CatalogSearchField: View {
+    @Binding var text: String
+    let prompt: String
+    var submit: () -> Void = {}
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text)
+                .font(.body)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($focused)
+                .onSubmit { submit(); focused = false }
+                .accessibilityLabel(prompt)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, text.isEmpty ? 12 : 0)
+        .frame(minHeight: 44)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 12)
+    }
+}
+
+/// Bulk migration is scoped to the selected native source.
 struct MigratingSource: Identifiable {
     let key: String
     var id: String { key }
 }
 
-/// A source to push the catalogue for. The rows are buttons, so navigation needs
-/// a value to push rather than a `NavigationLink`.
 private struct SourceTarget: Identifiable, Hashable {
     let key: String
     let name: String
     var id: String { key }
 }
 
-// MARK: - Row
-
-/// One source: tap opens its catalogue, hold moves its library entries elsewhere.
-///
-/// Deliberately not a `NavigationLink` with a `.appContextMenu`: the system menu
-/// lifts the row into a preview and fades that whole overlay out on dismissal,
-/// which reads as the screen sticking for a beat after you back out of it. A hold
-/// that opens the sheet directly has nothing to fade. The library rows do use a
-/// `.appContextMenu`, but they are buttons with manual navigation and supply their
-/// own compact preview — nothing is pushed from the menu, so there is no screen
-/// to stick on the way back.
-private struct SourceRow: View {
-    let source: any CatalogSource
-    let inLibrary: Int
-    let onOpen: () -> Void
-    let onMigrate: () -> Void
-
-    /// Set when a hold fires, so the tap that ends the same touch does not also
-    /// open the catalogue. Cleared on a timer as well, because a hold that opens a
-    /// sheet may never report a tap at all.
-    @State private var didHold = false
-
-    var body: some View {
-        Button {
-            if didHold { didHold = false } else { onOpen() }
-        } label: {
-            HStack(spacing: 12) {
-                SourceIconView(source: source, size: 44)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(source.name)
-                            .font(.body.weight(.medium))
-                            .lineLimit(1)
-                        if source.isAdult { adultChip }
-                    }
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                // The rows are buttons, so the disclosure chevron is ours.
-                AppIcon(systemName: "chevron.right", size: 13, relativeTo: .footnote)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(AppPlainButtonStyle())
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.4, maximumDistance: 10).onEnded { _ in
-                guard inLibrary > 0 else { return }
-                Haptics.shared.impact(.medium)
-                didHold = true
-                Task { try? await Task.sleep(for: .milliseconds(600)); didHold = false }
-                onMigrate()
-            }
-        )
-        .accessibilityHint(inLibrary > 0
-            ? "Hold to migrate \(inLibrary) \(inLibrary == 1 ? "entry" : "entries")"
-            : "")
-        // The hold is a gesture, so VoiceOver needs the same action by name.
-        .accessibilityActions {
-            if inLibrary > 0 {
-                Button(inLibrary == 1 ? "Migrate entry" : "Migrate \(inLibrary) entries") {
-                    onMigrate()
-                }
-            }
-        }
-    }
-
-    private var subtitle: String {
-        var parts: [String] = []
-        if !source.lang.isEmpty { parts.append(source.lang.uppercased()) }
-        if !source.supportsLatest { parts.append("Popular only") }
-        if inLibrary > 0 { parts.append("\(inLibrary) in library") }
-        return parts.joined(separator: " · ")
-    }
-
-    private var adultChip: some View {
-        Text("18+")
-            .font(Typography.small.weight(.bold))
-            .foregroundStyle(AppTheme.destructive)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(AppTheme.destructive.opacity(0.15), in: Capsule())
-            .accessibilityLabel("Adult content")
-    }
-}
-
-/// A reference box: writing to it while `body` runs does not invalidate the view.
 private final class HeldCounts {
     var value: [String: Int]?
 }

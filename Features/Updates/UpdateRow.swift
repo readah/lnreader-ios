@@ -25,35 +25,33 @@ struct UpdateRow: View {
                 .accessibilityValue(chapter.read ? "Read" : "Unread")
                 .accessibilityHint("Opens the chapter")
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
     private var details: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                // Book title
-                if let entry = chapter.entry {
-                    Text(entry.displayTitle)
-                        .font(Typography.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(chapter.entry?.displayTitle ?? "Unknown title")
+                .font(Typography.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
 
-                // Chapter name
-                Text(chapter.name)
-                    .font(Typography.body)
-                    .foregroundStyle(chapter.read ? .secondary : .primary)
-                    .lineLimit(2)
+            Text(chapter.name)
+                .font(Typography.body)
+                .foregroundStyle(chapter.read ? .secondary : .primary)
+                .lineLimit(2)
 
-                // Release date
-                if let released = chapter.dateUpload?.formatted {
-                    Text(released)
-                        .font(Typography.small)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            Spacer()
+            Text(metadata)
+                .font(Typography.small)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+    }
+
+    private var metadata: String {
+        var parts = [chapter.read ? "Read" : "Unread"]
+        if let released = chapter.dateUpload?.formatted { parts.append(released) }
+        return parts.joined(separator: " · ")
     }
 }

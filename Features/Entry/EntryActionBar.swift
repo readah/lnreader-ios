@@ -1,11 +1,5 @@
 // EntryActionBar.swift
-// The detail screen's compact secondary dock: tracking, downloads, audio.
-//
-// Library moved into the hero beside Continue Reading. The remaining actions
-// share one glass capsule, divided by hairlines, so the row reads as a single
-// control instead of three competing buttons. Only actions that carry state
-// belong here. Refresh is a toolbar button; occasional actions (migrate, edit)
-// go in a toolbar menu; see docs/DETAIL_SCREEN.md.
+// Compact, accessible row of tracking, download and audio actions.
 
 import SwiftUI
 
@@ -23,30 +17,22 @@ struct EntryActionBar: View {
 
     @State private var confirmDeleteDownloads = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.coverTint) private var coverTint
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var inLibrary: Bool { entry?.inLibrary ?? false }
     private var showsAnyAction: Bool { (entry != nil && inLibrary) || !isManga }
 
     var body: some View {
         if showsAnyAction {
-            HStack(spacing: 0) {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+            layout {
                 if let entry, inLibrary {
                     trackingButton
-
-                    if !entry.isLocal {
-                        separator
-                        downloadMenu(entry)
-                    }
+                    if !entry.isLocal { downloadMenu(entry) }
                 }
-
-                if !isManga {
-                    if entry != nil, inLibrary { separator }
-                    audioButton
-                }
+                if !isManga { audioButton }
             }
-            .frame(height: 46)
-            .appGlassEffect(.regular, in: .capsule)
             .animation(AppMotion.glassMorph(reduceMotion: reduceMotion), value: inLibrary)
             .hapticFeedback(.success, trigger: inLibrary)
             .accessibilityElement(children: .contain)
@@ -82,22 +68,14 @@ struct EntryActionBar: View {
                 .contentTransition(.symbolEffect(.replace))
             Text(title)
                 .font(Typography.caption.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
-        .foregroundStyle(active ? AnyShapeStyle(coverTint ?? .white) : AnyShapeStyle(.white.opacity(0.85)))
-        .frame(maxWidth: .infinity)
-        .frame(height: 46)
-        .padding(.horizontal, 12)
-        .contentShape(.rect)
-    }
-
-    /// A hairline between segments; the capsule is the only glass.
-    private var separator: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.16))
-            .frame(width: 0.5, height: 18)
-            .accessibilityHidden(true)
+        .foregroundStyle(active ? AppTheme.onPrimaryFill : Color.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(active ? AppTheme.primaryFill : AppTheme.surface, in: .rect(cornerRadius: 10))
+        .contentShape(Rectangle())
     }
 
     private var trackingTitle: String {

@@ -13,7 +13,7 @@ trap 'rm -rf -- "$work"' EXIT
     --emit-header "$work/LNReaderBlood.h" -o "$work/libLNReaderBlood.a")
 printf '%s\n' 'module LNReaderBlood { header "LNReaderBlood.h" export * }' > "$work/module.modulemap"
 case "$(uname -s)" in Linux) set -- -Xlinker -ldl -Xlinker -lpthread -Xlinker -lm;; Darwin) set --;; *) exit 2;; esac
-"$swiftc" -O -D LNREADER_BLOOD -I "$work" \
+"$swiftc" -O -I "$work" \
     "$pkg/app/Host/BloodRuntime.swift" "$pkg/app/Reader/BloodReading.swift" \
     "$root/Features/MangaReader/MangaProgress.swift" "$root/Features/MangaReader/PagePrefetchPlan.swift" \
     "$root/Models/ReadingNavigation.swift" "$here/tests/ReaderChecks.swift" \

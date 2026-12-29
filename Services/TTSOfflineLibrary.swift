@@ -116,11 +116,7 @@ private final class TTSInstallEvents: @unchecked Sendable {
 @MainActor
 final class TTSOfflineLibrary: NSObject, ObservableObject {
     static let shared = TTSOfflineLibrary()
-    #if LNREADER_BLOOD
     nonisolated static let sessionIdentifier = "org.readah.lnreader.bloodpreview.audio.downloads.v1"
-    #else
-    nonisolated static let sessionIdentifier = "com.lnreader.audio.downloads.v1"
-    #endif
     @Published private(set) var records: [TTSDownloadRecord] = [] {
         didSet { rebuildAvailableCounts() }
     }

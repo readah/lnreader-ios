@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import Foundation
 import LNReaderBlood
 
@@ -45,4 +44,3 @@ enum BloodBackupMerge {
         return result
     }
 }
-#endif

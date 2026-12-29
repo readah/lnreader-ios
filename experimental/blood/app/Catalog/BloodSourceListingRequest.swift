@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import LNReaderBlood
 
 /// Swift retains the provider's unchanged entries. Only an accepted transition
@@ -86,4 +85,3 @@ struct BloodSourceListingRequest<Item> {
         _ = send(.leave, revision: cursor.revision)
     }
 }
-#endif

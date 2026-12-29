@@ -73,7 +73,7 @@ elif tool == "xcrun":
 elif tool == "xcodebuild":
     assert arg("-configuration") == "Blood" and arg("-scheme") == "LNReader"
     assert arg("-sdk") == "iphoneos" and a[-1] == "build"
-    assert "-onlyUsePackageVersionsFromResolvedFile" in a
+    assert "-onlyUsePackageVersionsFromResolvedFile" in a and "BLOOD_PREPARED=YES" in a
     root = Path(arg("-project")).parent
     info = plistlib.loads((root / ".build/blood-app/Info.plist").read_bytes())
     assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["lnreader-blood"]
@@ -114,7 +114,7 @@ class Installer(unittest.TestCase):
         self.source = base / "blood"
         (self.source / "pkg/ui/mac").mkdir(parents=True)
         (self.source / "pkg/ui/mac/metal_mac.m").write_text("/* test renderer */")
-        for name in ("scripts/install-blood.sh", "scripts/lib/pick-device.py",
+        for name in ("scripts/install-blood.sh", "scripts/install-release.sh", "scripts/build-ipa.sh", "scripts/lib/pick-device.py",
                      "experimental/blood/ui/preview/pack-device.py","experimental/blood/ui/preview/install-fast.sh",
                      "experimental/blood/app/prepare.sh","experimental/blood/app/make-info.py",
                      "experimental/blood/app/core.modulemap","experimental/blood/app/ui.modulemap",
@@ -136,8 +136,8 @@ class Installer(unittest.TestCase):
             (tools/name).symlink_to(mock)
         self.env = dict(os.environ, HOME=str(self.home), BLOOD=str(tools/"blood"), BLOOD_SOURCE=str(self.source),
                         PATH=str(tools)+os.pathsep+os.environ["PATH"], CALL_LOG=str(self.log), BLOOD_PKG_CACHE="")
-    def invoke(self, *args, old=False, **env):
-        entry = "experimental/blood/ui/preview/install-fast.sh" if old else "scripts/install-blood.sh"
+    def invoke(self, *args, old=False, entry=None, **env):
+        entry = entry or ("experimental/blood/ui/preview/install-fast.sh" if old else "scripts/install-blood.sh")
         self.log.write_text("")
         result = subprocess.run([str(self.root/entry), *args], cwd=self.root, env=dict(self.env, **env),
                                 capture_output=True, text=True)
@@ -155,6 +155,14 @@ class Installer(unittest.TestCase):
         self.assertFalse(any("devicectl" in c or c[0]=="codesign" for c in calls))
         with zipfile.ZipFile(self.root/"LNReaderBlood-unsigned.ipa") as ipa:
             self.assertIn("Payload/LNReaderBloodPreview.app/Info.plist",ipa.namelist())
+    def test_old_install_and_pack_commands_never_build_regular_app(self):
+        installed,calls=self.invoke("fast","--device","Test Phone",entry="scripts/install-release.sh")
+        self.assertEqual(installed.returncode,0,installed.stderr)
+        self.assertTrue(any(c[:5]==["xcrun","devicectl","device","install","app"] for c in calls))
+        packaged,calls=self.invoke("release",entry="scripts/build-ipa.sh")
+        self.assertEqual(packaged.returncode,0,packaged.stderr)
+        self.assertFalse(any("devicectl" in c for c in calls))
+        self.assertTrue((self.root/"LNReaderBlood-unsigned.ipa").is_file())
     def test_wrong_source_never_reaches_compilation(self):
         result,calls=self.invoke("--ipa", WRONG_SOURCE="1")
         self.assertNotEqual(result.returncode,0)

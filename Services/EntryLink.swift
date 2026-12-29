@@ -1,4 +1,4 @@
-// EntryLink.swift - the `lnreader://entry` link a shared entry is.
+// EntryLink.swift - the `lnreader-blood://entry` link a shared entry is.
 //
 // Pure: build and parse only, so the round trip is checkable headless.
 
@@ -6,16 +6,12 @@ import Foundation
 
 /// A link to one entry.
 ///
-///     lnreader://entry?source=<source key>&url=<source-relative path>&kind=<kind>&title=<name>
+///     lnreader-blood://entry?source=<source key>&url=<source-relative path>&kind=<kind>&title=<name>
 ///
 /// `url` is source-relative, like `SourceEntry.url`, so the link survives a
 /// source changing its domain.
 struct EntryLink: Equatable {
-    #if LNREADER_BLOOD
     static let scheme = "lnreader-blood"
-    #else
-    static let scheme = "lnreader"
-    #endif
     static let host = "entry"
 
     let sourceKey: String

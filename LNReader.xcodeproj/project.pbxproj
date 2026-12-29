@@ -7,9 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0DA7309311F785149EBA2066 /* BloodChapterDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF619004937BE19748B4DD5D /* BloodChapterDirectory.swift */; };
 		6B15A818F21DD3A0A8FC6083 /* BloodCatalogHandles.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE520948D9F6565BC8D8DF6D /* BloodCatalogHandles.swift */; };
 		59403B0E8CEBF86B4EAD9362 /* BloodCatalogRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCF7DA1639D40EC677741640 /* BloodCatalogRoutes.swift */; };
-		E30568139870963B22B3270C /* BloodCatalogSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E670D39F0B64356C7F152B91 /* BloodCatalogSearchView.swift */; };
 		CCEA02244742660CE0BA1EAB /* BloodSourceListingRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBE2F898377E51D11D58227C /* BloodSourceListingRequest.swift */; };
 		593AB15DFC3EEE173CFC4DB4 /* BloodRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5365A9443E4F2EBE033D137 /* BloodRuntime.swift */; };
 		1FE5A14A9ECC20D09C375D4E /* BloodLibraryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89887E82C7508DD9F07199C6 /* BloodLibraryPolicy.swift */; };
@@ -83,7 +83,7 @@
 		126F9AF4E3EB6F3756B32B06 /* EntryCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1760A05DBF7E612169B36D46 /* EntryCoverView.swift */; };
 		C8F88569499CAB7195C6398F /* RowCoverButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11778C8CA624C5440462A96E /* RowCoverButton.swift */; };
 		15AD774453BD05193C6CA87A /* EntryStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE91DE9B4F4B703D510650E /* EntryStatus.swift */; };
-		1F81C415072C2CC58104534D /* LibraryGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F9403D2E7706164EFA9DFB /* LibraryGridView.swift */; };
+		1F81C415072C2CC58104534D /* LibraryGridColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F9403D2E7706164EFA9DFB /* LibraryGridColumns.swift */; };
 		2220BBC5FB756854B1B4A9A9 /* SourceFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32DFC42772907A1432627098 /* SourceFilters.swift */; };
 		2484C593F6D40E679494C6CC /* BookAudioDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B52FBF3B582C74A0B195493 /* BookAudioDownloadsView.swift */; };
 		27353B17C2D4DDE3B62EEF65 /* LibraryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 635EBF2C4EBF46F848E6E070 /* LibraryManager.swift */; };
@@ -127,7 +127,6 @@
 		6D9A07220293CC4C0F5D257D /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003CA6699D27A4A3DCAFD2EF /* ReaderView.swift */; };
 		706569663D252E73D671EB2D /* ScanlatorSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFAA342A4ECE74C98B08EB38 /* ScanlatorSettingsView.swift */; };
 		70AF3DCF891725ECA2575D6E /* CustomAsyncImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B15C949254CA69833D943AC /* CustomAsyncImage.swift */; };
-		ABCD50000000000000000002 /* CustomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD50000000000000000001 /* CustomTabBar.swift */; };
 		D1E2F3A4B5C6000000000001 /* SettingsArtBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F3A4B5C6000000000002 /* SettingsArtBanner.swift */; };
 		5E1A7C0D2B4F48A1900000C1 /* ReaderSheetChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E1A7C0D2B4F48A1900000C2 /* ReaderSheetChrome.swift */; };
 		76AB4E1FBB6ED32F82E3CDFB /* TTSChapterSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20C2FE9D0133D8131081F47 /* TTSChapterSource.swift */; };
@@ -168,7 +167,6 @@
 		A68075468E239F35711B5DA1 /* ReaderTTSJavaScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412E463FAEFE042C2A0891BD /* ReaderTTSJavaScript.swift */; };
 		A7C9F15B2D4E4D5099B98101 /* GlurBackdrop in Frameworks */ = {isa = PBXBuildFile; productRef = A7C9F15B2D4E4D5099B98102 /* GlurBackdrop */; };
 		A808755A9ED9DE0C3FB473C8 /* SortOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 529ECBBE4EC3C2A151959310 /* SortOrder.swift */; };
-		A80C51880F770CCE55AC5FEE /* LibraryListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ED6BA0F67B3BD27D533F6FB /* LibraryListView.swift */; };
 		A80CDB14728D145483AC4AC9 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F184BCF47362D5B90EA1FBC5 /* HistoryView.swift */; };
 		AB15B1E92617A630F5F814B8 /* LibraryToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7EA7CD78D6EB26DF7E50ED /* LibraryToolbar.swift */; };
 		ABCD26890000000000000000 /* Services/ChapterDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000000 /* Services/ChapterDownloadManager.swift */; };
@@ -184,7 +182,6 @@
 		ABCD26890000000000000200 /* Features/Updates/LibraryUpdateBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCD26880000000000000200 /* Features/Updates/LibraryUpdateBanner.swift */; };
 		AC18996B8CB747D0257FB2DE /* ReaderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 174C8A293062CFE21B69CD54 /* ReaderSettings.swift */; };
 		ACF03F865CF4D13501F5CC5E /* CategoryTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA3A74FA2C6CA7812E9A5104 /* CategoryTabView.swift */; };
-		A0D578000000000000000001 /* LibraryResultDissolve.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0D578000000000000000002 /* LibraryResultDissolve.swift */; };
 		ADB911F2A8FFF3F3E9E1E8E0 /* CookieJar.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD30B6076D2266F4843DA85E /* CookieJar.swift */; };
 		B00394AC973379A2DB10AF2B /* ReaderRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9C7B535B3A45B090C1B9917 /* ReaderRouter.swift */; };
 		B37E1D7E301188E6B2789AD1 /* ReaderToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 671E0339A11D5257190D9382 /* ReaderToolbar.swift */; };
@@ -250,9 +247,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		EF619004937BE19748B4DD5D /* BloodChapterDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Library/BloodChapterDirectory.swift"; sourceTree = SOURCE_ROOT; };
 		FE520948D9F6565BC8D8DF6D /* BloodCatalogHandles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Catalog/BloodCatalogHandles.swift"; sourceTree = SOURCE_ROOT; };
 		CCF7DA1639D40EC677741640 /* BloodCatalogRoutes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Catalog/BloodCatalogRoutes.swift"; sourceTree = SOURCE_ROOT; };
-		E670D39F0B64356C7F152B91 /* BloodCatalogSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Catalog/BloodCatalogSearchView.swift"; sourceTree = SOURCE_ROOT; };
 		CBE2F898377E51D11D58227C /* BloodSourceListingRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Catalog/BloodSourceListingRequest.swift"; sourceTree = SOURCE_ROOT; };
 		F5365A9443E4F2EBE033D137 /* BloodRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Host/BloodRuntime.swift"; sourceTree = SOURCE_ROOT; };
 		89887E82C7508DD9F07199C6 /* BloodLibraryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "experimental/blood/app/Library/BloodLibraryPolicy.swift"; sourceTree = SOURCE_ROOT; };
@@ -370,7 +367,7 @@
 		42F3F148E4D1241508B6D797 /* More/Settings/ConnectionsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = More/Settings/ConnectionsSettingsView.swift; sourceTree = "<group>"; };
 		44694161C716310552872C25 /* ReaderContentBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderContentBridge.swift; sourceTree = "<group>"; };
 		469869BD61FA61D848066B77 /* LibraryBadgeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryBadgeViews.swift; sourceTree = "<group>"; };
-		46FA6A19D9FC62CAFEB6AEC5 /* LNReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LNReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		46FA6A19D9FC62CAFEB6AEC5 /* LNReaderBloodPreview.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LNReaderBloodPreview.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		48FE9B28A2B0D49EC576EBA8 /* PageImageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageImageCache.swift; sourceTree = "<group>"; };
 		4C4CCC920C4381FB8A63F2AE /* NovelFireCommentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelFireCommentsView.swift; sourceTree = "<group>"; };
 		4FEB9DFD69BA0045086A56C6 /* GeneralSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsView.swift; sourceTree = "<group>"; };
@@ -380,9 +377,8 @@
 		59C2348B0AD69E92A13FEE75 /* WebtoonStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebtoonStrip.swift; sourceTree = "<group>"; };
 		59D1FE204D5E1D61ADCB246F /* LibraryBadges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryBadges.swift; sourceTree = "<group>"; };
 		5AF92F808187C51A5EFE24B6 /* MangaReaderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaReaderSettings.swift; sourceTree = "<group>"; };
-		5ED6BA0F67B3BD27D533F6FB /* LibraryListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryListView.swift; sourceTree = "<group>"; };
 		5FD4C74B21159391A3ADBF63 /* PageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLoader.swift; sourceTree = "<group>"; };
-		60F9403D2E7706164EFA9DFB /* LibraryGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryGridView.swift; sourceTree = "<group>"; };
+		60F9403D2E7706164EFA9DFB /* LibraryGridColumns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryGridColumns.swift; sourceTree = "<group>"; };
 		635EBF2C4EBF46F848E6E070 /* LibraryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryManager.swift; sourceTree = "<group>"; };
 		EE97D50D9828B602B76302F4 /* LibraryChapterCounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryChapterCounts.swift; sourceTree = "<group>"; };
 		6370955C5BC3A2447F107BA1 /* MangaReaderControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaReaderControls.swift; sourceTree = "<group>"; };
@@ -411,7 +407,6 @@
 		95FC6D6218E18B347E20036D /* SourceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceManager.swift; sourceTree = "<group>"; };
 		9702A50839CC133D304D202D /* TTSPlaybackControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSPlaybackControls.swift; sourceTree = "<group>"; };
 		9B15C949254CA69833D943AC /* CustomAsyncImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomAsyncImage.swift; sourceTree = "<group>"; };
-		ABCD50000000000000000001 /* CustomTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomTabBar.swift; sourceTree = "<group>"; };
 		D1E2F3A4B5C6000000000002 /* SettingsArtBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsArtBanner.swift; sourceTree = "<group>"; };
 		9B5910B0EC9309E6416CFAFB /* ChapterListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterListView.swift; sourceTree = "<group>"; };
 		9F3233C4DA4D6A036AA55261 /* Date+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Date+Extensions.swift"; sourceTree = "<group>"; };
@@ -446,7 +441,6 @@
 		ABCD40000000000000000011 /* Color+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Color+Extensions.swift"; sourceTree = "<group>"; };
 		ABCD40000000000000000001 /* IconPack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconPack.swift; sourceTree = "<group>"; };
 		CA3A74FA2C6CA7812E9A5104 /* CategoryTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryTabView.swift; sourceTree = "<group>"; };
-		A0D578000000000000000002 /* LibraryResultDissolve.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryResultDissolve.swift; sourceTree = "<group>"; };
 		CA609549517104028BBED534 /* Tracking/TrackingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tracking/TrackingManager.swift; sourceTree = "<group>"; };
 		CFAA342A4ECE74C98B08EB38 /* ScanlatorSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanlatorSettingsView.swift; sourceTree = "<group>"; };
 		D1F6219C00A36C989425F4DD /* PagePrefetchPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagePrefetchPlan.swift; sourceTree = "<group>"; };
@@ -511,9 +505,9 @@
 			children = (
 				FE520948D9F6565BC8D8DF6D /* BloodCatalogHandles.swift */,
 				CCF7DA1639D40EC677741640 /* BloodCatalogRoutes.swift */,
-				E670D39F0B64356C7F152B91 /* BloodCatalogSearchView.swift */,
 				CBE2F898377E51D11D58227C /* BloodSourceListingRequest.swift */,
 				F5365A9443E4F2EBE033D137 /* BloodRuntime.swift */,
+				EF619004937BE19748B4DD5D /* BloodChapterDirectory.swift */,
 				89887E82C7508DD9F07199C6 /* BloodLibraryPolicy.swift */,
 				C3D3900F594400C1E2DFBCED /* BloodLibraryRows.swift */,
 				9B1A42FBFCDE6FBA3C6D5E76 /* BloodReading.swift */,
@@ -557,7 +551,6 @@
 			children = (
 				1F23349EABEA436D6793D9B6 /* BadgeView.swift */,
 				9B15C949254CA69833D943AC /* CustomAsyncImage.swift */,
-				ABCD50000000000000000001 /* CustomTabBar.swift */,
 				D1E2F3A4B5C6000000000002 /* SettingsArtBanner.swift */,
 				F1B42540A8553644A4BA6829 /* EmptyStateView.swift */,
 				9430A68510C88D1F4FB65F58 /* ErrorDetailBox.swift */,
@@ -809,7 +802,7 @@
 		B71E1B3A1604D37BAFAC1585 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				46FA6A19D9FC62CAFEB6AEC5 /* LNReader.app */,
+				46FA6A19D9FC62CAFEB6AEC5 /* LNReaderBloodPreview.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -896,9 +889,7 @@
 			isa = PBXGroup;
 			children = (
 				CA3A74FA2C6CA7812E9A5104 /* CategoryTabView.swift */,
-				A0D578000000000000000002 /* LibraryResultDissolve.swift */,
-				60F9403D2E7706164EFA9DFB /* LibraryGridView.swift */,
-				5ED6BA0F67B3BD27D533F6FB /* LibraryListView.swift */,
+				60F9403D2E7706164EFA9DFB /* LibraryGridColumns.swift */,
 				469869BD61FA61D848066B77 /* LibraryBadgeViews.swift */,
 				3CA58C4DB13E5A295FDC841B /* LibraryOptionsSheet.swift */,
 				1B7EA7CD78D6EB26DF7E50ED /* LibraryToolbar.swift */,
@@ -975,6 +966,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1E2812CF51F3E5BA55ECC7DA /* Build configuration list for PBXNativeTarget "LNReader" */;
 			buildPhases = (
+				65B9B254C71E573F89DB3B97 /* Prepare Blood */,
 				53277114ECBBECAF35ACFE91 /* Sources */,
 				3E6F4DB0FF7BE6842689BEF3 /* Resources */,
 				3828DBC06BE900BEEF5151D2 /* Frameworks */,
@@ -989,8 +981,8 @@
 				0D468E064E87EA8FE7747702 /* Glur */,
 				A7C9F15B2D4E4D5099B98102 /* GlurBackdrop */,
 			);
-			productName = LNReader;
-			productReference = 46FA6A19D9FC62CAFEB6AEC5 /* LNReader.app */;
+			productName = LNReaderBloodPreview;
+			productReference = 46FA6A19D9FC62CAFEB6AEC5 /* LNReaderBloodPreview.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -1043,6 +1035,33 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		65B9B254C71E573F89DB3B97 /* Prepare Blood */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Prepare Blood";
+			outputPaths = (
+				"$(BLOOD_APP_BUILD_DIR)/Info.plist",
+				"$(BLOOD_APP_BUILD_DIR)/core/LNReaderBlood.h",
+				"$(BLOOD_APP_BUILD_DIR)/core/module.modulemap",
+				"$(BLOOD_APP_BUILD_DIR)/ui/BloodApp.h",
+				"$(BLOOD_APP_BUILD_DIR)/ui/BloodProductSurface.h",
+				"$(BLOOD_APP_BUILD_DIR)/ui/module.modulemap",
+				"$(BLOOD_APP_BUILD_DIR)/libLNReaderBlood.a",
+				"$(BLOOD_APP_BUILD_DIR)/libLNReaderBloodUI.a",
+				"$(BLOOD_APP_BUILD_DIR)/libLNReaderBloodRenderer.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$BLOOD_PREPARED\" != YES ]; then \"$SRCROOT/experimental/blood/app/prepare.sh\"; fi\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+
 /* Begin PBXSourcesBuildPhase section */
 		53277114ECBBECAF35ACFE91 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1050,9 +1069,9 @@
 			files = (
 				6B15A818F21DD3A0A8FC6083 /* BloodCatalogHandles.swift in Sources */,
 				59403B0E8CEBF86B4EAD9362 /* BloodCatalogRoutes.swift in Sources */,
-				E30568139870963B22B3270C /* BloodCatalogSearchView.swift in Sources */,
 				CCEA02244742660CE0BA1EAB /* BloodSourceListingRequest.swift in Sources */,
 				593AB15DFC3EEE173CFC4DB4 /* BloodRuntime.swift in Sources */,
+				0DA7309311F785149EBA2066 /* BloodChapterDirectory.swift in Sources */,
 				1FE5A14A9ECC20D09C375D4E /* BloodLibraryPolicy.swift in Sources */,
 				E34EE111E3AC1A7D4E164349 /* BloodLibraryRows.swift in Sources */,
 				D68B825FC9641B6094333317 /* BloodReading.swift in Sources */,
@@ -1124,7 +1143,6 @@
 				6098BA752774BDB4B89F0413 /* BadgeView.swift in Sources */,
 				94D28F3920B360E7992CF402 /* BrowseView.swift in Sources */,
 				ACF03F865CF4D13501F5CC5E /* CategoryTabView.swift in Sources */,
-				A0D578000000000000000001 /* LibraryResultDissolve.swift in Sources */,
 				C8F3E21C45BA514861798359 /* ChapterListView.swift in Sources */,
 				B8D2CAB1DC28627539E29A3B /* ChapterRow.swift in Sources */,
 				D874365D359C3403B83EA8CA /* CommentSite.swift in Sources */,
@@ -1138,7 +1156,6 @@
 				A0B014000000000000000003 /* OnboardingFountain.swift in Sources */,
 				A0B014000000000000000004 /* LiquidGlassShader.metal in Sources */,
 				70AF3DCF891725ECA2575D6E /* CustomAsyncImage.swift in Sources */,
-				ABCD50000000000000000002 /* CustomTabBar.swift in Sources */,
 				D1E2F3A4B5C6000000000001 /* SettingsArtBanner.swift in Sources */,
 				291B1C3AB4E3A7256BB48E6F /* Date+Extensions.swift in Sources */,
 				A4FBFDFEFA8DAB3E3F26B5AE /* DisplayMode.swift in Sources */,
@@ -1167,8 +1184,7 @@
 				ABCD2A000000000000000012 /* FeedShared.swift in Sources */,
 				A80CDB14728D145483AC4AC9 /* HistoryView.swift in Sources */,
 				8C06989B481578FF1985D66A /* LNReaderApp.swift in Sources */,
-				1F81C415072C2CC58104534D /* LibraryGridView.swift in Sources */,
-				A80C51880F770CCE55AC5FEE /* LibraryListView.swift in Sources */,
+				1F81C415072C2CC58104534D /* LibraryGridColumns.swift in Sources */,
 				27353B17C2D4DDE3B62EEF65 /* LibraryManager.swift in Sources */,
 				EE97D50D9828B602B76302F3 /* LibraryChapterCounts.swift in Sources */,
 				DD654FDD6537EA03240DCD85 /* LibraryBadgeViews.swift in Sources */,
@@ -1373,195 +1389,24 @@
 			};
 			name = Blood;
 		};
-		39A8EE127CA870A8E8F1CD71 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = ABCD268A0000000000000300 /* Config/Signing.xcconfig */;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconDebug;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
-				ENABLE_PREVIEWS = YES;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				PRODUCT_NAME = LNReader;
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		3C871D17AD304DCE40FAFABC /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = ABCD268A0000000000000300 /* Config/Signing.xcconfig */;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
-				ENABLE_PREVIEWS = YES;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				PRODUCT_NAME = LNReader;
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		41689870DBBBE7EF007E9D0F /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
-				CLANG_CXX_LIBRARY = "libc++";
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
-				CLANG_WARN_BOOL_CONVERSION = YES;
-				CLANG_WARN_COMMA = YES;
-				CLANG_WARN_CONSTANT_CONVERSION = YES;
-				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
-				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_EMPTY_BODY = YES;
-				CLANG_WARN_ENUM_CONVERSION = YES;
-				CLANG_WARN_INFINITE_RECURSION = YES;
-				CLANG_WARN_INT_CONVERSION = YES;
-				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
-				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
-				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
-				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
-				CLANG_WARN_STRICT_PROTOTYPES = YES;
-				CLANG_WARN_SUSPICIOUS_MOVE = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CLANG_WARN_UNREACHABLE_CODE = YES;
-				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_TESTABILITY = YES;
-				GCC_C_LANGUAGE_STANDARD = gnu11;
-				GCC_DYNAMIC_NO_PIC = NO;
-				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_OPTIMIZATION_LEVEL = 0;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"$(inherited)",
-					"DEBUG=1",
-				);
-				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
-				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
-				GCC_WARN_UNDECLARED_SELECTOR = YES;
-				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
-				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-				MTL_FAST_MATH = YES;
-				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
-			};
-			name = Debug;
-		};
-		91926749D5968DBC38EF4E7E /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
-				CLANG_CXX_LIBRARY = "libc++";
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
-				CLANG_WARN_BOOL_CONVERSION = YES;
-				CLANG_WARN_COMMA = YES;
-				CLANG_WARN_CONSTANT_CONVERSION = YES;
-				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
-				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_EMPTY_BODY = YES;
-				CLANG_WARN_ENUM_CONVERSION = YES;
-				CLANG_WARN_INFINITE_RECURSION = YES;
-				CLANG_WARN_INT_CONVERSION = YES;
-				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
-				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
-				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
-				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
-				CLANG_WARN_STRICT_PROTOTYPES = YES;
-				CLANG_WARN_SUSPICIOUS_MOVE = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CLANG_WARN_UNREACHABLE_CODE = YES;
-				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_NS_ASSERTIONS = NO;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				GCC_C_LANGUAGE_STANDARD = gnu11;
-				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
-				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
-				GCC_WARN_UNDECLARED_SELECTOR = YES;
-				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
-				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MTL_ENABLE_DEBUG_INFO = NO;
-				MTL_FAST_MATH = YES;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_VERSION = 5.0;
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		1E2812CF51F3E5BA55ECC7DA /* Build configuration list for PBXNativeTarget "LNReader" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				39A8EE127CA870A8E8F1CD71 /* Debug */,
 				915C943C3FECD125807524B4 /* Blood */,
-				3C871D17AD304DCE40FAFABC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
+			defaultConfigurationName = Blood;
 		};
 		8B945B321B8E5A5A9429A86A /* Build configuration list for PBXProject "LNReader" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				41689870DBBBE7EF007E9D0F /* Debug */,
 				F0B770DC719DD2A6F3EB57A2 /* Blood */,
-				91926749D5968DBC38EF4E7E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
+			defaultConfigurationName = Blood;
 		};
 /* End XCConfigurationList section */
 

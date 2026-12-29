@@ -7,6 +7,7 @@ import SwiftUI
 
 struct ChapterListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let entry: Entry?
     var allChapters: [ChapterDisplay] = []
     let chapters: [ChapterDisplay]
@@ -62,18 +63,15 @@ struct ChapterListView: View {
         }
     }
 
-    /// The chapter card: Liquid Glass over the living backdrop, so the list
-    /// reads as one refracting surface rather than an opaque box.
     private var chapterCard: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(Color.black.opacity(0.24))
+        RoundedRectangle(cornerRadius: 12)
+            .fill(AppTheme.surface)
             .overlay {
                 if let coverTint, tintStrength > 0 {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(coverTint.opacity(tintStrength * 0.14))
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(coverTint.opacity(tintStrength * 0.10))
                 }
             }
-            .appGlassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
     // Inserting the field reflows every visible chapter row. The glass search
@@ -129,10 +127,14 @@ struct ChapterListView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            let headerLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+            headerLayout {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Chapters").font(Typography.title)
+                    Text("Chapters").font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(chapterCountLabel)
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     if let fetchStatus {
@@ -140,7 +142,7 @@ struct ChapterListView: View {
                             .font(Typography.small).foregroundStyle(.secondary)
                     }
                 }
-                Spacer()
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 headerButtons
             }
             .padding(.top, 8)
@@ -158,7 +160,7 @@ struct ChapterListView: View {
                 // button. Preserve the loading card's size below the fold.
                 Text("Waiting for chapters…")
                     .font(Typography.small).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 88)
+                    .frame(maxWidth: .infinity, minHeight: 64)
                     .background(chapterCard)
             } else if chapters.isEmpty {
                 ContentUnavailableView(isFiltered ? (searchLimitedToLoaded ? "No matches in loaded chapters" : "No matching chapters") : "No chapters yet", systemImage: "text.magnifyingglass")
@@ -274,7 +276,7 @@ struct ChapterListView: View {
         .coordinateSpace(name: ChapterSelection.coordinateSpace)
         .chapterDragSelection(selection, orderedPaths: { chapters.map(\.path) })
         .background(chapterCard)
-        .clipShape(.rect(cornerRadius: 22))
+        .clipShape(.rect(cornerRadius: 12))
     }
 }
 

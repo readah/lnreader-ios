@@ -373,32 +373,32 @@ struct V2PagePipelineChecks {
     // MARK: - Manga progress
 
     private static func checkMangaProgress() {
-        let first = MangaProgress.update(pageIndex: 0, pageCount: 10)
+        let first = MangaProgress.update(pageIndex: 0, pageCount: 10)!
         precondition(first.progress == 10)
         precondition(first.pagesLeft == 9)
         precondition(!first.finished)
         precondition(first.lastPageRead == 0)
 
-        let middle = MangaProgress.update(pageIndex: 4, pageCount: 10)
+        let middle = MangaProgress.update(pageIndex: 4, pageCount: 10)!
         precondition(middle.progress == 50)
         precondition(middle.pagesLeft == 5)
 
-        let last = MangaProgress.update(pageIndex: 9, pageCount: 10)
+        let last = MangaProgress.update(pageIndex: 9, pageCount: 10)!
         precondition(last.progress == 100)
         precondition(last.pagesLeft == 0)
         precondition(last.finished, "the last page finishes a chapter")
 
         // Out-of-range and empty chapters must not trap or report success.
-        let nearEnd = MangaProgress.update(pageIndex: 18, pageCount: 20)
+        let nearEnd = MangaProgress.update(pageIndex: 18, pageCount: 20)!
         precondition(nearEnd.finished, "95% finishes a chapter before its last page")
-        let belowThreshold = MangaProgress.update(pageIndex: 17, pageCount: 20)
+        let belowThreshold = MangaProgress.update(pageIndex: 17, pageCount: 20)!
         precondition(!belowThreshold.finished)
 
-        let clamped = MangaProgress.update(pageIndex: 99, pageCount: 10)
+        let clamped = MangaProgress.update(pageIndex: 99, pageCount: 10)!
         precondition(clamped.lastPageRead == 9)
         precondition(clamped.finished)
 
-        let empty = MangaProgress.update(pageIndex: 3, pageCount: 0)
+        let empty = MangaProgress.update(pageIndex: 3, pageCount: 0)!
         precondition(empty.progress == 0)
         precondition(!empty.finished)
         precondition(empty.pagesLeft == 0)

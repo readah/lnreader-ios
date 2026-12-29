@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 /// Renderer handles live only as long as one browse or catalog screen. No hash
 /// collisions, no titles as keys, and no stale tap can open a different row
 /// after search or sort changes. Nothing is persisted or sent to the provider.
@@ -16,4 +15,3 @@ final class BloodCatalogHandles {
 
     func key(for id: UInt64) -> String? { keys[id] }
 }
-#endif

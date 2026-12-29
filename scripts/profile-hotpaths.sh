@@ -8,14 +8,16 @@
 # Runs on macOS. No simulator, no device, no network.
 set -eu
 cd "$(dirname "$0")/.."
-binary=$(mktemp /tmp/lnreader-perf.XXXXXX)
-trap 'rm -f "$binary"' EXIT
+work=$(mktemp -d "${TMPDIR:-/tmp}/lnreader-perf.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+binary="$work/check"
+./scripts/lib/build-blood-host.sh "$work"
 
 xcrun swiftc -O -parse-as-library -swift-version 5 -disable-sandbox \
   Models/Schema/ContentKind.swift \
   Models/Schema/EntryStatus.swift \
   Models/Schema/UpdateStrategy.swift \
-  Models/Schema/DownloadState.swift \
+  Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
   Models/Schema/SchemaV1.swift \
   Models/Schema/SchemaV2.swift \
   Models/Schema/SchemaV3.swift \
@@ -25,6 +27,6 @@ xcrun swiftc -O -parse-as-library -swift-version 5 -disable-sandbox \
   Services/Sources/SourceKey.swift \
   Features/Entry/ScanlatorRules.swift \
   tests/PerfHotPaths.swift \
-  -o "$binary"
+  -I "$work" experimental/blood/app/Host/BloodRuntime.swift "$work/libLNReaderBlood.a" -o "$binary"
 
 "$binary"

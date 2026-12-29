@@ -1,5 +1,5 @@
 #!/bin/sh
-# profile-device.sh — build a Release LNReader, install it on a paired
+# profile-device.sh — build LNReader Blood, install it on a paired
 # iPhone/iPad (USB or Wi-Fi; asks which one when more than one is paired),
 # launch it under Instruments, record, and open the trace.
 #
@@ -9,7 +9,7 @@
 #
 # Records "Animation Hitches" (dropped and late frames, which is what scroll
 # jank is) together with Time Profiler (what the main thread was doing during
-# them). Release, not Debug: a Debug build's scroll numbers are not the app's.
+# them). This profiles the isolated Blood build, not the regular app.
 #
 # The app launches when recording starts; reproduce the problem straight away
 # (open a chapter, scroll). Keep the phone unlocked. Run this from a normal
@@ -43,10 +43,10 @@ DEVICE_NAME=$(printf '%s' "$DEVICE" | cut -f3)
 if [ "$INSTALL" -eq 1 ]; then
   # The device is already chosen: asking again could install onto another one,
   # and then the trace would record a phone that is not the one being used.
-  ./scripts/install-release.sh --no-launch --device "$DEVICE_ID"
+  ./scripts/install-blood.sh --no-launch --device "$DEVICE_ID"
 fi
 
-APP=.build/device/Build/Products/Release-iphoneos/LNReader.app
+APP=.build/blood-app-install/DerivedData/Build/Products/Blood-iphoneos/LNReaderBloodPreview.app
 [ -d "$APP" ] || { echo "profile-device: no build at $APP; run without --no-install" >&2; exit 1; }
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
 

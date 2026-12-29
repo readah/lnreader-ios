@@ -1,18 +1,3 @@
-// Signing.xcconfig
-// Shared defaults. Your own team and bundle id belong in Config/Local.xcconfig
-// (git-ignored), so nobody's signing setup lands in a commit or a merge.
-
+// Only the development team is shared. The Blood target owns its isolated app ID.
 DEVELOPMENT_TEAM =
-
-// Per-configuration bundle-id suffix so Debug and Release installs coexist.
-// Override in Local.xcconfig if you want a different split (or set both empty
-// to collapse them back to a single app).
-BUNDLE_ID_SUFFIX[config=Debug] = .debug
-BUNDLE_ID_SUFFIX[config=Release] =
-PRODUCT_BUNDLE_IDENTIFIER = com.lnreader.app$(BUNDLE_ID_SUFFIX)
-
-// Home-screen name: "LNReader β" for Debug, "LNReader" for Release.
-DISPLAY_NAME[config=Debug] = LNReader β
-DISPLAY_NAME[config=Release] = LNReader
-
 #include? "Local.xcconfig"

@@ -30,54 +30,6 @@ enum SyncFiles {
         return target
     }
 
-    static func snapshot(_ books: [SyncNovelPayload], includeLocalBooks: Bool = true, root: URL = documents,
-                         onProgress: (Int, Int) -> Void = { _, _ in }) throws -> [SyncFilePayload] {
-        var paths = Set<String>()
-        let fm = FileManager.default
-        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
-        if includeLocalBooks {
-            let locals = books.filter { $0.sourceKey == SourceKey.local }
-            for (index, book) in locals.enumerated() {
-                let id = try localID(book)
-                let directory = resolvedRoot.appendingPathComponent("LocalNovels/\(id)")
-                var enumerationError: Error?
-                guard let enumerator = fm.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-                    errorHandler: { _, error in enumerationError = error; return false }) else { throw CocoaError(.fileNoSuchFile) }
-                for case let file as URL in enumerator {
-                    let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-                    guard values.isSymbolicLink != true else { throw CocoaError(.fileReadInvalidFileName) }
-                    guard values.isRegularFile == true else { continue }
-                    let resolved = file.resolvingSymlinksInPath().standardizedFileURL.path
-                    guard resolved.hasPrefix(directory.path + "/") else { throw CocoaError(.fileReadInvalidFileName) }
-                    paths.insert(String(resolved.dropFirst(resolvedRoot.path.count + 1)))
-                }
-                if let enumerationError { throw enumerationError }
-                onProgress(index + 1, locals.count)
-            }
-        }
-        for book in books {
-            if let cover = book.cover, cover.hasPrefix("local://Covers/") {
-                let relPath = String(cover.dropFirst(8))
-                if fm.fileExists(atPath: resolvedRoot.appendingPathComponent(relPath).path) {
-                    paths.insert(relPath)
-                }
-            }
-        }
-        var files: [SyncFilePayload] = []
-        for path in paths.sorted() {
-            let url = try fileURL(path, root: root)
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= fileLimit else { throw CocoaError(.fileReadTooLarge) }
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            var chunks: [String] = []
-            while let bytes = try handle.read(upToCount: chunkSize), !bytes.isEmpty { chunks.append(hash(bytes)) }
-            files.append(SyncFilePayload(path: path, size: size, chunks: chunks))
-        }
-        try validate(files, books: books, allowMissingLocalFiles: !includeLocalBooks)
-        return files
-    }
-
     static func validate(_ files: [SyncFilePayload], books: [SyncNovelPayload], allowMissingLocalFiles: Bool = false) throws {
         guard files.count <= 100_000, Set(files.map(\.path)).count == files.count else { throw CocoaError(.fileReadCorruptFile) }
         for file in files {
@@ -104,17 +56,6 @@ enum SyncFiles {
                 }
             }
         }
-    }
-
-    static func chunk(_ file: SyncFilePayload, index: Int, root: URL = documents) throws -> Data {
-        let handle = try FileHandle(forReadingFrom: fileURL(file.path, root: root))
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(index * chunkSize))
-        let bytes = try handle.read(upToCount: chunkSize) ?? Data()
-        guard hash(bytes) == file.chunks[index], bytes.count == min(chunkSize, file.size - index * chunkSize) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return bytes
     }
 
     static func stage(_ bytes: Data, file: SyncFilePayload, index: Int, root: URL) throws {

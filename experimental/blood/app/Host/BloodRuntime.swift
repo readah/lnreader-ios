@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import Foundation
 import LNReaderBlood
 
@@ -30,4 +29,3 @@ enum BloodRuntime {
         precondition(compatible, "Incompatible LNReader Blood core")
     }
 }
-#endif

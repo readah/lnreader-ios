@@ -5,14 +5,7 @@ import UIKit
 enum ChromeAppearance {
     static let noLiquidGlassKey = "appearance.noLiquidGlass"
     static let systemFormsKey = "appearance.systemForms"
-    // Visible glass sits inside the native tab bar's layout bounds.
-    static let tabGlassInset: CGFloat = 21
-    static let tabGlassBottomInset: CGFloat = 21
     static let bottomBarMargin: CGFloat = 8
-    static let classicTabBarHeight: CGFloat = 64
-    /// Fallback clearance above the bottom safe area for the floating Liquid Glass
-    /// tab bar before `ContentView` measures its exact rendered height.
-    static let floatingTabBarHeight: CGFloat = 78
 }
 
 private struct AppPressFeedbackHostedKey: EnvironmentKey { static let defaultValue = false }
@@ -335,92 +328,11 @@ struct AppGlassEffectContainer<Content: View>: View {
     }
 }
 
-struct ClassicTabBar: View {
-    let selected: AppTab
-    let select: (AppTab) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(AppTab.allCases) { tab in
-                let isSelected = selected == tab
-                Button {
-                    Haptics.shared.selection()
-                    select(tab)
-                } label: {
-                    Group {
-                        if isSelected {
-                            Image(tab.activeAssetName)
-                                .renderingMode(.original)
-                                .resizable()
-                                .scaledToFit()
-                        } else {
-                            Image(tab.inactiveAssetName)
-                                .renderingMode(.template)
-                                .resizable()
-                                .scaledToFit()
-                                .foregroundStyle(.primary.opacity(0.65))
-                        }
-                    }
-                    .frame(width: 26, height: 26)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 50)
-                    .padding(.vertical, 4)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(AppPlainButtonStyle())
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: ChromeAppearance.classicTabBarHeight)
-        .animation(AppMotion.tabSwitch(reduceMotion: reduceMotion), value: selected)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tab bar")
-    }
-}
-
+/// Existing hide request used by chapter multi-select and full-screen tools.
+/// The experimental shell reserves no tab height while this preference is set.
 struct ClassicTabBarHiddenKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-private struct ClassicTabBarHeightKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
-extension EnvironmentValues {
-    var classicTabBarHeight: CGFloat {
-        get { self[ClassicTabBarHeightKey.self] }
-        set { self[ClassicTabBarHeightKey.self] = newValue }
-    }
-}
-
-struct AppTabChrome: ViewModifier {
-    var bottomInset: CGFloat = ChromeAppearance.floatingTabBarHeight
-
-    func body(content: Content) -> some View {
-        content
-            .toolbarVisibility(.hidden, for: .tabBar)
-            .environment(\.classicTabBarHeight, bottomInset)
-    }
-}
-
-/// Reserves bottom safe area inside each `AppNavigationStack` root and pushed
-/// destination for the overlaid tab bar (and any active update banner). Applying
-/// it inside the navigation stack keeps scrolling content and bottom actions
-/// above the tab bar.
-struct AppTabBarBottomInset: ViewModifier {
-    @Environment(\.classicTabBarHeight) private var tabBarHeight
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if tabBarHeight > 0 {
-                Color.clear
-                    .frame(height: tabBarHeight)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
 }
 
 // MARK: - Progressive top blur

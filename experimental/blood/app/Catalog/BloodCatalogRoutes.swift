@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import LNReaderBlood
 
 /// Ordinary public listing requests only. The native SourceManager, HTTP client,
@@ -43,4 +42,3 @@ enum BloodCatalogRoutes {
         }
     }
 }
-#endif

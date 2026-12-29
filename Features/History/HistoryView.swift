@@ -8,7 +8,6 @@ struct HistoryView: View {
     @Environment(ReaderRouter.self) private var readerRouter
     @Environment(IncognitoMode.self) private var incognito
     @Environment(LibraryManager.self) private var libraryManager
-    @Namespace private var chapterTransitions
     @Environment(\.modelContext) private var modelContext
     @Query private var history: [History]
 
@@ -41,7 +40,31 @@ struct HistoryView: View {
             // going from many results to zero and back while typing.
             List {
                 if classic { pageSearch.field }
-                if filteredHistory.isEmpty {
+                if incognito.isOn {
+                    Button {
+                        incognito.toggle()
+                        Haptics.shared.selection()
+                    } label: {
+                        HStack(spacing: 12) {
+                            AppIcon(systemName: "eye.slash.fill", size: 18)
+                                .foregroundStyle(AppTheme.warning)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Incognito is on").font(Typography.headline)
+                                Text("New reading sessions aren’t being recorded.").font(Typography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("Turn off").font(Typography.caption)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(AppPlainButtonStyle())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                let groups = groupedHistory
+                if groups.isEmpty {
                     Group {
                         if searchText.isEmpty {
                             EmptyStateView(icon: "clock", title: "No Reading History",
@@ -54,7 +77,7 @@ struct HistoryView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 } else {
-                    ForEach(groupedHistory, id: \.key) { date, runs in
+                    ForEach(groups, id: \.key) { date, runs in
                         Section(date) {
                             ForEach(runs) { run in runRows(run) }
                         }
@@ -263,20 +286,4 @@ struct HistoryRun: Identifiable {
     /// run's id, and an open run stays open.
     var id: PersistentIdentifier { items[items.count - 1].persistentModelID }
 
-    /// Splits newest-first items wherever the entry changes. Items with no
-    /// entry each stand alone.
-    static func runs(of items: [History]) -> [HistoryRun] {
-        var runs: [[History]] = []
-        var lastEntry: PersistentIdentifier?
-        for item in items {
-            let entry = item.chapter?.entry?.persistentModelID
-            if let entry, entry == lastEntry {
-                runs[runs.count - 1].append(item)
-            } else {
-                runs.append([item])
-            }
-            lastEntry = entry
-        }
-        return runs.map(HistoryRun.init)
-    }
 }

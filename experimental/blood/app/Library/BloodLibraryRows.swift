@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import SwiftData
 import SwiftUI
 
@@ -13,6 +12,7 @@ struct BloodLibraryRows: View {
     let onRemove: (Entry) -> Void
 
     @Environment(SourceManager.self) private var sources
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(LibraryGridColumns.key) private var gridColumns = LibraryGridColumns.automatic
     private var badgePrefs = LibraryBadgePrefs()
     @State private var handles = Handles()
@@ -24,7 +24,7 @@ struct BloodLibraryRows: View {
         GeometryReader { proxy in
             BloodRowsView(
                 rows: snapshot.rows,
-                layout: display == .list ? .list : .grid(columns: columns(in: proxy.size.width)),
+                layout: display == .list || dynamicTypeSize.isAccessibilitySize ? .list : .grid(columns: LibraryGridColumns.resolved(count: gridColumns, width: proxy.size.width)),
                 status: nil, hasMore: false,
                 onTap: { id in
                     guard let entry = snapshot.entries[id], entry.modelContext != nil, entry.inLibrary else { return }
@@ -78,12 +78,6 @@ struct BloodLibraryRows: View {
         }
     }
 
-    private func columns(in width: CGFloat) -> Int {
-        if LibraryGridColumns.range.contains(gridColumns) { return gridColumns }
-        // The native grid has 16-point horizontal margins and 12-point gaps.
-        return max(1, min(8, Int((max(0, width - 32) + 12) / (LayoutConstants.gridItemMinSize + 12))))
-    }
-
     private func rows() -> (rows: [BloodUIRow], entries: [UInt64: Entry]) {
         var rows: [BloodUIRow] = []
         var byID: [UInt64: Entry] = [:]
@@ -107,10 +101,9 @@ struct BloodLibraryRows: View {
             if badge.downloaded > 0 { detail.append("\(badge.downloaded) downloaded") }
             if let language = badge.language { detail.append(language) }
             rows.append(BloodUIRow(id: id, title: entry.displayTitle, subtitle: detail.joined(separator: " · "),
-                                   coverURL: entry.displayThumbnailURL, showsTitle: display != .coverOnly))
+                                   coverURL: entry.displayThumbnailURL, showsTitle: display != .coverOnly || dynamicTypeSize.isAccessibilitySize))
             byID[id] = entry
         }
         return (rows, byID)
     }
 }
-#endif

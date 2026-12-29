@@ -4,8 +4,8 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.lnreader.library.refresh</string>
-		<string>com.lnreader.chapter.downloads</string>
+		<string>org.readah.lnreader.bloodpreview.library.refresh</string>
+		<string>org.readah.lnreader.bloodpreview.chapter.downloads</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).continued.*</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
@@ -32,10 +32,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>com.lnreader.entry</string>
+			<string>org.readah.lnreader.bloodpreview.entry</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>lnreader</string>
+				<string>lnreader-blood</string>
 			</array>
 		</dict>
 	</array>
@@ -79,7 +79,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UTExportedTypeDeclarations</key>
+	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
 			<key>UTTypeConformsTo</key>

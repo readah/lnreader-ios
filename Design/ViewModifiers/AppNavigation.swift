@@ -23,7 +23,6 @@ struct AppNavigationStack<Root: View>: View {
         // every push, so the interactive pop delegate is never left dangling by
         // a screen that popped and deallocated.
         let stackRoot = root()
-            .modifier(AppTabBarBottomInset())
             .background {
                 ClassicInteractivePopBridge(enabled: classic)
                     .frame(width: 0, height: 0)
@@ -60,7 +59,6 @@ struct AppPathNavigationStack<Data: MutableCollection & RandomAccessCollection &
     var body: some View {
         NavigationStack(path: $path) {
             root()
-                .modifier(AppTabBarBottomInset())
                 .background {
                     ClassicInteractivePopBridge(enabled: classic)
                         .frame(width: 0, height: 0)
@@ -315,7 +313,6 @@ private struct AppPushedScreen: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
         content
-            .modifier(AppTabBarBottomInset())
             .environment(\.classicChromeHosted, false)
             .environment(\.appFormRow, false)
             .environment(\.appPressFeedbackHosted, false)

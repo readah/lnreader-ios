@@ -1,84 +1,58 @@
-# LNReader for iOS
+# LNReader Blood for iOS
 
-A native iOS reader for light novels and manga. SwiftUI and SwiftData throughout: a web
-reader for novels, a pager and webtoon viewer for manga, chapter downloads that work offline,
-AniList tracking, and on-device narration.
+The experimental Blood rework of LNReader. The Library and source catalogs use
+the actual Blood renderer, backed by the real persisted library and source
+services. Blood also owns the portable chapter, reader-progress, catalog,
+download and backup policies. Native SwiftData, UIKit/SwiftUI platform controls,
+the two readers, source networking, audio, system file access and Apple
+framework integrations remain where needed.
 
-Every source is native Swift, compiled into the app. Light novels: Novel Fire, Novel Phoenix,
-Free Web Novel. Manga: MangaFire, AllManga, Manhwa18, 4KHD, Omega Scans. Mihon,
-Yokai and Tachimanga `.tachibk` backups import onto them.
+This branch has **one Blood app configuration**. It does not build or update
+the regular Swift LNReader app. Its data, app identity and cloud-restore
+workflow are isolated, so you can compare both on your phone.
 
-This is not an App Store app. It is sideloaded or built from source with your own signing
-identity.
+## Build and test on a physical device
 
-## Screenshots
-
-| | | |
-|---|---|---|
-| ![LNReader screenshot 4972](screenshots/IMG_4972.PNG) | ![LNReader screenshot 4973](screenshots/IMG_4973.PNG) | ![LNReader screenshot 4974](screenshots/IMG_4974.PNG) |
-| ![LNReader screenshot 4975](screenshots/IMG_4975.PNG) | ![LNReader screenshot 4976](screenshots/IMG_4976.PNG) | ![LNReader screenshot 4977](screenshots/IMG_4977.PNG) |
-| ![LNReader screenshot 4979](screenshots/IMG_4979.PNG) | ![LNReader screenshot 4980](screenshots/IMG_4980.PNG) | ![LNReader screenshot 4981](screenshots/IMG_4981.PNG) |
-| ![LNReader screenshot 4982](screenshots/IMG_4982.PNG) | ![LNReader screenshot 4983](screenshots/IMG_4983.PNG) | ![LNReader screenshot 4984](screenshots/IMG_4984.png) |
-
-## Install with AltStore
-
-Add this source in AltStore or SideStore (Browse > Sources > +):
-
-```
-https://raw.githubusercontent.com/readah/lnreader-ios/main/altstore/apps.json
-```
-
-Or open [`altstore://source?url=...`](altstore://source?url=https://raw.githubusercontent.com/readah/lnreader-ios/main/altstore/apps.json) on the device. Releases are cut with `./scripts/release.sh`.
-
-## Requirements
-
-- **Xcode 26** with the iOS 26 SDK (deployment target is iOS 26.0).
-- An iPhone or iPad on iOS 26 to run it on. The Simulator works for layout, but the reader,
-  downloads and background tasks are only meaningful on a device.
-- Your own Apple developer identity. Nothing signing-related is committed.
-
-## Build and run
-
-1. Copy the signing template and fill in your own values:
-
-   ```sh
-   cp Config/Local.xcconfig.example Config/Local.xcconfig
-   ```
-
-   Set `DEVELOPMENT_TEAM`, and set `BUNDLE_ID_SUFFIX` to something unique — free Apple IDs
-   cannot share an App ID. `Config/Local.xcconfig` is git-ignored.
-
-2. Open `LNReader.xcodeproj`, select your device, and Run.
-
-Headless alternatives, from a normal terminal:
+Requirements: an Apple Silicon Mac with Xcode 26+, a paired iPhone/iPad on
+iOS 26+ with Developer Mode enabled, and your Apple development team.
 
 ```sh
-./scripts/build-ipa.sh release      # unsigned IPA, written to this folder
-./scripts/install-release.sh        # build, install and launch (asks which device when several are paired)
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # once
+# Set DEVELOPMENT_TEAM in that ignored file, or export DEVELOPMENT_TEAM.
+./scripts/install-blood.sh fast
 ```
 
-The IPA is unsigned; Sideloadly, AltStore or Xcode have to re-sign it. Both commands need a
-normal terminal — `xcodebuild` resolves packages through `sandbox-exec`, which fails inside
-restricted environments with `sandbox_apply: Operation not permitted`.
+The installer selects a paired physical device, prepares the pinned Blood
+0.0.26 libraries/renderer, builds, signs, verifies and installs **LNReader Blood**.
+See the [physical device runbook](experimental/blood/app/README.md) for
+toolchain overrides, backups and testing details. If you already have an
+ordinary LNReader library, export a backup there and explicitly restore a copy
+in LNReader Blood with the original recovery key. A new sandbox starts empty.
 
-`project.yml` exists for XcodeGen, but the checked-in `LNReader.xcodeproj` is the build input;
-XcodeGen is optional and not required to build.
+```sh
+./scripts/install-blood.sh --ipa    # LNReaderBlood-unsigned.ipa
+```
 
-## Scripts
+The unsigned IPA needs re-signing. Direct Xcode builds of the Blood configuration
+run the same preparation step. The old install and IPA script names forward to
+the isolated app; production release is disabled here. The regular app and
+its release feed are maintained on [main](https://github.com/readah/lnreader-ios/tree/main).
 
-| Command | What it does |
+## Checks
+
+| Command | Purpose |
 |---|---|
-| `./scripts/typecheck.sh` | Compiles the whole app without Xcode or SwiftPM. The real compile check. |
-| `./scripts/check.sh all` | Every headless behaviour check (~35 s). `check.sh` alone lists them, `check.sh <name>` runs one. |
-| `./scripts/try-mangafire.sh` | Runs the MangaFire bundle against the live API. Needs network. |
-| `./scripts/try-allmanga.sh` | Same for AllManga, including its `webview.capture` path. |
-| `./scripts/profile-hotpaths.sh` | Library counts, progress writes and chapter rows at library scale. |
-| `./scripts/profile-device.sh 30` | Release build on a device: hitch and Time Profiler trace. |
-| `./scripts/release.sh patch|minor|major` | Bumps the version, adds an AltStore source entry, pushes a `release:` commit; the workflow builds and publishes the IPA. |
+| `./experimental/blood/verify.sh` | Blood compiler check/lint, VM/native and actual C ABI tests |
+| `./experimental/blood/core/tests/verify-library-flow.sh` | Swift library/directory bridge and adaptive grid checks |
+| `./experimental/blood/reader/test-host.sh` | Actual reader-progress, prefetch and navigation bridge |
+| `./experimental/blood/integration/storage/check.sh` | Actual download/backup/feed bridge |
+| `./scripts/typecheck.sh` | Full app typecheck with iPhoneOS SDK and generated modules on Mac |
+| `./scripts/check.sh all` | Original headless feature checks using real Blood core on Mac |
+| `CHECK_FIXTURES=1 ./scripts/try-native.sh` | Offline native source regression fixtures |
 
-The checks are standalone programs in `tests/`, compiled against the few app files they touch.
-There is no XCTest or SwiftPM test target, because package resolution and the Simulator are
-not dependable in this environment; `typecheck.sh`'s header explains what fails and why.
+The Blood compiler/checks run on Apple Silicon or a compatible Linux host.
+Full app builds and SwiftData/WebKit tests need Apple's SDK. Native package/test
+success does not verify actual Metal rendering, touch or device navigation.
 
 ## Layout
 
@@ -99,8 +73,8 @@ docs/              Status ledger, performance numbers, feature notes
   Fixing a site means changing its Swift file and reinstalling the app.
 - `scripts/try-native.sh` runs the sources against their live sites (`SOURCES=mangafire,novelfire`
   to pick some). It needs network access and is not part of `scripts/check.sh all`.
-- The manga sources are ports of [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source);
-  the novel sources are ports of the LNReader plugins. Mihon source ids are computed in
+- Existing upstream-tracked manga sources are ports of [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source);
+  existing upstream-tracked novel sources are ports of the LNReader plugins. Mihon source ids are computed in
   `NativeSourceIDs`, so a backup lands on the right source.
 
 ## Docs
@@ -123,8 +97,7 @@ docs/              Status ledger, performance numbers, feature notes
 
 ## Contributing
 
-Branch `main`. Commits explain *why* and carry one logical change each. Before opening a pull
-request, run:
+Work on the experimental Blood branch. Commits explain *why* and carry one logical change each. Before handing off a change, run:
 
 ```sh
 ./scripts/typecheck.sh

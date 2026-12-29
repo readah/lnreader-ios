@@ -25,12 +25,9 @@ struct LibraryView: View {
     private var novels: [Entry]
     @Query(sort: \Category.order) private var categories: [Category]
 
-    @Namespace private var bookTransitions
     @State private var swipeInteraction = LibrarySwipeInteraction()
     @GestureState private var isKindDragging = false
-    @State private var resultDissolve = LibraryResultDissolve()
     @State private var searchText = ""
-    @Environment(\.noLiquidGlass) private var classic
     private var pageSearch: AppPageSearch { AppPageSearch(text: $searchText, prompt: "Search library") }
     @State private var selectedCategory: Category?
     @AppStorage("general.defaultSortOrder") private var defaultSortOrder: SortOrder = .lastRead
@@ -52,9 +49,7 @@ struct LibraryView: View {
     /// sort has nothing to sort by, and showing it anyway reshuffles the grid
     /// the moment the counts arrive.
     @State private var hasLoadedCounts = false
-    #if LNREADER_BLOOD
-    private var bloodBadgePrefs = LibraryBadgePrefs()
-    #endif
+    private var badgePrefs = LibraryBadgePrefs()
     @State private var showOptionsSheet = false
     @State private var optionsTab: LibraryOptionsSheet.Tab = .sort
     /// Work `body` would otherwise redo on every pass: the preference stores,
@@ -70,26 +65,18 @@ struct LibraryView: View {
     @State private var showNoUnreadManga = false
     /// Don't hand out the same manga twice in a row when there is a choice.
     @State private var lastRandomEntryID: PersistentIdentifier?
-    /// The bottom of the pinned kind picker (or of the bar above the content
-    /// when it is hidden), in global coordinates. Cells blur progressively as
-    /// they scroll up under it, the way the Minimal library's rows do.
-    @State private var headerBottom: CGFloat = 0
-
     var body: some View {
         AppNavigationStack(path: $navigationPath) {
             Group {
                 if libraryIsEmpty {
                     ScrollView {
-                        if classic { pageSearch.field }
-                        emptyLibraryState.containerRelativeFrame(.vertical) { height, _ in
-                            max(0, height - (classic ? 52 : 0))
-                        }
+                        emptyLibraryState
+                            .containerRelativeFrame(.vertical)
                     }
                 } else {
-                    libraryPager
+                    libraryPage(showsKindPicker ? (LibraryKindFilter(rawValue: kindFilterRaw) ?? .all) : .all)
                 }
             }
-            .appPageSearch(pageSearch)
             .appNavigationTitle("Library", onTitleVerticalSwipe: {
                 Haptics.shared.selection()
                 withAnimation(AppMotion.tabSwitch(reduceMotion: reduceMotion)) {
@@ -195,21 +182,15 @@ struct LibraryView: View {
 
     @AppToolbarBuilder
     private var libraryToolbar: some AppToolbarContent {
-        #if LNREADER_BLOOD
-        AppToolbarItem(placement: .topBarTrailing) {
-            Button { refreshLibraryPage() } label: {
-                AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body)
-            }
-            .disabled(libraryManager.isUpdating || libraryIsEmpty)
-            .accessibilityLabel("Refresh library")
-        }
-        #endif
         LibraryToolbar(
             isCustomised: activeFilter.isActive
                 || sortStore.hasOverride(for: selectedCategory?.name)
                 || displayStore.hasOverride(for: selectedCategory?.name),
             hasManga: hasManga,
             isPickingRandom: isPickingRandom,
+            canRefresh: !libraryIsEmpty && !libraryManager.isUpdating,
+            isUpdating: libraryManager.isUpdating,
+            onRefresh: refreshLibraryPage,
             onShowOptions: { showOptionsSheet = true },
             onImport: { showFileImporter = true },
             onOpenRandom: openRandomUnread
@@ -217,36 +198,6 @@ struct LibraryView: View {
     }
 
     // MARK: - Content
-
-    /// Only the selected kind is built; the custom selector and the swipe both
-    /// move it. One scroll view, rows cross-fading in place: swapping the whole
-    /// page rebuilt the scroll view under the navigation bar and lagged.
-    private var libraryPager: some View {
-        libraryPage(showsKindPicker ? (LibraryKindFilter(rawValue: kindFilterRaw) ?? .all) : .all)
-            // The band every cell measures itself against while it scrolls.
-            .environment(\.progressiveBlurBand, headerBottom)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                // A ZStack, not a bare `if`: the probe below needs a view that
-                // lays out even when the picker is hidden, or the band would
-                // go stale at its last measured value.
-                ZStack {
-                    if showsKindPicker { kindPicker }
-                }
-                .frame(maxWidth: .infinity)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .global).maxY
-                } action: { headerBottom = $0 }
-            }
-            .onDisappear { resultDissolve.cancel() }
-            .onChange(of: navigationPath.count) { _, _ in resultDissolve.cancel() }
-            .onChange(of: reduceMotion) { _, reduced in
-                if reduced { resultDissolve.cancel() }
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase != .active { resultDissolve.cancel() }
-            }
-            .simultaneousGesture(kindSwipe)
-    }
 
     /// Steps between kinds on a clearly horizontal swipe. Only reacts when the
     /// drag ends, so vertical scrolling is never touched.
@@ -276,105 +227,50 @@ struct LibraryView: View {
 
     private func selectKind(_ raw: String) {
         guard kindFilterRaw != raw else { return }
-        resultDissolve.begin(reduceMotion: reduceMotion)
-        // The picker supplies its own lens animation locally. Its caller's
-        // spring should not animate insertion, removal or layout of 1,000 rows.
-        withTransaction(Transaction(animation: nil)) { kindFilterRaw = raw }
-    }
-
-    /// Capture only on an explicit selection, never while searching, updating
-    /// a badge, re-sorting, scrolling, or returning from the reader.
-    private func changeLibrarySelection(_ change: () -> Void) {
-        let before = filterCountsKey
-        resultDissolve.begin(reduceMotion: reduceMotion)
-        withTransaction(Transaction(animation: nil)) { change() }
-        let after = filterCountsKey
-        if !needsChapterCounts {
-            resultDissolve.pendingCounts = nil
-        } else if before != after {
-            // The first pass can keep unknown books visible until an optional
-            // count arrives. Dissolve *that* change too, not future refreshes.
-            resultDissolve.pendingCounts = after
-        }
+        Haptics.shared.selection()
+        kindFilterRaw = raw
     }
 
     private var kindOptions: [LibraryKindFilter] { [.all, .manga, .novels] }
 
     private var kindPicker: some View {
-        AppSlidingPicker(
-            title: "Library content",
-            selection: Binding(get: { kindFilterRaw }, set: selectKind),
-            options: kindOptions.map(\.rawValue)
-        ) { raw in
-            let option = LibraryKindFilter(rawValue: raw) ?? .all
-            return option == .novels ? "Novel" : option.title
+        Picker("Library content", selection: Binding(get: { kindFilterRaw }, set: selectKind)) {
+            ForEach(kindOptions) { option in
+                Text(option.title).tag(option.rawValue)
+            }
         }
-        .padding(.horizontal)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
     }
 
-    /// Category chips and the grid scroll beneath the pinned kind selector.
+    /// One live Blood surface: the pinned controls never scroll with Metal's
+    /// retained row window or draw over the first/last row.
     private func libraryPage(_ kind: LibraryKindFilter) -> some View {
         let items = pageItems(for: kind)
-
-        #if LNREADER_BLOOD
-        return VStack(spacing: 0) {
-            libraryPageHeader
+        return VStack(spacing: 6) {
+            pageSearch.field
+            if showsKindPicker { kindPicker }
+            if !categories.isEmpty {
+                CategoryTabView(
+                    categories: categories,
+                    selectedCategory: $selectedCategory,
+                    isUpdating: libraryManager.isUpdating,
+                    onUpdate: updateCategory,
+                    onToggleUpdates: toggleUpdates
+                )
+            }
             if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty {
                 emptyPage(kind).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 BloodLibraryRows(entries: items, display: displayMode, counts: filterCounts, onOpen: { entry in
-                    resultDissolve.cancel()
                     guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
                     navigationPath.append(SavedBookOpen(entry: entry))
                 }, onRemove: handleDelete)
             }
         }
-        #else
-        return ScrollView {
-            libraryPageHeader
-            VStack(spacing: 0) {
-                if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
-                    // Waiting for the first counts is not an empty library.
-                    ProgressView().padding(.top, 80)
-                } else if items.isEmpty {
-                    emptyPage(kind)
-                } else {
-                    libraryContent(items)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .background(alignment: .topLeading) {
-                LibraryResultBounds(dissolve: resultDissolve)
-                    .frame(width: 1, height: 1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .immediateScrollTouches()
-        .appRefreshable("Refresh library", enabled: !libraryManager.isUpdating) { refreshLibraryPage() }
-        #endif
-    }
-
-    @ViewBuilder private var libraryPageHeader: some View {
-        if classic { pageSearch.field }
-        if !categories.isEmpty {
-            CategoryTabView(
-                categories: categories,
-                selectedCategory: Binding(get: { selectedCategory }, set: { category in
-                    changeLibrarySelection { selectedCategory = category }
-                }),
-                isUpdating: libraryManager.isUpdating,
-                onUpdate: updateCategory,
-                onToggleUpdates: toggleUpdates
-            )
-            .padding(.horizontal)
-            .progressiveTopBlur()
-        }
+        .simultaneousGesture(kindSwipe)
     }
 
     private func refreshLibraryPage() {
@@ -393,29 +289,7 @@ struct LibraryView: View {
                 ? "Nothing here matches the current search or category."
                 : "Add \(kind.title.lowercased()) from Browse and it will show up here."
         )
-        .padding(.top, 60)
-    }
-
-    /// Split out of `body`: two 15-line cell constructors inline pushed the
-    /// view builder past what the type checker will infer in reasonable time.
-    @ViewBuilder
-    private func libraryContent(_ items: [Entry]) -> some View {
-        if displayMode == .list {
-            LibraryListView(
-                transitionNamespace: bookTransitions,
-                novels: items,
-                onDelete: handleDelete,
-                onSelect: handleSelect
-            )
-        } else {
-            LibraryGridView(
-                transitionNamespace: bookTransitions,
-                novels: items,
-                displayMode: displayMode,
-                onDelete: handleDelete,
-                onSelect: handleSelect
-            )
-        }
+        .padding(.top, 24)
     }
 
     private func handleDelete(_ novel: Entry) {
@@ -425,14 +299,6 @@ struct LibraryView: View {
         } else {
             libraryManager.removeFromLibrary(entry: novel, context: modelContext)
         }
-    }
-
-    private func handleSelect(_ novel: Entry, tile: BookCoverTile) {
-        // Keyboard and accessibility activation do not send touch-down.
-        // Never launch a cover transition underneath the last category.
-        resultDissolve.cancel()
-        guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
-        navigationPath.append(SavedBookOpen(entry: novel, flight: tile.flight(artwork: novel.displayThumbnailURL, in: bookTransitions)))
     }
 
     /// Push the entry a link asked for, once.
@@ -549,11 +415,7 @@ struct LibraryView: View {
 
         let filter = activeFilter
         if filter.isActive {
-            #if LNREADER_BLOOD
             result = BloodLibraryPolicy.filter(result, by: filter) { facts(for: $0, filter: filter) }
-            #else
-            result = result.filter { filter.matches(facts(for: $0, filter: filter)) }
-            #endif
         }
 
         return sortedNovels(result)
@@ -583,7 +445,7 @@ struct LibraryView: View {
                 var store = filterStore
                 guard selection != store.filter(for: name) else { return }
                 store.set(selection, for: name)
-                changeLibrarySelection { filtersJSON = store.json }
+                filtersJSON = store.json
             }
         )
     }
@@ -604,9 +466,7 @@ struct LibraryView: View {
     /// Sorting by unread, total or a chapter date reads chapter data too, so it
     /// needs the background count pass just as a chapter-based filter does.
     private var needsChapterCounts: Bool {
-        #if LNREADER_BLOOD
-        if bloodBadgePrefs.settings.needsChapterCounts || displayMode == .list { return true }
-        #endif
+        if badgePrefs.settings.needsChapterCounts || displayMode == .list { return true }
         return activeFilter.needsChapterCounts || activeSort.needsChapterCounts
     }
 
@@ -614,9 +474,7 @@ struct LibraryView: View {
     /// counted; these are one extra query per entry each.
     private var countExtras: LibraryChapterCounts.Extras {
         var extras = activeSort.countExtras
-        #if LNREADER_BLOOD
-        extras.formUnion(bloodBadgePrefs.extras)
-        #endif
+        extras.formUnion(badgePrefs.extras)
         if activeFilter.needsDownloads { extras.insert(.downloads) }
         if activeFilter.newChapters != .off { extras.insert(.newCount) }
         return extras
@@ -708,10 +566,6 @@ struct LibraryView: View {
         let loaded = await LibraryChapterCounts.shared.counts(
             for: ids, container: modelContext.container, extras: countExtras)
         if Task.isCancelled { return }
-        if resultDissolve.pendingCounts == filterCountsKey {
-            resultDissolve.pendingCounts = nil
-            resultDissolve.begin(reduceMotion: reduceMotion)
-        }
         filterCounts = loaded
         hasLoadedCounts = true
     }

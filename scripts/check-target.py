@@ -14,6 +14,14 @@ def main():
     objects = project["objects"]
     root = objects[project["rootObject"]]
     (target,) = [objects[key] for key in root["targets"] if objects[key]["name"] == "LNReader"]
+    for owner in (root, target):
+        configurations = objects[owner["buildConfigurationList"]]
+        active = [objects[key]["name"] for key in configurations["buildConfigurations"]]
+        if active != ["Blood"] or configurations["defaultConfigurationName"] != "Blood":
+            raise SystemExit("The experimental target must expose only the isolated Blood configuration")
+    phases = [objects[key] for key in target["buildPhases"]]
+    if phases[0].get("name") != "Prepare Blood" or phases[0]["isa"] != "PBXShellScriptBuildPhase":
+        raise SystemExit("Direct Xcode builds must prepare Blood before compiling the app")
     paths = {}
 
     def visit(key, parent):
@@ -27,7 +35,7 @@ def main():
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*.swift", "*.metal"]).decode().split("\0")
     # Standalone fixtures, ABI test programs and Apple parity tools are not app
     # entry points. The only experimental Swift files in the actual app target
-    # are its explicitly guarded host adapters.
+    # are its production host adapters.
     feature_dirs = {"Host", "Library", "Reader", "Catalog", "Storage"}
     def app_source(path):
         parts = Path(path).parts

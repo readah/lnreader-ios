@@ -200,7 +200,6 @@ private struct SheetHost<Content: View>: View {
     var body: some View {
         let base = content()
             .environment(\.appPressFeedbackHosted, false)
-            .environment(\.classicTabBarHeight, 0)
             .environment(\.classicNavigation, nil)
             .environment(\.appNavigationDepth, 0)
             .environment(\.appSheetClose, { dismiss() })

@@ -6,7 +6,6 @@ import SwiftData
 import SwiftUI
 
 struct MoreView: View {
-    @Environment(SourceManager.self) private var sourceManager
     @Environment(SyncManager.self) private var syncManager
     @Environment(\.modelContext) private var modelContext
     @Query private var profiles: [UserProfile]
@@ -25,8 +24,8 @@ struct MoreView: View {
         AppNavigationStack {
             AppForm {
                 profileSection
-                syncSection
                 libraryManagementSection
+                syncSection
                 settingsSection
                 infoSection
             }
@@ -69,14 +68,14 @@ struct MoreView: View {
 
     private var profileSection: some View {
         Section {
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 avatar
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(userProfile.name)
-                        .font(.headline)
+                        .font(Typography.headline)
                     Text(accountSubtitle)
-                        .font(.subheadline)
+                        .font(Typography.caption)
                         .foregroundStyle(.secondary)
                 }
 
@@ -108,14 +107,14 @@ struct MoreView: View {
             Image(uiImage: uiImage)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 64, height: 64)
+                .frame(width: 52, height: 52)
                 .clipShape(Circle())
                 .overlay(Circle().stroke(AppTheme.hairline, lineWidth: 1))
         } else {
             Image(systemName: "person.crop.circle.fill")
                 .resizable()
                 .foregroundStyle(.secondary)
-                .frame(width: 64, height: 64)
+                .frame(width: 52, height: 52)
         }
     }
 
@@ -123,8 +122,6 @@ struct MoreView: View {
 
     private var syncSection: some View {
         Section {
-            syncStatus
-
             if syncManager.currentUser == nil {
                 Button {
                     Haptics.shared.impact(.light)
@@ -137,7 +134,7 @@ struct MoreView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Sign in or create account")
                                 .font(Typography.headline)
-                            Text("Set up optional cloud sync")
+                            Text("Restore your cloud library")
                                 .font(Typography.body)
                         }
                         Spacer(minLength: 0)
@@ -149,22 +146,11 @@ struct MoreView: View {
                 }
                 .accessibilityHint("Opens account setup. An account is not required to read.")
             } else {
-                #if LNREADER_BLOOD
-                AppLabel(SyncManager.uploadUnavailable, systemName: "icloud.slash", size: 15, relativeTo: .footnote)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                #else
                 Button {
-                    Task {
-                        await syncManager.push(
-                            profile: userProfile,
-                            sources: sourceManager.allSources,
-                            context: modelContext
-                        )
-                    }
+                    showingRestore = true
                 } label: {
                     HStack {
-                        AppLabel("Sync up", systemName: "arrow.up.circle", size: 17, relativeTo: .body)
+                        AppLabel("Download cloud library", systemName: "arrow.down.circle", size: 17, relativeTo: .body)
                         if syncManager.isWorking {
                             Spacer()
                             ProgressView()
@@ -172,20 +158,12 @@ struct MoreView: View {
                     }
                 }
                 .disabled(syncManager.isWorking)
-                #endif
-
-                Button {
-                    showingRestore = true
-                } label: {
-                    AppLabel("Sync download", systemName: "arrow.down.circle", size: 17, relativeTo: .body)
-                }
-                .disabled(syncManager.isWorking)
                 .appConfirmationDialog(
                     "Restore your library from the cloud?",
                     isPresented: $showingRestore,
                     titleVisibility: .visible
                 ) {
-                    Button("Sync download", action: download)
+                    Button("Restore library", action: download)
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("The cloud copy wins wherever the two disagree. Reading progress made on this device since the last sync is replaced.")
@@ -207,23 +185,21 @@ struct MoreView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Your library stays on this device, and your cloud copy is not deleted. Sync first if you want your latest changes available on other devices.")
+                    Text("Your library stays on this device, and your cloud copy is not deleted. Export a backup first if you want to keep a transferable copy of new reading progress.")
                 }
             }
         } header: {
-            SettingsSectionHeader(title: "Cloud sync", info: syncHelp)
+            Text("Cloud library")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                syncStatus
+                Text(syncManager.currentUser == nil
+                     ? "Your account is optional. Read on this device or sign in to restore an existing cloud library."
+                     : "Download only. Use Backup & restore to export changes; uploading is unavailable because the server cannot protect a newer cloud copy from being overwritten.")
+            }
+            .font(Typography.caption)
+            .foregroundStyle(.secondary)
         }
-    }
-
-    private var syncHelp: String {
-        guard syncManager.currentUser != nil else {
-            return "Your library and reading progress stay on this device. Sign in only if you want cloud sync; no account is needed to read."
-        }
-        #if LNREADER_BLOOD
-        return "Sync download restores your cloud library into this app. Backup & restore can import or export a local copy."
-        #else
-        return "Sync is manual. Sync up replaces the cloud copy with this device’s library, imported books, bookmarks and reading positions. Sync download brings them back and replaces matching local reading state."
-        #endif
     }
 
     private func download() {
@@ -245,11 +221,11 @@ struct MoreView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else if !syncManager.hasSynced {
-            AppLabel("Signed in, nothing synced yet", systemName: "cloud", size: 13, relativeTo: .footnote)
+            AppLabel("Signed in, no cloud restore yet", systemName: "cloud", size: 13, relativeTo: .footnote)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else {
-            AppLabel("Cloud sync connected", systemName: "icloud.fill", size: 13, relativeTo: .footnote)
+            AppLabel("Cloud library restored", systemName: "icloud.fill", size: 13, relativeTo: .footnote)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -258,13 +234,13 @@ struct MoreView: View {
     // MARK: - Navigation rows
 
     private var libraryManagementSection: some View {
-        Section {
-            link("Bookmarks", symbol: "highlighter") { BookmarksView() }
+        Section("Your reading") {
             link("Downloads", symbol: "arrow.down.circle") { OfflineLibraryView() }
+            link("Bookmarks", symbol: "bookmark") { BookmarksView() }
+            link("Backup & restore", symbol: "externaldrive") { LibraryBackupView() }
             link("Categories", symbol: "square.grid.2x2") { CategoriesSettingsView() }
             link("Library updates", symbol: "arrow.triangle.2.circlepath") { LibraryUpdateSettingsView() }
             link("Connections", symbol: "link") { ConnectionsSettingsView() }
-            link("Backup & restore", symbol: "externaldrive") { LibraryBackupView() }
         }
     }
 
@@ -285,7 +261,7 @@ struct MoreView: View {
     }
 
     private var infoSection: some View {
-        Section {
+        Section("About") {
             link("Statistics", symbol: "chart.bar.fill", haptic: .medium) { StatisticsView() }
             link("About", symbol: "info.circle", haptic: .medium) { AboutView() }
         }

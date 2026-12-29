@@ -28,7 +28,7 @@ struct EntryLinkChecks {
         )
         let link = EntryLink(sourceEntry: entry)
         guard let url = link.shareURL else { preconditionFailure("no share url") }
-        precondition(url.scheme == "lnreader", "scheme is \(url.scheme ?? "nil")")
+        precondition(url.scheme == "lnreader-blood", "scheme is \(url.scheme ?? "nil")")
         precondition(url.host == "entry", "host is \(url.host ?? "nil")")
 
         guard let parsed = EntryLink.parse(url) else {
@@ -74,11 +74,11 @@ struct EntryLinkChecks {
             "a link with no path must not be written"
         )
         precondition(
-            EntryLink.parse(URL(string: "lnreader://entry?url=%2Fa")!) == nil,
+            EntryLink.parse(URL(string: "lnreader-blood://entry?url=%2Fa")!) == nil,
             "a link with no source key must not parse"
         )
         precondition(
-            EntryLink.parse(URL(string: "lnreader://entry?source=k")!) == nil,
+            EntryLink.parse(URL(string: "lnreader-blood://entry?source=k")!) == nil,
             "a link with no path must not parse"
         )
     }
@@ -87,9 +87,10 @@ struct EntryLinkChecks {
     private static func checkForeignLinks() {
         let refused = [
             "https://example.com/entry?source=k&url=%2Fa",
-            "lnreader://anilist-auth#access_token=abc",
-            "lnreader://reset-password?token=abc",
-            "lnreader://entry",
+            "lnreader://entry?source=k&url=%2Fa",
+            "lnreader-blood://anilist-auth#access_token=abc",
+            "lnreader-blood://reset-password?token=abc",
+            "lnreader-blood://entry",
             "not a url at all",
         ]
         for string in refused {
@@ -105,14 +106,14 @@ struct EntryLinkChecks {
     /// to the path, so nothing downstream sees an empty name.
     private static func checkDefaults() {
         guard let parsed = EntryLink.parse(
-            URL(string: "lnreader://entry?source=k&url=%2Fnovel%2Ffoo-1")!
+            URL(string: "lnreader-blood://entry?source=k&url=%2Fnovel%2Ffoo-1")!
         ) else { preconditionFailure("minimal link did not parse") }
         precondition(parsed.kind == .novel, "kind should default to a novel, got \(parsed.kind)")
         precondition(parsed.title == "/novel/foo-1", "title should fall back to the path")
 
         // An unknown kind is a novel too, rather than a refusal.
         guard let unknown = EntryLink.parse(
-            URL(string: "lnreader://entry?source=k&url=%2Fa&kind=light-novel")!
+            URL(string: "lnreader-blood://entry?source=k&url=%2Fa&kind=light-novel")!
         ) else { preconditionFailure("unknown kind did not parse") }
         precondition(unknown.kind == .novel, "unknown kind should fall back to a novel")
     }

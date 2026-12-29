@@ -28,19 +28,15 @@ struct HistoryRow: View {
         HStack(spacing: 12) {
             RowCoverButton(entry: entry, stacked: earlierCount > 0 && !isExpanded, action: onOpenEntry)
 
-            HStack(spacing: 12) {
-                details
-                Spacer()
-                Text(history.lastRead.timeAgo)
-                    .font(Typography.small)
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpenChapter)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue((history.chapter?.read ?? false) ? "Read" : "Unread")
-            .accessibilityHint("Opens the chapter")
+            details
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onOpenChapter)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityValue((history.chapter?.read ?? false) ? "Read" : "Unread")
+                .accessibilityHint("Opens the chapter")
 
             if earlierCount > 0 {
                 RunToggle(count: earlierCount, isExpanded: isExpanded, action: onToggle)
@@ -49,31 +45,34 @@ struct HistoryRow: View {
         .padding(.vertical, 4)
     }
 
+    private var metadata: String {
+        var parts = [sourceName].filter { !$0.isEmpty }
+        if let progress = history.chapter?.progress, progress > 0, progress < 100 {
+            parts.append("\(Int(progress))%")
+        }
+        parts.append(history.lastRead.timeAgo)
+        return parts.joined(separator: " · ")
+    }
+
     private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
-                Text(entry?.displayTitle ?? "Unknown")
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            Text(entry?.displayTitle ?? "Unknown title")
+                .font(Typography.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
 
-                Text(history.chapter?.name ?? "")
-                    .font(Typography.body)
-                    .foregroundStyle((history.chapter?.read ?? false) ? .secondary : .primary)
-                    .lineLimit(2)
+            Text(history.chapter?.name ?? "Removed chapter")
+                .font(Typography.body)
+                .foregroundStyle((history.chapter?.read ?? false) ? .secondary : .primary)
+                .lineLimit(2)
 
-                HStack(spacing: 8) {
-                    Text(sourceName)
-                        .font(Typography.small)
-                        .foregroundStyle(.tertiary)
-
-                    if let progress = history.chapter?.progress, progress > 0, progress < 100 {
-                        Text("\(Int(progress))%")
-                            .font(Typography.small)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
+            Text(metadata)
+                .font(Typography.small)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
     }
+
 }
 
 /// The pill on a run's head row: how many earlier chapters it holds, and a
@@ -121,7 +120,7 @@ struct HistoryChapterRow: View {
                     Text(history.chapter?.name ?? "")
                         .font(Typography.body)
                         .foregroundStyle((history.chapter?.read ?? false) ? .secondary : .primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
 
                     if let progress = history.chapter?.progress, progress > 0, progress < 100 {
                         Text("\(Int(progress))%")

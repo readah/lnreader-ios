@@ -14,33 +14,37 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# Compiles with the flags almost every check wants, then runs the result.
-# Usage: compile_and_run <label> <source...>
-compile_and_run() {
-  label=$1
-  shift
-  binary=$(mktemp "/tmp/lnreader-$label.XXXXXX")
-  trap 'rm -f "$binary"' EXIT
-  xcrun swiftc -parse-as-library -swift-version 5 -disable-sandbox "$@" -o "$binary"
-  "$binary"
+# Build one actual native Blood archive per suite. Even the original Swift
+# tests use the same domain implementation as the phone, not a second policy.
+work=$(mktemp -d "${TMPDIR:-/tmp}/lnreader-check.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+core() {
+    if [ ! -s "$work/core/libLNReaderBlood.a" ]; then
+        ./scripts/lib/build-blood-host.sh "$work/core"
+    fi
 }
 
-# Same, for the checks that compile without -swift-version/-disable-sandbox.
-# Usage: compile_and_run_plain <label> <source...>
-compile_and_run_plain() {
-  label=$1
-  shift
-  binary=$(mktemp "/tmp/lnreader-$label.XXXXXX")
-  trap 'rm -f "$binary"' EXIT
-  xcrun swiftc -parse-as-library "$@" -o "$binary"
-  "$binary"
+# Explicit source dependencies shared by multiple focused test executables.
+BLOOD_DIRECTORY="experimental/blood/app/Library/BloodChapterDirectory.swift experimental/blood/core/apple/ChapterOrdering.swift"
+BLOOD_READER="experimental/blood/app/Reader/BloodReading.swift"
+
+compile_and_run() {
+    label=$1
+    shift
+    core
+    "${SWIFTC:-swiftc}" -parse-as-library -swift-version 5 -disable-sandbox \
+        -I "$work/core" experimental/blood/app/Host/BloodRuntime.swift \
+        "$@" "$work/core/libLNReaderBlood.a" -o "$work/$label"
+    "$work/$label"
 }
+
+compile_and_run_plain() { compile_and_run "$@"; }
 
 # The checks that take no arguments, in dependency order: the cheap layers
 # first, so a break in the foundation shows up before the expensive ones run.
 PLAIN_CHECKS="foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators \
-reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export epub-import mihon-backup tts-contracts \
-sync migration cover-art continued-tasks cover-pipeline source-search surface-motion"
+reader-settings manga-zoom haptics filters sorts categories badges offline epub-export epub-import mihon-backup tts-contracts \
+sync migration cover-art continued-tasks cover-pipeline source-search surface-motion onboarding"
 
 usage() {
   cat <<'USAGE'
@@ -51,8 +55,8 @@ all                run every check that takes no arguments
 <check>            run one check
 
 Checks: foundation navigation links schema chapter-sync chapter-order page-pipeline scanlators
-        reader-settings manga-zoom haptics filters filter-viewport sorts categories badges offline epub-export epub-import mihon-backup
-        tts-contracts sync migration cover-art continued-tasks cover-pipeline source-search surface-motion native-comments player
+        reader-settings manga-zoom haptics filters sorts categories badges offline epub-export epub-import mihon-backup
+        tts-contracts sync migration cover-art continued-tasks cover-pipeline source-search surface-motion onboarding native-comments player
 
 Checks needing setup, not part of `all`:
   sync-network      needs LNREADER_SYNC_TEST_URL pointing at a disposable backend on 127.0.0.1
@@ -69,22 +73,23 @@ run() {
       compile_and_run_plain surface-motion Features/Reader/ReaderAppearance.swift tests/SurfaceMotionChecks.swift
       ;;
     source-search)
-      compile_and_run_plain source-search Features/Browse/SourceListingRequest.swift tests/SourceListingRequestChecks.swift
+      core
+      experimental/blood/sources/tests/check-host.sh "$work/core/LNReaderBlood.h" "$work/core/libLNReaderBlood.a"
       ;;
     continued-tasks)
       compile_and_run continued-tasks Services/ContinuedTaskRegistry.swift tests/ContinuedTaskRegistryChecks.swift
       ;;
-    filter-viewport)
-      compile_and_run_plain filter-viewport Features/Library/LibraryResultDissolve.swift tests/LibraryResultViewportChecks.swift
-      ;;
     navigation)
-      compile_and_run_plain navigation Models/ReadingNavigation.swift tests/NavigationContractChecks.swift
+      compile_and_run_plain navigation Models/ReadingNavigation.swift Features/MangaReader/MangaProgress.swift $BLOOD_READER tests/NavigationContractChecks.swift
+      ;;
+    onboarding)
+      compile_and_run_plain onboarding Features/Onboarding/OnboardingGeometry.swift tests/OnboardingChecks.swift
       ;;
     foundation)
       compile_and_run_plain foundation \
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/Sources/SourceFilters.swift \
         Services/Network/HTTPTypes.swift \
         Services/Network/Interceptors.swift \
@@ -96,10 +101,7 @@ run() {
       compile_and_run links \
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
-        Services/Sources/SourceModels.swift \
-        Services/Network/HTTPTypes.swift \
-        Services/Network/Interceptors.swift \
-        Services/Network/CookieJar.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/EntryLink.swift \
         tests/EntryLinkChecks.swift
       ;;
@@ -108,7 +110,7 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -124,7 +126,7 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -132,7 +134,7 @@ run() {
         Models/Schema/SchemaMigrationPlan.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/Sources/ChapterRecognition.swift \
         Services/ChapterOrder.swift \
         Services/Sources/ChapterSourceSync.swift \
@@ -145,7 +147,7 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -153,7 +155,7 @@ run() {
         Models/Schema/SchemaMigrationPlan.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/ChapterOrder.swift \
         tests/ChapterOrderChecks.swift
       ;;
@@ -162,7 +164,7 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -170,7 +172,7 @@ run() {
         Models/Schema/SchemaMigrationPlan.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/Sources/ChapterRecognition.swift \
         Services/Sources/ChapterSourceSync.swift \
         Services/ChapterOrder.swift \
@@ -197,7 +199,7 @@ run() {
       compile_and_run page-pipeline \
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/Network/HTTPTypes.swift \
         Services/Network/Interceptors.swift \
         Services/Network/CookieJar.swift \
@@ -205,7 +207,7 @@ run() {
         Services/Images/ChapterCache.swift \
         Services/Images/PageLoader.swift \
         Features/MangaReader/PagePrefetchPlan.swift \
-        Features/MangaReader/MangaProgress.swift \
+        Features/MangaReader/MangaProgress.swift Models/ReadingNavigation.swift $BLOOD_READER \
         tests/V2PagePipelineChecks.swift
       ;;
     scanlators)
@@ -240,7 +242,7 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -249,7 +251,7 @@ run() {
         Services/Sources/SourceKey.swift \
         Models/Schema/SchemaMigrationPlan.swift \
         Models/Schema/ModelContainerFactory.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/Sources/ChapterRecognition.swift \
         Services/ChapterOrder.swift \
         Services/Sources/ChapterSourceSync.swift \
@@ -258,7 +260,7 @@ run() {
         Services/LibraryChapterCounts.swift \
         Models/Enums/SortOrder.swift \
         Models/Enums/LibraryFilter.swift \
-        Models/Enums/LibrarySort.swift \
+        Models/Enums/LibrarySort.swift experimental/blood/app/Library/BloodLibraryPolicy.swift \
         tests/LibrarySortChecks.swift
       ;;
     categories)
@@ -278,15 +280,15 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
         Models/Schema/SchemaV4.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
-        Services/LibraryBackup.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
+        Services/LibraryBackup.swift experimental/blood/app/Storage/BloodBackupMerge.swift \
         Services/ChapterOrder.swift \
         Services/ChapterVisibility.swift \
         Features/Entry/ScanlatorRules.swift \
@@ -298,14 +300,14 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
         Models/Schema/SchemaV4.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/ChapterOrder.swift \
         Services/OfflineChapters.swift \
         Services/EpubExporter.swift \
@@ -319,14 +321,14 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
         Models/Schema/SchemaV4.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/ChapterOrder.swift \
         Services/OfflineChapters.swift \
         Services/EpubExporter.swift \
@@ -338,7 +340,7 @@ run() {
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -350,7 +352,7 @@ run() {
         Services/Backup/ProtobufReader.swift \
         Services/Backup/ProtobufWriter.swift \
         Services/Backup/MihonBackup.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Services/ChapterOrder.swift \
         Services/ChapterVisibility.swift \
         Features/Entry/ScanlatorRules.swift \
@@ -373,14 +375,14 @@ run() {
       if [ "$1" = sync-network ]; then sync_check=SyncNetworkChecks; fi
       compile_and_run "$1" \
         Services/SyncFiles.swift \
-        Services/SyncManager.swift \
+        Services/SyncManager.swift Services/EntryLink.swift tests/SyncFixtureSupport.swift \
         Services/Sources/CatalogSource.swift \
         Services/Sources/SourceFilters.swift \
         Services/Network/HTTPTypes.swift \
         Models/Schema/ContentKind.swift \
         Models/Schema/EntryStatus.swift \
         Models/Schema/UpdateStrategy.swift \
-        Models/Schema/DownloadState.swift \
+        Models/Schema/DownloadState.swift experimental/blood/app/Storage/BloodDownloadPolicy.swift \
         Models/Schema/SchemaV1.swift \
         Models/Schema/SchemaV2.swift \
         Models/Schema/SchemaV3.swift \
@@ -388,7 +390,7 @@ run() {
         Models/Schema/SchemaMigrationPlan.swift \
         Models/UserProfile.swift \
         Services/Sources/SourceKey.swift \
-        Services/Sources/SourceModels.swift \
+        Services/Sources/SourceModels.swift $BLOOD_DIRECTORY \
         Utilities/DateParsing.swift \
         Services/SyncApply.swift \
         Services/Sources/ChapterRecognition.swift \
@@ -405,8 +407,7 @@ run() {
         echo "usage: ./scripts/check.sh player <complete-package-folder> [stream-parts-folder]" >&2
         exit 2
       fi
-      binary=$(mktemp /tmp/lnreader-player.XXXXXX)
-      trap 'rm -f "$binary"' EXIT
+      binary="$work/player"
       xcrun swiftc -parse-as-library \
         Models/TTSAudio.swift \
         Services/ReaderTTSManager.swift \
@@ -417,8 +418,7 @@ run() {
     native-comments)
       # SwiftSoup is a package dependency, so this one builds a throwaway
       # SwiftPM package instead of calling swiftc directly.
-      check_dir=$(mktemp -d /tmp/lnreader-native-comments.XXXXXX)
-      trap 'rm -rf "$check_dir"' EXIT
+      check_dir="$work/native-comments"
       mkdir -p "$check_dir/Sources/Checks"
       cp Services/NovelFireCommentsService.swift Services/CommentSite.swift \
         tests/NativeCommentsChecks.swift "$check_dir/Sources/Checks/"

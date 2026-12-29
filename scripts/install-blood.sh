@@ -39,7 +39,7 @@ fi
 "$appdir/prepare.sh"
 derived="$root/.build/blood-app-$mode/DerivedData"
 set -- -project "$root/LNReader.xcodeproj" -scheme LNReader -configuration Blood \
-       -sdk iphoneos -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile
+       -sdk iphoneos -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile BLOOD_PREPARED=YES
 # Reuse the same pinned SwiftSoup/Glur checkouts as a normal fast install when
 # available. No credentials or package pins are copied into the app.
 packages=${LNREADER_SOURCE_PACKAGES:-}

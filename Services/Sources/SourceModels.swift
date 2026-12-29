@@ -102,6 +102,13 @@ extension SourceChapter {
     static func oldestFirst(_ incoming: [SourceChapter]) -> [SourceChapter] {
         guard incoming.count > 1 else { return incoming }
 
+        let rows = incoming.map { BloodChapterOrdering.Input(path: $0.url, number: $0.chapterNumber, uploaded: $0.dateUpload) }
+        if let newestFirst = try? BloodChapterOrdering.isNewestFirst(for: rows) {
+            return newestFirst ? Array(incoming.reversed()) : incoming
+        }
+
+        // A runtime trap must not accidentally persist a backwards source
+        // directory. Keep the proven Swift comparison solely as a recovery.
         let numbered = incoming.filter { $0.chapterNumber >= 0 }
         let dated = incoming.filter { $0.dateUpload != nil }
 
@@ -185,14 +192,8 @@ struct ChapterFeedSpan: Equatable, Sendable {
     }
 
     mutating func include(_ other: Range<Int>) -> Bool {
-        #if LNREADER_BLOOD
-        guard let expanded = BloodLibraryPolicy.including(other, in: self) else { return false }
+        guard let expanded = BloodChapterDirectory.including(other, in: self) else { return false }
         range = expanded
-        #else
-        guard other.lowerBound >= 0, other.upperBound <= total,
-              other.lowerBound <= range.upperBound, range.lowerBound <= other.upperBound else { return false }
-        range = min(range.lowerBound, other.lowerBound)..<max(range.upperBound, other.upperBound)
-        #endif
         return true
     }
 
@@ -202,11 +203,10 @@ struct ChapterFeedSpan: Equatable, Sendable {
     func resizedForLocalTotal(_ newTotal: Int) -> ChapterFeedSpan {
         precondition(newTotal >= 0)
         if newTotal == total { return self }
-        #if LNREADER_BLOOD
-        if let resized = BloodLibraryPolicy.resized(self, to: newTotal) {
+        if let resized = BloodChapterDirectory.resized(self, to: newTotal) {
             return ChapterFeedSpan(range: resized, total: newTotal)
         }
-        #endif
+        // A runtime failure cannot leave a range outside its new total.
         let upper = range.upperBound == total ? newTotal : min(range.upperBound, newTotal)
         let lower = min(range.lowerBound, max(0, upper - min(range.count, upper)))
         return ChapterFeedSpan(range: lower..<upper, total: newTotal)
@@ -214,12 +214,7 @@ struct ChapterFeedSpan: Equatable, Sendable {
 
     /// The position contiguous with the visible trailing or leading edge.
     func nextPosition(ascending: Bool) -> Int? {
-        #if LNREADER_BLOOD
-        return BloodLibraryPolicy.adjacent(self, ascending: ascending)
-        #else
-        let position = ascending ? range.upperBound : range.lowerBound - 1
-        return position >= 0 && position < total ? position : nil
-        #endif
+        BloodChapterDirectory.adjacent(self, ascending: ascending)
     }
 
     func previousPosition(ascending: Bool) -> Int? { nextPosition(ascending: !ascending) }

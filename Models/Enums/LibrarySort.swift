@@ -132,9 +132,7 @@ enum LibrarySorter {
     /// ICU-backed `localizedStandardCompare`), so a caller that keeps them
     /// around can skip the sort entirely when nothing changed.
     static func sorted<T>(_ keyed: [(item: T, facts: LibrarySortFacts)], by sort: LibrarySort) -> [T] {
-        #if LNREADER_BLOOD
         if let sorted = BloodLibraryPolicy.sort(keyed, by: sort) { return sorted }
-        #endif
         let ascending = sort.direction.isAscending
 
         let ordered = keyed.sorted { lhs, rhs in

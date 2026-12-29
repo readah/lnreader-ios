@@ -1,14 +1,43 @@
 // BookmarksView.swift
-// The saved-highlight store: books that have highlights, then one book's
-// highlights grouped by chapter.
+// Saved chapters and highlights, each using the ordinary reader route.
 
 import SwiftData
 import SwiftUI
 
 struct BookmarksView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(ReaderRouter.self) private var readerRouter
+    @Query(filter: #Predicate<Chapter> { $0.bookmark && !$0.hidden }) private var savedChapters: [Chapter]
     @Query(sort: \Highlight.createdAt, order: .reverse) private var highlights: [Highlight]
     @Query private var entries: [Entry]
+    @State private var selection: Kind = .chapters
+    @State private var selectedInitialTab = false
+    @State private var failure: String?
+
+    private enum Kind: String, CaseIterable, Identifiable {
+        case chapters = "Chapters", highlights = "Highlights"
+        var id: Self { self }
+    }
+
+    private struct SavedBook: Identifiable {
+        var id: PersistentIdentifier { entry.persistentModelID }
+        let entry: Entry
+        let chapters: [Chapter]
+    }
+
+    private var chapterBooks: [SavedBook] {
+        Dictionary(grouping: savedChapters) { $0.entry?.persistentModelID }
+            .compactMap { _, chapters -> SavedBook? in
+                guard let entry = chapters.first?.entry else { return nil }
+                return SavedBook(entry: entry, chapters: ChapterOrder.newestFirst(chapters))
+            }
+            .sorted {
+                let order = $0.entry.displayTitle.localizedStandardCompare($1.entry.displayTitle)
+                if order != .orderedSame { return order == .orderedAscending }
+                if $0.entry.sourceKey != $1.entry.sourceKey { return $0.entry.sourceKey < $1.entry.sourceKey }
+                return $0.entry.url < $1.entry.url
+            }
+    }
 
     private var books: [BookmarkBook] {
         let entriesByKey = entryLookup
@@ -40,32 +69,125 @@ struct BookmarksView: View {
     }
 
     var body: some View {
-        Group {
-            if books.isEmpty {
-                ContentUnavailableView(
-                    "No bookmarks yet",
-                    systemImage: "highlighter",
-                    description: Text("Select text while reading to save a highlight. It will appear here, grouped by book and chapter.")
-                )
-            } else {
-                List {
-                    ForEach(books) { book in
-                        AppNavigationLink {
-                            BookmarkedBookView(
-                                sourceKey: book.sourceKey,
-                                entryURL: book.entryURL,
-                                fallbackTitle: book.title
-                            )
-                        } label: {
-                            BookmarkBookRow(book: book)
-                        }
-                    }
-                }
-                .scrollContentBackground(.hidden)
+        VStack(spacing: 8) {
+            Picker("Bookmark type", selection: $selection) {
+                ForEach(Kind.allCases) { kind in Text(kind.rawValue).tag(kind) }
             }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+
+            List {
+                switch selection {
+                case .chapters: savedChapterRows
+                case .highlights: highlightRows
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
         .settingsScreen("Bookmarks")
+        .onAppear {
+            guard !selectedInitialTab else { return }
+            selectedInitialTab = true
+            if chapterBooks.isEmpty, !books.isEmpty { selection = .highlights }
+        }
+        .appAlert("Could not remove bookmark", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK") { failure = nil }
+        } message: {
+            if let failure { Text(failure) }
+        }
     }
+
+    @ViewBuilder private var savedChapterRows: some View {
+        let grouped = chapterBooks
+        if grouped.isEmpty {
+            EmptyStateView(icon: "bookmark", title: "No saved chapters",
+                           subtitle: "Bookmark a chapter to find it here again, for manga and novels.")
+                .frame(maxWidth: .infinity, minHeight: 280)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        } else {
+            ForEach(grouped) { book in
+                Section {
+                    ForEach(book.chapters) { chapter in
+                        savedChapterRow(chapter, in: book.entry)
+                    }
+                } header: {
+                    Text(book.entry.displayTitle)
+                }
+            }
+        }
+    }
+
+    private func savedChapterRow(_ chapter: Chapter, in entry: Entry) -> some View {
+        HStack(spacing: 12) {
+            AppNavigationLink {
+                EntryDetailView(entry: entry)
+            } label: {
+                EntryCoverView(url: entry.displayThumbnailURL, cornerRadius: 6)
+                    .frame(width: 44, height: 63)
+            }
+            .buttonStyle(AppPlainButtonStyle())
+            .frame(width: 44)
+            .accessibilityLabel("Open \(entry.displayTitle)")
+            Button {
+                Haptics.shared.impact(.light)
+                readerRouter.open(chapter)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(chapter.name).font(Typography.body)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                        if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                            Text(scanlator).font(Typography.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    AppIcon(systemName: "bookmark.fill", size: 15)
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(AppPlainButtonStyle())
+            .accessibilityHint("Opens the bookmarked chapter")
+        }
+        .listRowBackground(Color.clear)
+        .swipeActions(allowsFullSwipe: false) {
+            Button("Remove bookmark", role: .destructive) { remove(chapter) }
+        }
+    }
+
+    @ViewBuilder private var highlightRows: some View {
+        let grouped = books
+        if grouped.isEmpty {
+            EmptyStateView(icon: "highlighter", title: "No highlights",
+                           subtitle: "Select text in a novel to save a highlight at its original position.")
+                .frame(maxWidth: .infinity, minHeight: 280)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        } else {
+            ForEach(grouped) { book in
+                AppNavigationLink {
+                    BookmarkedBookView(sourceKey: book.sourceKey, entryURL: book.entryURL, fallbackTitle: book.title)
+                } label: {
+                    BookmarkBookRow(book: book)
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    private func remove(_ chapter: Chapter) {
+        chapter.bookmark = false
+        do {
+            try modelContext.save()
+        } catch {
+            chapter.bookmark = true
+            failure = error.localizedDescription
+        }
+    }
+
 }
 
 // MARK: - Grouping
@@ -176,7 +298,7 @@ private struct BookmarkedBookView: View {
         Group {
             if chapters.isEmpty {
                 ContentUnavailableView(
-                    "No bookmarks left",
+                    "No highlights left",
                     systemImage: "highlighter",
                     description: Text("Highlights you delete here are removed from the page too.")
                 )

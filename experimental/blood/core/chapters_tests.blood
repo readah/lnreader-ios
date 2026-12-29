@@ -49,3 +49,17 @@ test "resume last unread, next after latest read, first remaining, newest, and e
     assert resume_position(read.view_of(), .None) == .Some(1)
     assert resume_position([], .None) is .None
 }
+
+test "metadata-only direction matches full directory ordering without dropping raw rows" {
+    let output = 77u8
+    let prior = OrderRow { start: std.u64.MAX, length: std.u64.MAX, number: 4.0, uploaded: 0.0, has_upload: 0 }
+    let later = OrderRow { start: 0, length: 0, number: 3.0, uploaded: 0.0, has_upload: 0 }
+    assert abi_chapter_direction([prior, later], mut output) == 0 && output == 1
+    assert abi_chapter_direction([later, prior], mut output) == 0 && output == 0
+    let bad = OrderRow { start: 0, length: 0, number: 0.0, uploaded: 0.0, has_upload: 2 }
+    assert abi_chapter_direction([prior,bad], mut output) == 1 && output == 0
+    let a = OrderRow { start: 0, length: 0, number: -1.0, uploaded: 42.02, has_upload: 1 }
+    let b = OrderRow { start: 0, length: 0, number: -1.0, uploaded: 42.01, has_upload: 1 }
+    assert abi_chapter_direction([a,b], mut output) == 0 && output == 1
+    assert abi_chapter_direction([], mut output) == 0 && output == 0
+}

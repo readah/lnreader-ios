@@ -1,155 +1,135 @@
-// GlobalSearchView.swift
-// Search across every installed source concurrently.
-
 import SwiftUI
 
+/// Search the selected catalog kind, respecting hidden/retired sources. Native
+/// adapters own requests. The exact results sent to Blood are the same values
+/// used to open entry details; a failed source is never reported as no matches.
 struct GlobalSearchView: View {
-    @Environment(SourceManager.self) private var sourceManager
-    @State private var searchText = ""
-    @State private var results: [SourceSearchResult] = []
-    @State private var isSearching = false
-    @State private var submittedQuery: String?
-    @State private var searchRevision: UInt = 0
-    @State private var finishedSources: Set<String> = []
-    @Environment(\.noLiquidGlass) private var classic
-    private var pageSearch: AppPageSearch {
-        AppPageSearch(text: $searchText, prompt: "Search all sources", submit: submitSearch)
+    let kind: BrowseKind
+    @Environment(SourceManager.self) private var registry
+    @State private var draft = ""
+    @State private var query: String?
+    @State private var revision: UInt = 0
+    @State private var busy = false
+    @State private var reports: [String: Report] = [:]
+    @State private var handles = BloodCatalogHandles()
+    @State private var openEntry: SourceEntry?
+    @State private var showFailures = false
+
+    private struct Report: Sendable {
+        let source: String
+        let entries: [SourceEntry]
+        let failure: String?
     }
 
+    private var sources: [any CatalogSource] { registry.sources(of: kind.contentKind) }
+    private var scope: String { kind == .novels ? "novel" : "manga" }
     var body: some View {
-        List {
-            if classic { pageSearch.field }
-            ForEach(results) { result in
-                if !result.entries.isEmpty {
-                    SourceResultSection(result: result)
-                }
+        let eligible = sources
+        let failures = eligible.compactMap { source in
+            reports[source.key]?.failure.map { (name: source.name, message: $0) }
+        }
+        let items = eligible.flatMap { source in reports[source.key]?.entries ?? [] }
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let rows: [BloodUIRow] = eligible.flatMap { source in
+            (reports[source.key]?.entries ?? []).compactMap { entry in
+                guard seen.insert(entry.id).inserted else { return nil }
+                return BloodUIRow(id: handles.id(for: entry.id), title: entry.title,
+                                  subtitle: source.name, coverURL: entry.thumbnailURL)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        return VStack(spacing: 6) {
+            CatalogPageHeader(title: "Search \(kind.title)", showsBack: true) { EmptyView() }
+            CatalogSearchField(text: $draft, prompt: "Search \(scope) sources", submit: submit)
+            BloodRowsView(rows: rows, layout: .list,
+                          status: status(found: !rows.isEmpty, eligible: eligible.count, failed: failures.count),
+                          hasMore: false, onTap: { id in
+                guard let key = handles.key(for: id) else { return }
+                openEntry = byID[key]
+            })
+            if !failures.isEmpty {
+                HStack {
+                    Button("\(failures.count) \(failures.count == 1 ? "source" : "sources") unavailable") {
+                        showFailures = true
+                    }
+                    Spacer()
+                    Button("Retry failed") {
+                        reports = reports.filter { $0.value.failure == nil }
+                        busy = true
+                        revision &+= 1
+                    }
+                    .disabled(busy)
+                }
+                .padding(.horizontal)
+                .frame(minHeight: 44)
+            }
+        }
         .appBackdrop()
-        .overlay {
-            Group {
-                if results.isEmpty && !isSearching {
-                    ContentUnavailableView(
-                        "Global Search",
-                        systemImage: "magnifyingglass",
-                        description: Text("Search across all installed sources at once.")
-                    )
-                } else if isSearching && results.isEmpty {
-                    LoadingView(message: "Searching \(sourceManager.novelSources.count) sources...")
-                }
-            }
-            // Empty/loading messages are decorative, never a layer that
-            // intercepts taps on the classic field at the top of the List.
-            .allowsHitTesting(false)
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .appNavigationDestination(item: $openEntry) { entry in EntryDetailView(sourceEntry: entry) }
+        .alert("Unavailable sources", isPresented: $showFailures) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failures.map { "\($0.name): \($0.message)" }.joined(separator: "\n"))
         }
-        .appNavigationTitle("Global Search")
-        .appPageSearch(pageSearch)
-        .onChange(of: searchText) { _, text in
-            if text.isEmpty, submittedQuery != nil {
-                searchRevision &+= 1
-                submittedQuery = nil
-                finishedSources.removeAll()
-                results = []
-                isSearching = false
-            }
+        .onChange(of: draft) { _, value in
+            if value.isEmpty && query != nil { clear() }
         }
-        .task(id: searchRevision) {
-            guard isSearching, let query = submittedQuery, !Task.isCancelled else { return }
-            await performSearch(query: query, revision: searchRevision)
+        .task(id: revision) {
+            guard busy, let query, !Task.isCancelled else { return }
+            await perform(query: query, revision: revision)
         }
     }
 
-    // MARK: - Search
-
-    private func submitSearch() {
-        let query = searchText
-        guard !query.isEmpty else { return }
-        searchRevision &+= 1
-        submittedQuery = query
-        finishedSources.removeAll()
-        isSearching = true
-        results = []
+    private func status(found: Bool, eligible: Int, failed: Int) -> String? {
+        if query == nil { return "Search your visible \(scope) sources." }
+        if eligible == 0 { return "No visible \(scope) sources." }
+        if busy { return "Searching \(scope) sources…" }
+        if found { return nil }
+        if failed == eligible { return "No sources could be reached." }
+        return failed == 0 ? "No titles matched." : "No matches in the sources that responded."
     }
 
-    private func performSearch(query: String, revision: UInt) async {
-        // A push cancels the network task. On back, keep visible sections
-        // and ask only sources that never completed this submitted query.
-        let sources = sourceManager.novelSources.filter { !finishedSources.contains($0.key) }
+    private func submit() {
+        let term = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { clear(); return }
+        reports.removeAll()
+        query = term
+        busy = true
+        revision &+= 1
+    }
 
-        await withTaskGroup(of: SourceSearchResult.self) { group in
-            for source in sources {
-                group.addTask {
-                    do {
-                        let page = try await source.search(query: query, page: 1, filters: FilterState())
-                        return SourceSearchResult(
-                            sourceKey: source.key,
-                            sourceName: source.name,
-                            entries: page.entries
-                        )
-                    } catch {
-                        return SourceSearchResult(sourceKey: source.key, sourceName: source.name, entries: [])
-                    }
-                }
+    private func clear() {
+        revision &+= 1
+        query = nil
+        reports.removeAll()
+        busy = false
+    }
+
+    private func perform(query: String, revision expected: UInt) async {
+        // Cancel on push/new query. Returning from a title resumes only the
+        // missing results; Retry is explicit for completed failures.
+        let waiting = sources.filter { reports[$0.key] == nil }
+        await withTaskGroup(of: Report.self) { group in
+            var next = waiting.makeIterator()
+            for _ in 0..<min(3, waiting.count) {
+                if let source = next.next() { group.addTask { await Self.fetch(source, query: query) } }
             }
-
-            for await result in group {
-                guard !Task.isCancelled, revision == searchRevision else { group.cancelAll(); return }
-                guard finishedSources.insert(result.sourceKey).inserted else { continue }
-                if !result.entries.isEmpty { results.append(result) }
+            while let report = await group.next() {
+                guard !Task.isCancelled, revision == expected else { group.cancelAll(); return }
+                reports[report.source] = report
+                if let source = next.next() { group.addTask { await Self.fetch(source, query: query) } }
             }
         }
-
-        guard !Task.isCancelled, revision == searchRevision else { return }
-        results.sort { $0.entries.count > $1.entries.count }
-        isSearching = false
+        if !Task.isCancelled && revision == expected { busy = false }
     }
-}
 
-// MARK: - Result Models
-
-struct SourceSearchResult: Identifiable {
-    let id = UUID()
-    let sourceKey: String
-    let sourceName: String
-    let entries: [SourceEntry]
-}
-
-// MARK: - Result Section
-
-struct SourceResultSection: View {
-    @Namespace private var bookTransitions
-    let result: SourceSearchResult
-
-    var body: some View {
-        Section(result.sourceName) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(result.entries.prefix(10)) { entry in
-                        BrowseBookLink(entry: entry, namespace: bookTransitions) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                EntryCoverView(
-                                    url: entry.thumbnailURL,
-                                    aspectRatio: LayoutConstants.coverAspectRatio
-                                )
-                                .frame(width: 120)
-                                .bookCoverSource(artwork: entry.thumbnailURL, in: bookTransitions)
-
-                                Text(entry.title)
-                                    .font(Typography.small)
-                                    .lineLimit(2)
-                                    .frame(width: 120, alignment: .leading)
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                        .buttonStyle(AppPlainButtonStyle())
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
+    private nonisolated static func fetch(_ source: any CatalogSource, query: String) async -> Report {
+        do {
+            let page = try await source.search(query: query, page: 1, filters: FilterState())
+            return Report(source: source.key, entries: page.entries, failure: nil)
+        } catch {
+            return Report(source: source.key, entries: [], failure: error.localizedDescription)
         }
     }
 }

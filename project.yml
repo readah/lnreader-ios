@@ -6,8 +6,6 @@ options:
   xcodeVersion: "26.0"
 
 configs:
-  Debug: debug
-  Release: release
   Blood: debug
 
 packages:
@@ -41,6 +39,22 @@ targets:
       - path: experimental/blood/ui/product/apple
         includes: ["*.swift"]
       - path: experimental/blood/core/apple/ChapterOrdering.swift
+    preBuildScripts:
+      - name: Prepare Blood
+        shell: /bin/sh
+        script: |
+          if [ "$BLOOD_PREPARED" != YES ]; then "$SRCROOT/experimental/blood/app/prepare.sh"; fi
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - "$(BLOOD_APP_BUILD_DIR)/Info.plist"
+          - "$(BLOOD_APP_BUILD_DIR)/core/LNReaderBlood.h"
+          - "$(BLOOD_APP_BUILD_DIR)/core/module.modulemap"
+          - "$(BLOOD_APP_BUILD_DIR)/ui/BloodApp.h"
+          - "$(BLOOD_APP_BUILD_DIR)/ui/BloodProductSurface.h"
+          - "$(BLOOD_APP_BUILD_DIR)/ui/module.modulemap"
+          - "$(BLOOD_APP_BUILD_DIR)/libLNReaderBlood.a"
+          - "$(BLOOD_APP_BUILD_DIR)/libLNReaderBloodUI.a"
+          - "$(BLOOD_APP_BUILD_DIR)/libLNReaderBloodRenderer.a"
     dependencies:
       - package: SwiftSoup
         product: SwiftSoup
@@ -48,31 +62,20 @@ targets:
         product: Glur
       - package: Glur
         product: GlurBackdrop
-    # Team and bundle id come from Config/Signing.xcconfig, which includes the
-    # git-ignored Config/Local.xcconfig (copy Local.xcconfig.example).
+    # The development team comes from the ignored Config/Local.xcconfig.
+    # Blood.xcconfig owns the independent app identity.
     configFiles:
-      Debug: Config/Signing.xcconfig
-      Release: Config/Signing.xcconfig
       Blood: Config/Blood.xcconfig
     settings:
       base:
-        PRODUCT_NAME: LNReader
+        PRODUCT_NAME: LNReaderBloodPreview
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        INFOPLIST_FILE: Info.plist
+        INFOPLIST_FILE: "$(SRCROOT)/.build/blood-app/Info.plist"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "Apple Development"
         "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development"
         ENABLE_PREVIEWS: YES
-      configs:
-        Debug:
-          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
-        Blood:
-          PRODUCT_NAME: LNReaderBloodPreview
-          INFOPLIST_FILE: "$(SRCROOT)/.build/blood-app/Info.plist"
-          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
-        Release:
-          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

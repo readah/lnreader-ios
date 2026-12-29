@@ -1,6 +1,5 @@
-// Development-only device configuration. The regular Debug/Release configurations
-// never import these modules or link these archives. Borrow the developer's team,
-// not their production bundle identifier, name, entitlements or signing profile.
+// The sole configuration on the experimental branch. Borrow the developer's
+// team, not the regular app's bundle ID, name, entitlements or signing profile.
 #include "Signing.xcconfig"
 
 PRODUCT_NAME = LNReaderBloodPreview
@@ -9,10 +8,13 @@ DISPLAY_NAME = LNReader Blood
 PRODUCT_BUNDLE_IDENTIFIER = org.readah.lnreader.bloodpreview
 CODE_SIGN_ENTITLEMENTS =
 ENABLE_DEBUG_DYLIB = NO
+SUPPORTED_PLATFORMS = iphoneos
+SUPPORTS_MACCATALYST = NO
+BLOOD_PREPARED = NO
+ENABLE_USER_SCRIPT_SANDBOXING = NO
 
 BLOOD_APP_BUILD_DIR = $(SRCROOT)/.build/blood-app
 INFOPLIST_FILE = $(BLOOD_APP_BUILD_DIR)/Info.plist
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LNREADER_BLOOD
 SWIFT_INCLUDE_PATHS = $(inherited) "$(BLOOD_APP_BUILD_DIR)/core" "$(BLOOD_APP_BUILD_DIR)/ui"
 HEADER_SEARCH_PATHS = $(inherited) "$(BLOOD_APP_BUILD_DIR)/core" "$(BLOOD_APP_BUILD_DIR)/ui"
 LIBRARY_SEARCH_PATHS = $(inherited) "$(BLOOD_APP_BUILD_DIR)"

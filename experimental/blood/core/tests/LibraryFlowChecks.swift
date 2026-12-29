@@ -15,12 +15,24 @@ import Foundation
     }
 
     static func main() async throws {
+        checkGrid()
         try checkOrdering()
         checkFilters()
         checkSorting()
         checkResume()
         try await checkDirectory()
-        print("PASS: actual library filters, non-alphabetical orders, resume, source directory and contiguous feed")
+        print("PASS: adaptive grid, actual library filters, non-alphabetical orders, resume, source directory and contiguous feed")
+    }
+
+    private static func checkGrid() {
+        for width: CGFloat in [320, 375, 390, 430] {
+            precondition(LibraryGridColumns.resolved(count: 0, width: width) == 2)
+        }
+        precondition(LibraryGridColumns.resolved(count: 0, width: 744) == 4)
+        precondition(LibraryGridColumns.resolved(count: 0, width: 1024) == 5)
+        precondition(LibraryGridColumns.resolved(count: 0, width: 10_000) == 8)
+        precondition(LibraryGridColumns.resolved(count: 0, width: .nan) == 1)
+        precondition(LibraryGridColumns.resolved(count: 3, width: 320) == 3)
     }
 
     private static func checkOrdering() throws {
@@ -31,7 +43,12 @@ import Foundation
             SourceChapter(url: "é", name: "duplicate", chapterNumber: 1),
             SourceChapter(url: "e\u{301}", name: "original", chapterNumber: 1)
         ]
-        let result = try BloodLibraryPolicy.directory(rows)
+        // Direction-only import preserves all raw rows and their exact
+        // duplicates, including empty URLs, for the owning merge policy.
+        let oldest = SourceChapter.oldestFirst(rows)
+        precondition(oldest.map(\.name) == rows.reversed().map(\.name))
+        precondition(Array(oldest[0].url.utf8) == Array(rows[4].url.utf8) && oldest[2].url.isEmpty)
+        let result = try BloodChapterDirectory.directory(rows)
         precondition(result.map(\.name) == ["original", "variant", "variant"])
         precondition(Array(result[0].url.utf8) == Array(rows[4].url.utf8))
         precondition(result.map(\.url).suffix(2) == ["b?team=1", "b?team=2"])

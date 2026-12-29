@@ -27,6 +27,7 @@
 // because a novel with no numbers in its titles still has an order.
 
 import Foundation
+import LNReaderBlood
 
 /// Anything that carries its position in the source's chapter list.
 ///
@@ -90,11 +91,26 @@ enum ChapterOrder {
         lastOpenedPath: String?,
         isUnread: (T) -> Bool
     ) -> T? {
-        #if LNREADER_BLOOD
-        if let selected = BloodLibraryPolicy.resume(in: oldestFirst, lastPath: lastOpenedPath, isUnread: isUnread) {
-            return selected
+        guard !oldestFirst.isEmpty else { return nil }
+        var last: UInt64 = .max
+        var flags: [UInt8] = []
+        flags.reserveCapacity(oldestFirst.count)
+        for (i, item) in oldestFirst.enumerated() {
+            flags.append(isUnread(item) ? 1 : 0)
+            if last == .max, let lastOpenedPath, item.orderIdentity == lastOpenedPath {
+                last = UInt64(i)
+            }
         }
-        #endif
+        var selected: UInt64 = .max
+        let ok = BloodRuntime.withCore {
+            flags.withUnsafeBufferPointer { rows in
+                let status = lnr_blood_chapter_resume(rows.baseAddress, rows.count, last, &selected)
+                return blood_last_trap_code() == 0 && status == 0
+            }
+        }
+        if ok, selected < UInt64(oldestFirst.count) { return oldestFirst[Int(selected)] }
+
+        // A runtime fault must not make the Continue action silently disappear.
         if let lastOpenedPath,
            let lastOpened = oldestFirst.first(where: { $0.orderIdentity == lastOpenedPath }),
            isUnread(lastOpened) {

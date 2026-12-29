@@ -1,12 +1,12 @@
 // ContentView.swift
-// Root view with Liquid Glass tab bar navigation.
+// Root view with the Blood navigation bar.
 
 import SwiftData
 import SwiftUI
 import UIKit
 
-/// The root view containing the main tab navigation.
-/// Tab bar automatically adopts Liquid Glass when compiled with Xcode 26.
+/// The real app shell. Blood owns its bottom navigation surface; native stacks
+/// continue to host the existing reader, forms and service actions.
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.springUnblurMotion) private var springUnblurMotion
@@ -22,8 +22,6 @@ struct ContentView: View {
     @AppStorage(AppearanceTint.enabledKey) private var tintDetails = false
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     @State private var classicTabBarHidden = false
-    @State private var bottomSafeArea: CGFloat = 0
-    @State private var measuredBottomChromeHeight: CGFloat = 0
     @State private var updateReceipt: LibraryUpdateProgress.Receipt?
     @State private var keyboardVisible = false
     @State private var selectedTab: AppTab
@@ -180,112 +178,76 @@ struct ContentView: View {
         }
     }
 
-    /// The full app: five tabs with our custom icon-only tab bar. The tab-only
-    /// chrome lives here so it disappears with the tabs in Minimal Mode.
+    /// Reserve the actual navigation area in the parent layout. The old overlay
+    /// and transparent safe-area compensation could not shrink UIKit-hosted Blood
+    /// lists, which left the last card behind the floating bar.
     private var tabRoot: some View {
         let backupActive = BackupManager.shared.progress != nil
         let notice = updateNotice
-        let hasBottomChrome = !classicTabBarHidden || backupActive || notice != nil
-        let fallbackBarHeight = noLiquidGlass ? ChromeAppearance.classicTabBarHeight : ChromeAppearance.floatingTabBarHeight
-        let activeBarHeight = hasBottomChrome
-            ? (measuredBottomChromeHeight > 0 ? measuredBottomChromeHeight : fallbackBarHeight)
-            : 0
-        let tabBarInset: CGFloat = keyboardVisible ? 0 : activeBarHeight
 
-        return TabView(selection: Binding(get: { selectedTab }, set: selectTab)) {
-            Tab(value: .library) {
-                LibraryView(openedEntry: $openedEntry) {
-                    selectedTab = .browse
+        return VStack(spacing: 0) {
+            TabView(selection: Binding(get: { selectedTab }, set: selectTab)) {
+                Tab(value: .library) {
+                    LibraryView(openedEntry: $openedEntry) { selectedTab = .browse }
+                        .id(tabResets[.library, default: 0])
+                        .appBackdrop()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                } label: {
+                    Label(AppTab.library.title, systemImage: AppTab.library.icon)
                 }
-                .id(tabResets[.library, default: 0])
-                .appBackdrop()
-                .modifier(AppTabChrome(bottomInset: tabBarInset))
-            } label: {
-                AppTabLabel(title: AppTab.library.title, systemName: AppTab.library.icon)
-            }
 
-            Tab(value: .updates) {
-                UpdatesView()
-                    .appBackdrop()
-                    .modifier(AppTabChrome(bottomInset: tabBarInset))
-            } label: {
-                AppTabLabel(title: AppTab.updates.title, systemName: AppTab.updates.icon)
-            }
+                Tab(value: .updates) {
+                    UpdatesView()
+                        .appBackdrop()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                } label: {
+                    Label(AppTab.updates.title, systemImage: AppTab.updates.icon)
+                }
 
-            Tab(value: .history) {
-                HistoryView(resumeTrigger: historyResume)
-                    .appBackdrop()
-                    .modifier(AppTabChrome(bottomInset: tabBarInset))
-            } label: {
-                AppTabLabel(title: AppTab.history.title, systemName: AppTab.history.icon)
-            }
+                Tab(value: .history) {
+                    HistoryView(resumeTrigger: historyResume)
+                        .appBackdrop()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                } label: {
+                    Label(AppTab.history.title, systemImage: AppTab.history.icon)
+                }
 
-            Tab(value: .browse) {
-                BrowseView()
-                    .id(tabResets[.browse, default: 0])
-                .appBackdrop()
-                    .modifier(AppTabChrome(bottomInset: tabBarInset))
-            } label: {
-                AppTabLabel(title: AppTab.browse.title, systemName: AppTab.browse.icon)
-            }
+                Tab(value: .browse) {
+                    BrowseView()
+                        .id(tabResets[.browse, default: 0])
+                        .appBackdrop()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                } label: {
+                    Label(AppTab.browse.title, systemImage: AppTab.browse.icon)
+                }
 
-            Tab(value: .more) {
-                MoreView()
-                    .id(tabResets[.more, default: 0])
-                .appBackdrop()
-                    .modifier(AppTabChrome(bottomInset: tabBarInset))
-            } label: {
-                AppTabLabel(title: AppTab.more.title, systemName: AppTab.more.icon)
-            }
-        }
-        .tabBarMinimizeBehavior(.never)
-        // Lists and forms stay clear so each screen's `appBackdrop` reaches the
-        // edges instead of sitting around an opaque card.
-        .scrollContentBackground(.hidden)
-        // Measure one stack for both appearances. A receipt or a concurrent backup
-        // can be taller than a running notice; the pages reserve its actual height.
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { _, inset in
-            bottomSafeArea = inset
-        }
-        .overlay(alignment: .bottom) {
-            Group {
-                if classicTabBarHidden {
-                    if notice != nil || backupActive {
-                        BottomActivityPanel(notice: notice, backupActive: backupActive) {
-                            EmptyView()
-                        }
-                        .padding(.bottom, 8)
-                    }
-                } else if noLiquidGlass {
-                    BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .classic) {
-                        #if LNREADER_BLOOD
-                        BloodTabBar(selected: selectedTab, select: selectTab)
-                            .frame(height: ChromeAppearance.classicTabBarHeight)
-                        #else
-                        ClassicTabBar(selected: selectedTab, select: selectTab)
-                        #endif
-                    }
-                } else {
-                    BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .tabs) {
-                        #if LNREADER_BLOOD
-                        BloodTabBar(selected: selectedTab, select: selectTab)
-                            .frame(height: ChromeAppearance.floatingTabBarHeight)
-                        #else
-                        CustomTabBar(selection: $selectedTab, onReselect: selectTab)
-                            .padding(.horizontal, -ChromeAppearance.tabGlassInset)
-                            .padding(.bottom, -ChromeAppearance.tabGlassBottomInset)
-                        #endif
-                    }
-                    .padding(.horizontal, ChromeAppearance.bottomBarMargin + ChromeAppearance.tabGlassInset)
-                    .padding(.bottom, 4 + ChromeAppearance.tabGlassBottomInset - bottomSafeArea)
+                Tab(value: .more) {
+                    MoreView()
+                        .id(tabResets[.more, default: 0])
+                        .appBackdrop()
+                        .toolbarVisibility(.hidden, for: .tabBar)
+                } label: {
+                    Label(AppTab.more.title, systemImage: AppTab.more.icon)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _, height in
-                measuredBottomChromeHeight = height
+            .tabBarMinimizeBehavior(.never)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+
+            if !keyboardVisible && (!classicTabBarHidden || notice != nil || backupActive) {
+                BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .tabs) {
+                    if !classicTabBarHidden {
+                        BloodTabBar(selected: selectedTab, select: selectTab)
+                    }
+                }
+                .frame(maxWidth: 520)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
             }
-            .ignoresSafeArea(.keyboard, edges: .bottom)
-            .zIndex(100)
         }
+        .background(Color(uiColor: .systemBackground))
         .onPreferenceChange(ClassicTabBarHiddenKey.self) { classicTabBarHidden = $0 }
     }
 }
@@ -337,21 +299,6 @@ private struct SyncProgressToast: View {
             }
         }
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: syncManager.progress?.id)
-    }
-}
-
-// MARK: - Tab Definition
-
-extension AppTab {
-    var activeAssetName: String { "tab_\(rawValue)_active" }
-    var inactiveAssetName: String { "tab_\(rawValue)_inactive" }
-
-    var activeImage: UIImage? {
-        UIImage(named: activeAssetName)?.withRenderingMode(.alwaysOriginal)
-    }
-
-    var inactiveImage: UIImage? {
-        UIImage(named: inactiveAssetName)?.withRenderingMode(.alwaysTemplate)
     }
 }
 

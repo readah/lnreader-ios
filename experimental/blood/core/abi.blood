@@ -47,6 +47,20 @@ pub struct OrderRow {
     has_upload: u8
 }
 
+/// Only infer source direction. Offsets and lengths are ignored because
+/// direction must retain every raw row, not deduplicate or rewrite identities.
+@export("lnr_blood_chapter_direction")
+pub fn abi_chapter_direction(rows: [OrderRow], mut reversed: u8) -> u32 {
+    let direction = ChapterDirection {}
+    for row in rows {
+        if row.has_upload > 1 { return 1 }
+        let uploaded: Option<f64> = if row.has_upload == 1 { .Some(row.uploaded) } else { .None }
+        direction.observe(row.number, uploaded)
+    }
+    reversed = if direction.descending() { 1u8 } else { 0u8 }
+    0
+}
+
 /// Return original record indices rather than rewriting opaque provider strings. On status
 /// 3 only 'needed' is written; allocate that many indices and repeat. Invalid offsets,
 /// malformed UTF-8 or invalid tags return 1 without modifying either output.

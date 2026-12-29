@@ -17,6 +17,21 @@ adapter; do not also link the fixture UIKit adapter. The renderer's MIT notice i
 in `apple/LICENSE-Blood`. The product model never opens a database or accesses a source.
 
 Native headless checks: `blood --frozen test --offline product/` from this UI workspace.
+
+The device screenshot revealed that the previous 78-point invisible-glass-sized overlay
+could cover the last title in a UIKit-hosted catalog. The root now physically reserves the
+bottom panel as a layout sibling, not a transparent inset or overlay. The Blood tab row
+is 58 points (66 at accessibility sizes), with a small 42×27-point selected icon capsule
+and centered labels. Native VoiceOver recovery retains all routes and real rows.
+
+The grid uses a single measured row pitch for rendering and viewport realization.
+At a 393-point phone viewport, two clipped 2:3 covers occupy 179.5×269.25 points each,
+with 12-point side margins and 10-point gaps. Tall and wide decoded images fill the
+entire cover and crop centered; logos in list mode retain aspect fit. The fixed two-line
+title lane is removed entirely for cover-only projections. Grid options sit over the
+cover as independent 44-point targets. Regression tests measure the real Blood scene,
+including centered bitmap bounds, exact title/gap pitch, tab controls at narrow and large
+phone widths, and the fully reachable last row above the reserved navigation viewport.
 The `host_smoke.c` test links the actual common domain static archive and the actual
 prefixed UI shared library on Linux with their generated headers (the Linux desktop toolkit
 has platform linker flags and cannot be embedded in a static archive). This verifies

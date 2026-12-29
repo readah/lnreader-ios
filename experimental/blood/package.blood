@@ -9,6 +9,7 @@ Package {
         "lnr_blood_feed_resize"
         "lnr_blood_feed_next"
         "lnr_blood_normalize_chapters"
+        "lnr_blood_chapter_direction"
         "lnr_blood_inspect_snapshot_json"
         "lnr_blood_novel_progress"
         "lnr_blood_manga_progress"

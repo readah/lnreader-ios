@@ -232,29 +232,6 @@ struct BookHeroAnchor: View {
     }
 }
 
-struct BrowseBookLink<Label: View>: View {
-    @State private var tile = BookCoverTile()
-    let entry: SourceEntry
-    let namespace: Namespace.ID
-    @ViewBuilder let label: () -> Label
-    var body: some View {
-        AppNavigationLink {
-            // NavigationLink may construct its destination before the tile has
-            // painted. Resolve live visibility inside BookCoverZoom, not here.
-            EntryDetailView(sourceEntry: entry, coverFlight: entry.thumbnailURL.map {
-                BookCoverFlight(tile: tile, artwork: $0, namespace: namespace)
-            })
-        } label: {
-            label()
-                .environment(\.bookCoverTile, tile)
-                // Plain navigation links otherwise hit only painted SwiftUI content.
-                // The cover is decorative; the entire card is one activation target.
-                .contentShape(.interaction, Rectangle())
-        }
-        .accessibilityLabel(Text(entry.title))
-    }
-}
-
 /// The same native interactive spring as SwiftUI's zoom, with UIKit's public
 /// alignment rect aimed at the artwork instead of the centre of a whole page.
 /// A stack which doesn't vend a pushed controller keeps SwiftUI's native zoom.

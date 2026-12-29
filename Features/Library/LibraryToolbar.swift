@@ -15,6 +15,9 @@ struct LibraryToolbar: AppToolbarContent {
     var hasManga = true
     /// The candidate pass is running; stop a second tap stacking two pushes.
     var isPickingRandom = false
+    var canRefresh = false
+    var isUpdating = false
+    var onRefresh: () -> Void = {}
     var onShowOptions: () -> Void = {}
     var onImport: () -> Void
     var onOpenRandom: () -> Void
@@ -30,11 +33,23 @@ struct LibraryToolbar: AppToolbarContent {
             }
             .accessibilityLabel("Import EPUB or PDF")
 
-            Button(action: onOpenRandom) {
-                AppIcon(systemName: "dice", size: 17, relativeTo: .body)
+            if hasManga {
+                Button(action: onOpenRandom) {
+                    AppIcon(systemName: "dice", size: 17, relativeTo: .body)
+                }
+                .disabled(isPickingRandom)
+                .accessibilityLabel("Open random unread manga")
             }
-            .disabled(!hasManga || isPickingRandom)
-            .accessibilityLabel("Open random unread manga")
+
+            Button(action: onRefresh) {
+                if isUpdating {
+                    ProgressView().controlSize(.small)
+                } else {
+                    AppIcon(systemName: "arrow.clockwise", size: 17, relativeTo: .body)
+                }
+            }
+            .disabled(!canRefresh)
+            .accessibilityLabel(isUpdating ? "Refreshing library" : "Refresh library")
 
             Button(action: onShowOptions) {
                 // The accent is plain white in dark mode, so tinting the icon

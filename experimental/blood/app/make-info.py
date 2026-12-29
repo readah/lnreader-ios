@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive the isolated iOS app's metadata from the same target's authoritative Info.plist."""
+"""Validate the Blood app metadata and attach pinned toolchain license notices."""
 
 import argparse
 from pathlib import Path
@@ -10,24 +10,16 @@ BUNDLE = "org.readah.lnreader.bloodpreview"
 
 
 def variant(info):
-    # Fail if upstream's app-link or background-task contracts change, rather
-    # than stealing a production link or scheduling another app's identifier.
+    # Refuse an accidental regular app scheme/task identity or exported type.
     entry, = info["CFBundleURLTypes"]
-    if entry["CFBundleURLSchemes"] != ["lnreader"]:
-        raise ValueError("unexpected production URL schemes")
-    entry["CFBundleURLSchemes"] = ["lnreader-blood"]
-    entry["CFBundleURLName"] = BUNDLE + ".entry"
-    expected = ["com.lnreader.library.refresh", "com.lnreader.chapter.downloads",
+    if entry["CFBundleURLSchemes"] != ["lnreader-blood"] or entry["CFBundleURLName"] != BUNDLE + ".entry":
+        raise ValueError("expected isolated Blood URL scheme")
+    expected = [BUNDLE + ".library.refresh", BUNDLE + ".chapter.downloads",
                 "$(PRODUCT_BUNDLE_IDENTIFIER).continued.*"]
     if info["BGTaskSchedulerPermittedIdentifiers"] != expected:
-        raise ValueError("unexpected production background task identifiers")
-    info["BGTaskSchedulerPermittedIdentifiers"] = [
-        BUNDLE + ".library.refresh", BUNDLE + ".chapter.downloads", expected[-1]]
-    # File import should accept the established formats, not compete with the
-    # regular reader to own their type declarations on the same device.
-    if "UTExportedTypeDeclarations" in info:
-        info["UTImportedTypeDeclarations"] = (info.get("UTImportedTypeDeclarations", [])
-                                               + info.pop("UTExportedTypeDeclarations"))
+        raise ValueError("expected isolated Blood background task identifiers")
+    if "UTExportedTypeDeclarations" in info or "UTImportedTypeDeclarations" not in info:
+        raise ValueError("Blood must import the established backup types")
     return info
 
 

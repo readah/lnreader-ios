@@ -389,8 +389,7 @@ struct EntryDetailView: View {
                 // slot; keep the placeholder stable without a second spinner.
                 Text("Loading entry details…")
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
+                    .frame(maxWidth: .infinity, minHeight: 72)
             } else {
                 if localEntry != nil || details != nil {
                     EntryInfoSection(
@@ -431,7 +430,6 @@ struct EntryDetailView: View {
             author: displayAuthor,
             artist: localEntry?.displayArtist ?? details?.artist,
             cover: displayCover,
-            tappedCover: coverFlight,
             status: localEntry?.status ?? details?.status ?? .unknown,
             source: sourceName,
             hasStartedReading: hasStartedReading,
@@ -455,8 +453,7 @@ struct EntryDetailView: View {
                 onRequestFullDownload: fullDownload
             )
         }
-        .background { BookHeroAnchor() }
-        .padding(.bottom, 16)
+        .padding(.bottom, 12)
     }
 
     private func entryChapterList(window: (rows: [ChapterDisplay], offset: Int, end: Int, total: Int)) -> ChapterListView {

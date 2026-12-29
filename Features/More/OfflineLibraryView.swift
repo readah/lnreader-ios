@@ -399,15 +399,10 @@ private struct PerTitleUpdateRow: View {
 }
 
 extension UTType {
-    #if LNREADER_BLOOD
     // The separate app imports the original reader's document types. Keep the
     // same identifiers/extensions without competing to own them on the phone.
     static var lnreaderBackup: UTType { UTType(importedAs: "com.lnreader.backup", conformingTo: .data) }
     static var tachibkBackup: UTType { UTType(importedAs: "org.tachiyomi.tachibk", conformingTo: .data) }
-    #else
-    static var lnreaderBackup: UTType { UTType(exportedAs: "com.lnreader.backup", conformingTo: .data) }
-    static var tachibkBackup: UTType { UTType(exportedAs: "org.tachiyomi.tachibk", conformingTo: .data) }
-    #endif
 }
 struct LibraryBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.lnreaderBackup] }

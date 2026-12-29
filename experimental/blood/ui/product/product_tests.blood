@@ -45,7 +45,7 @@ test "actual grid cover and separate options target emit stable host row identit
     tap(mut m, mut scene, card.child("hit").child("cover"))
     assert m.take() == .Some(Action { kind: TAP, id: 1 })
     let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
-    tap(mut m, mut scene, card.child("options"))
+    tap(mut m, mut scene, card.child("tools").child("options"))
     assert m.take() == .Some(Action { kind: OPTIONS, id: 1 })
 }
 
@@ -86,4 +86,126 @@ test "real selected tab remains a named button and tapping it emits reselect int
     assert scene.a11y.speak(tab) == "Entry 1, button, selected"
     tap(mut m, mut scene, tab)
     assert m.take() == .Some(Action { kind: TAP, id: 1 })
+}
+
+fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.1 }
+fn bottom(r: ui.Rect) -> f32 { r.y + r.h }
+fn right(r: ui.Rect) -> f32 { r.x + r.w }
+
+test "phone grid crop fills both tall and wide covers, with deliberate margins and no thick frame" {
+    let m = Model {}
+    let p = projection(12, true)
+    p.columns = 2
+    p.options = false
+    for i in 0..p.rows.len() { p.rows[i].subtitle = "" }
+    assert m.replace(move p)
+    let scene = ui.Scene.open<Message>(256, 393.0, 540.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    assert m.artwork(1, 42, 300, 600) && m.artwork(2, 43, 400, 500)
+    scene.invalidate()
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let list = ui.key("root").child("rows")
+    let card1 = list.child("line-0").child("row-1").child("hit")
+    let card2 = list.child("line-0").child("row-2").child("hit")
+    let cover1 = scene.rect_of(card1.child("cover")) ?? ui.Rect.zero()
+    let cover2 = scene.rect_of(card2.child("cover")) ?? ui.Rect.zero()
+    let bitmap1 = scene.rect_of(card1.child("cover").child("bitmap")) ?? ui.Rect.zero()
+    let bitmap2 = scene.rect_of(card2.child("cover").child("bitmap")) ?? ui.Rect.zero()
+    assert near(cover1.x, 12.0) && near(393.0 - right(cover2), 12.0)
+    assert near(cover1.w, 179.5) && near(cover1.h, 269.25)
+    assert near(cover2.x - right(cover1), 10.0)
+    assert bitmap1.w >= cover1.w - 1.0 && bitmap1.h >= cover1.h - 1.0
+    assert bitmap2.w >= cover2.w - 1.0 && bitmap2.h >= cover2.h - 1.0
+    assert near(bitmap1.x + bitmap1.w/2.0, cover1.x + cover1.w/2.0)
+    assert near(bitmap1.y + bitmap1.h/2.0, cover1.y + cover1.h/2.0)
+    assert near(bitmap2.x + bitmap2.w/2.0, cover2.x + cover2.w/2.0)
+    assert near(bitmap2.y + bitmap2.h/2.0, cover2.y + cover2.h/2.0)
+    let title = scene.rect_of(card1.child("name")) ?? ui.Rect.zero()
+    let cover3 = scene.rect_of(list.child("line-1").child("row-3").child("hit").child("cover")) ?? ui.Rect.zero()
+    assert near(title.y - bottom(cover1), 4.0)
+    assert near(title.h, 34.0) && near(cover3.y - bottom(title), 10.0)
+}
+
+test "cover-only cards never reserve a title lane, including before art arrives" {
+    let m = Model {}
+    let p = projection(5, true)
+    p.columns = 2
+    for i in 0..p.rows.len() { p.rows[i].showsTitle = false }
+    assert m.replace(move p)
+    let scene = ui.Scene.open<Message>(256, 393.0, 540.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let list = ui.key("root").child("rows")
+    let hit1 = list.child("line-0").child("row-1").child("hit")
+    let hit3 = list.child("line-1").child("row-3").child("hit")
+    let cover1 = scene.rect_of(hit1.child("cover")) ?? ui.Rect.zero()
+    let cover3 = scene.rect_of(hit3.child("cover")) ?? ui.Rect.zero()
+    assert near(cover1.w, 179.5) && near(cover3.y - bottom(cover1), 10.0)
+    assert scene.rect_of(hit1.child("name")) is .None
+    assert scene.a11y.speak(hit1).contains("Entry 1")
+}
+
+test "compact five-tab bar centers icons and text and keeps a 44-point hit area" {
+    for width in [296.0f32, 369.0f32, 406.0f32] {
+        let m = Model {}
+        let p = projection(5, false, true)
+        p.rows[0].title = "Library"
+        p.rows[1].title = "Updates"
+        p.rows[2].title = "History"
+        p.rows[3].title = "Browse"
+        p.rows[4].title = "More"
+        let scale = if width == 296.0 { 2.4 } else { 1.0 }
+        p.scale = scale
+        let height = if scale > 1.0 { 66.0 } else { 58.0 }
+        assert m.replace(move p)
+        let scene = ui.Scene.open<Message>(128, width, height)
+        scene.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let root = ui.key("root")
+        for i in 1..6u64 {
+            let tab = root.child("tab-${i}")
+            let hit = scene.rect_of(tab) ?? ui.Rect.zero()
+            let indicator = scene.rect_of(tab.child("indicator")) ?? ui.Rect.zero()
+            let icon = scene.rect_of(tab.child("indicator").child("icon")) ?? ui.Rect.zero()
+            let text = scene.rect_of(tab.child("label")) ?? ui.Rect.zero()
+            assert hit.h >= 44.0 && hit.w >= 44.0
+            assert near(indicator.w, 42.0) && near(indicator.h, 27.0)
+            assert near(hit.x + hit.w/2.0, indicator.x + indicator.w/2.0)
+            assert near(indicator.x + indicator.w/2.0, icon.x + icon.w/2.0)
+            assert text.y >= bottom(icon) && bottom(text) <= bottom(hit) + 1.0
+            assert near((indicator.y + bottom(text))/2.0, hit.y + hit.h/2.0)
+        }
+    }
+}
+
+test "last title can fully scroll above the physically reserved navigation viewport" {
+    let m = Model {}
+    let p = projection(12, true)
+    p.columns = 2
+    p.hasMore = false
+    p.options = false
+    assert m.replace(move p)
+    let scene = ui.Scene.open<Message>(256, 393.0, 540.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let list = ui.key("root").child("rows")
+    let .Some(range) = scene.scroll_range_of(list) else { assert false; return }
+    let .Some(viewport) = scene.rect_of(list) else { assert false; return }
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_MOVE, viewport.x + 12.0, viewport.y + 12.0, 100), draw, on)
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_SCROLL, 0.0, -range.most, 110), draw, on)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    observe(mut m, mut scene)
+    let card = list.child("line-5").child("row-12").child("hit")
+    let title = scene.rect_of(card.child("name")) ?? ui.Rect.zero()
+    let detail = scene.rect_of(card.child("sub")) ?? ui.Rect.zero()
+    assert title.w > 100.0 && title.y >= viewport.y && bottom(detail) <= bottom(viewport) - 4.0
 }

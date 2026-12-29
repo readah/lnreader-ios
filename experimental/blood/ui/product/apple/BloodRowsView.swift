@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import SwiftUI
 import UIKit
 import LNReaderBloodUI
@@ -34,13 +33,19 @@ struct BloodRowsView: View {
     var onOptions: ((UInt64) -> Void)? = nil
     var onNearEnd: () -> Void = {}
     @State private var rendererFailed = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     var body: some View {
-        if rendererFailed {
+        // Native controls at accessibility text sizes and for VoiceOver keep
+        // names readable and focus reliable using the same live projections.
+        if rendererFailed || voiceOverEnabled || dynamicTypeSize.isAccessibilitySize {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    Text("Blood renderer unavailable. Showing native rows.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if rendererFailed {
+                        Text("Blood renderer unavailable. Showing native rows.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     ForEach(rows) { row in
                         HStack {
                             Button {
@@ -49,8 +54,10 @@ struct BloodRowsView: View {
                                 HStack {
                                     if let name = row.assetName {
                                         Image(name).resizable().scaledToFit().frame(width: 40, height: 56)
+                                            .accessibilityHidden(true)
                                     } else if row.coverURL != nil {
                                         EntryCoverView(url: row.coverURL).frame(width: 40, height: 56)
+                                            .accessibilityHidden(true)
                                     }
                                     VStack(alignment: .leading) {
                                         Text(row.title).font(.headline)
@@ -60,8 +67,12 @@ struct BloodRowsView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(row.title)
+                            .accessibilityValue(row.subtitle)
                             if row.supportsOptions, let onOptions {
-                                Button { onOptions(row.id) } label: { Image(systemName: "ellipsis") }
+                                Button { onOptions(row.id) } label: {
+                                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                }
                                     .accessibilityLabel("Options for \(row.title)")
                             }
                         }
@@ -86,32 +97,65 @@ struct BloodTabBar: View {
     let selected: AppTab
     let select: (AppTab) -> Void
     @State private var failed = false
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     private let tabs = AppTab.allCases
+    private var height: CGFloat { dynamicType.isAccessibilitySize ? 66 : 58 }
+
     var body: some View {
-        if failed {
-            HStack {
-                ForEach(tabs) { tab in
-                    Button {
-                        select(tab)
-                    } label: {
-                        Text(tab.title).frame(maxWidth: .infinity, minHeight: 44)
+        Group {
+            if failed || voiceOverEnabled || dynamicType.isAccessibilitySize {
+                // Native accessibility/failure recovery uses the same live route
+                // and a compact icon/label panel rather than the old overlay.
+                HStack(spacing: 2) {
+                    ForEach(tabs) { tab in
+                        Button {
+                            choose(tab)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: tab.icon)
+                                    .font(.system(size: 18, weight: .medium))
+                                    .frame(width: 42, height: 27)
+                                    .background(tab == selected ? Color.accentColor.opacity(0.16) : .clear, in: .capsule)
+                                Text(tab.title)
+                                    .font(.caption2.weight(tab == selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .foregroundStyle(tab == selected ? Color.primary : Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(tab.title)
+                        .accessibilityAddTraits(tab == selected ? .isSelected : [])
                     }
-                    .accessibilityAddTraits(tab == selected ? .isSelected : [])
                 }
+                .padding(4)
+                .background(Color(uiColor: .secondarySystemBackground))
+            } else {
+                BloodProductRepresentable(
+                    rows: tabs.enumerated().map { index, tab in
+                        BloodUIRow(id: UInt64(index + 1), title: tab.title, supportsOptions: false)
+                    }, layout: .list, status: "", hasMore: false, tabs: true,
+                    selected: UInt64((tabs.firstIndex(of: selected) ?? 0) + 1),
+                    onTap: { id in
+                        guard id > 0, id <= UInt64(tabs.count) else { return }
+                        choose(tabs[Int(id - 1)])
+                    }, onOptions: nil, onNearEnd: {}, onFailure: { failed = true }
+                )
             }
-        } else {
-            BloodProductRepresentable(
-                rows: tabs.enumerated().map { index, tab in
-                    BloodUIRow(id: UInt64(index + 1), title: tab.title, supportsOptions: false)
-                }, layout: .list, status: "", hasMore: false, tabs: true,
-                selected: UInt64((tabs.firstIndex(of: selected) ?? 0) + 1),
-                onTap: { id in
-                    guard id > 0, id <= UInt64(tabs.count) else { return }
-                    select(tabs[Int(id - 1)])
-                }, onOptions: nil, onNearEnd: {}, onFailure: { failed = true }
-            )
         }
+        .frame(height: height)
+        // UIKit's Metal layer still fills a rectangular drawable; clip at the
+        // SwiftUI boundary so no pixels escape the Blood panel's rounded shell.
+        .clipShape(.rect(cornerRadius: 20))
+    }
+
+    private func choose(_ tab: AppTab) {
+        Haptics.shared.selection()
+        select(tab)
     }
 }
 
@@ -284,4 +328,3 @@ private struct BloodProductRepresentable: UIViewRepresentable {
         }
     }
 }
-#endif

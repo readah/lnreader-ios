@@ -50,14 +50,24 @@ pub struct Model {
     actions: Vec<Action> = []
     offset: f32 = 0.0
     viewport: f32 = 800.0
+    /// One row pitch for the whole projection keeps scroll virtualization stable
+    /// while cover textures arrive; cover-only grids have no empty title lane.
+    gridTitles: bool = false
+    gridSubtitles: bool = false
 }
 
 pub fn Model.replace(mut m: Model, move p: Projection) -> bool {
     if p.columns == 0 || p.columns > 8 || p.rows.len() > 100000 || !std.f32.is_finite(p.scale)
         || p.scale < 0.8 || p.scale > 2.5 { return false }
     let keys: Set<u64> = []
+    let titles = false
+    let subtitles = false
     for row in p.rows {
         if row.id == 0 || row.title.is_empty() || !keys.insert(row.id) { return false }
+        if row.showsTitle {
+            titles = true
+            if !row.subtitle.is_empty() { subtitles = true }
+        }
     }
     if p.tabs && p.rows.len() != 5 { return false }
 
@@ -70,6 +80,8 @@ pub fn Model.replace(mut m: Model, move p: Projection) -> bool {
         }
     }
     m.keys = move keys
+    m.gridTitles = titles
+    m.gridSubtitles = subtitles
     m.projection = move p
     m.requestedNext = false
     true

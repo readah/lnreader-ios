@@ -14,12 +14,12 @@ trap 'rm -rf -- "$work"' EXIT
     --emit-header "$work/LNReaderBlood.h" -o "$work/libLNReaderBlood.a")
 printf 'module LNReaderBlood { header "LNReaderBlood.h" export * }\n' > "$work/module.modulemap"
 cd "$repo"
-"$swift" -parse-as-library -swift-version 5 -D LNREADER_BLOOD -I "$work" \
+"$swift" -parse-as-library -swift-version 5 -I "$work" \
     Models/Schema/ContentKind.swift Models/Schema/EntryStatus.swift \
-    Models/Enums/LibraryFilter.swift Models/Enums/SortOrder.swift Models/Enums/LibrarySort.swift \
+    Models/Enums/LibraryFilter.swift Models/Enums/SortOrder.swift Models/Enums/LibrarySort.swift Features/Library/LibraryGridColumns.swift \
     Services/Sources/SourceModels.swift Services/Sources/SourceFilters.swift Services/Sources/CatalogSource.swift \
     Services/ChapterOrder.swift experimental/blood/core/apple/ChapterOrdering.swift \
-    "${BLOOD_RUNTIME:-experimental/blood/app/Host/BloodRuntime.swift}" experimental/blood/app/Library/BloodLibraryPolicy.swift \
+    "${BLOOD_RUNTIME:-experimental/blood/app/Host/BloodRuntime.swift}" experimental/blood/app/Library/BloodLibraryPolicy.swift experimental/blood/app/Library/BloodChapterDirectory.swift \
     experimental/blood/core/tests/support/LibraryFlowHost.swift experimental/blood/core/tests/LibraryFlowChecks.swift \
     "$work/libLNReaderBlood.a" -o "$work/flow-check"
 "$work/flow-check"

@@ -6,10 +6,6 @@ private enum OnboardingPalette {
     static let ink = Color.white
 }
 
-enum OnboardingStorage {
-    static let completionKey = "onboarding.glassIntroCompleted"
-}
-
 enum OnboardingEntryPoint {
     case intro
     case signIn
@@ -22,8 +18,7 @@ struct OnboardingHost<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(SyncManager.self) private var syncManager
     @State private var sessionChecked = false
-    @State private var opening = false
-    @State private var revealed = false
+    @State private var exitPhase: OnboardingPresentation.ExitPhase = .idle
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -31,30 +26,28 @@ struct OnboardingHost<Content: View>: View {
     }
 
     var body: some View {
+        let presentation = OnboardingPresentation(completed: completed, exit: exitPhase)
         ZStack {
-            if completed || opening {
+            if presentation.mountsApp {
                 content
-                    .blur(radius: completed || revealed ? 0 : 8)
-                    .opacity(completed || revealed ? 1 : 0)
-                    .allowsHitTesting(completed)
-                    .accessibilityHidden(!completed)
+                    .blur(radius: presentation.appVisible ? 0 : 8)
+                    .opacity(presentation.appVisible ? 1 : 0)
+                    .allowsHitTesting(presentation.appInteractive)
+                    .accessibilityHidden(!presentation.appInteractive)
             }
-            if !completed {
+            if presentation.mountsIntro {
                 LiquidGlassOnboardingView(onComplete: finish, isRestoringSession: !sessionChecked)
-                    .blur(radius: revealed ? 5 : 0)
-                    .opacity(revealed ? 0 : 1)
-                    .allowsHitTesting(!opening)
-                    .accessibilityHidden(opening)
+                    .blur(radius: presentation.introVisible ? 0 : 5)
+                    .opacity(presentation.introVisible ? 1 : 0)
+                    .allowsHitTesting(presentation.introInteractive)
+                    .accessibilityHidden(!presentation.introInteractive)
             }
         }
         .background(.black)
         .onChange(of: completed) { _, isComplete in
-            // Restarting the intro clears the flag while this host is still
-            // mounted. Put the exit animation back at its start, or the
-            // overlay returns fully transparent and swallows every touch.
-            guard !isComplete else { return }
-            opening = false
-            revealed = false
+            // Restart from Settings can replay the intro while this host stays
+            // mounted. No faded-out overlay may survive that reset.
+            if !isComplete { exitPhase = .idle }
         }
         .task(id: completed) {
             guard !completed else { return }
@@ -63,26 +56,31 @@ struct OnboardingHost<Content: View>: View {
             guard !Task.isCancelled else { return }
             sessionChecked = true
         }
-        .task(id: opening) {
-            guard opening else { return }
-            // Give the inserted app a layout pass at its initial blur/opacity.
-            do { try await Task.sleep(for: .milliseconds(30)) }
-            catch { return }
-            withAnimation(AppMotion.onboardingExit(reduceMotion: reduceMotion)) {
-                revealed = true
+        .task(id: exitPhase.isAnimating) {
+            guard completed, exitPhase.isAnimating else { return }
+            // Give the inserted app one layout pass. Completion has already
+            // been persisted; these delays only govern the visual hand-off.
+            if exitPhase == .mounting {
+                do { try await Task.sleep(for: .milliseconds(30)) }
+                catch { return }
+                guard !Task.isCancelled, completed, exitPhase == .mounting else { return }
+                withAnimation(AppMotion.onboardingExit(reduceMotion: reduceMotion)) {
+                    exitPhase = .revealing
+                }
             }
             do { try await Task.sleep(for: .milliseconds(500)) }
             catch { return }
-            completed = true
-            opening = false
+            guard !Task.isCancelled, completed, exitPhase == .revealing else { return }
+            exitPhase = .idle
         }
     }
 
-
     private func finish() {
-        guard !opening else { return }
-        if reduceMotion { completed = true }
-        else { opening = true }
+        guard !completed, !exitPhase.isAnimating else { return }
+        if !reduceMotion { exitPhase = .mounting }
+        // Persist the user's choice before the animation or a session request
+        // can be cancelled by leaving the app.
+        completed = true
     }
 }
 
@@ -301,18 +299,25 @@ struct LiquidGlassOnboardingView: View {
                         .contentShape(.rect)
                 }
                 .accessibilityLabel("Back")
+                .disabled(setup.isSubmitting || syncManager.isWorking)
             }
             Spacer()
-            Button(entryPoint == .signIn ? "Close" : (showingSetup ? "Not now" : "Skip")) {
-                if showingSetup { onComplete() }
-                else { revealSetup() }
+            // Intro Skip and Not now both enter the local reader. They never
+            // start the optional account setup. Settings uses the same control
+            // to close its separate sign-in presentation.
+            Button(action: onComplete) {
+                Text(entryPoint == .signIn ? "Close" : (showingSetup ? "Not now" : "Skip"))
+                    .font(Typography.caption)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .font(Typography.caption)
-            .frame(minHeight: 44)
+            .accessibilityIdentifier(entryPoint == .signIn ? "onboarding.close" : "onboarding.skip")
+            // Do not block local entry because session restoration is slow.
+            // Only an explicit credentials submission needs to finish first.
+            .disabled(setup.isSubmitting)
         }
         .buttonStyle(AppPlainButtonStyle())
         .padding(.horizontal, 20)
-        .disabled(setup.isSubmitting || syncManager.isWorking)
     }
 
     private var continueButton: some View {

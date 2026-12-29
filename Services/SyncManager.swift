@@ -16,11 +16,6 @@ private struct SyncEnvelope: Decodable {
     let data: RemoteSyncData?
 }
 
-private struct PushResult: Decodable {
-    let ok: Bool
-    let updatedAt: String
-}
-
 struct SyncProgress {
     let id = UUID()
     let title: String
@@ -136,11 +131,7 @@ final class SyncManager {
     }
 
     func requestPasswordReset(email: String) async {
-        #if LNREADER_BLOOD
         let redirect = "\(EntryLink.scheme)://reset-password"
-        #else
-        let redirect = "lnreader://reset-password"
-        #endif
         await run("Password reset email requested") {
             try await requestRaw(path: "/api/auth/request-password-reset", method: "POST", bodyData: try jsonData([
                 "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "redirectTo": redirect,
@@ -156,73 +147,13 @@ final class SyncManager {
         }
     }
 
-    #if LNREADER_BLOOD
-    static let uploadUnavailable = "Cloud upload is unavailable in LNReader Blood because the server cannot protect a newer cloud copy from being overwritten. You can still download your library or export a local backup."
-    #endif
-
-    func push(profile: UserProfile, sources: [any CatalogSource], context: ModelContext) async {
-        #if LNREADER_BLOOD
-        // The v2 backend's PUT is unconditional. A check before it cannot prevent
-        // a concurrent production-device edit. Refuse before staging *any* blob.
-        guard !isWorking else { return }
-        lastMessage = nil
-        lastError = Self.uploadUnavailable
-        #else
-        await run("Uploaded library, books and bookmarks", title: "Syncing up") {
-            try context.save()
-            struct Meta: Decodable { let syncVersion: Int? }
-            let meta: Meta = try await request(path: "/api/sync/meta", method: "GET")
-            guard meta.syncVersion == 2 else { throw SyncError.requestFailed("Update the backend before syncing books and bookmarks.") }
-            let container = context.container
-            let profileInfo = SyncProfilePayload(username: currentUser?.username, email: currentUser?.email, name: profile.name, image: nil)
-            let avatar = profile.avatarData
-            let sourcePayloads = sources.map { SyncSourcePayload(source: $0) }
-            setProgress("Preparing books and reading state", fraction: 0.02)
-            let payload = try await Task.detached(priority: .userInitiated) {
-                let background = ModelContext(container)
-                var info = profileInfo
-                info.image = avatar?.base64EncodedString()
-                let entries = try background.fetch(FetchDescriptor<Entry>(predicate: #Predicate { $0.inLibrary }))
-                let library = entries.map { SyncNovelPayload(entry: $0) }
-                var payload = SyncPayload(profile: info, library: library, sources: sourcePayloads, clientUpdatedAt: nil)
-                payload.highlights = try background.fetch(FetchDescriptor<Highlight>()).map(SyncHighlightPayload.init)
-                let includeLocalBooks = UserDefaults.standard.bool(forKey: "backup.includeLocalBooks")
-                payload.localFiles = try SyncFiles.snapshot(library, includeLocalBooks: includeLocalBooks)
-                return payload
-            }.value
-
-            let total = max(1, payload.localFiles.reduce(0) { $0 + $1.size })
-            var completed = 0
-            for file in payload.localFiles {
-                for index in file.chunks.indices {
-                    let bytes = try await Task.detached { try SyncFiles.chunk(file, index: index) }.value
-                    let start = Double(completed) / Double(total)
-                    let share = Double(bytes.count) / Double(total)
-                    let detail = "Uploading books · \(ByteCountFormatter.string(fromByteCount: Int64(completed), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file))"
-                    setProgress(detail, fraction: 0.1 + 0.75 * start)
-                    try await requestRaw(path: "/api/sync/blobs/\(file.chunks[index])", method: "PUT", bodyData: bytes,
-                        contentType: "application/octet-stream", transfer: transferProgress(detail, start: 0.1 + 0.75 * start, span: 0.75 * share))
-                    completed += bytes.count
-                }
-            }
-            setProgress("Uploading reading state and bookmarks", fraction: 0.85)
-            let body = try await Task.detached { try JSONEncoder().encode(payload) }.value
-            let response = try await requestRaw(path: "/api/sync", method: "PUT", bodyData: body,
-                transfer: transferProgress("Saving library to backend", start: 0.85, span: 0.13))
-            let result = try JSONDecoder().decode(PushResult.self, from: response)
-            guard result.ok, let date = SyncWire.date(from: result.updatedAt) else { throw SyncError.requestFailed("The backend did not confirm the upload.") }
-            lastSyncedAt = date
-        }
-        #endif
-    }
-
     func restore(into context: ModelContext) async {
         await run("Downloaded library, books and bookmarks", title: "Syncing download") {
             try context.save()
             let response = try await requestRaw(path: "/api/sync", method: "GET", bodyData: nil,
                 transfer: transferProgress("Downloading library", start: 0, span: 0.1))
             let envelope = try await Task.detached { try JSONDecoder().decode(SyncEnvelope.self, from: response) }.value
-            guard let data = envelope.data else { throw SyncError.requestFailed("There is no cloud copy yet. Use Sync up on the device with your books first.") }
+            guard let data = envelope.data else { throw SyncError.requestFailed("There is no cloud copy yet. Upload your library from the original reader, or import a local backup.") }
             let files = data.localFiles ?? []
             try await Task.detached {
                 try SyncApplier.validate(data)
@@ -323,7 +254,7 @@ final class SyncManager {
     }
 
     @discardableResult
-    private func requestRaw(path: String, method: String, bodyData: Data?, contentType: String = "application/json",
+    private func requestRaw(path: String, method: String, bodyData: Data?,
                             transfer: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
         var request = URLRequest(url: baseURL.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
         request.httpMethod = method
@@ -339,8 +270,10 @@ final class SyncManager {
         let response: URLResponse
         let delegate = transfer.map { SyncTransferDelegate(report: $0) }
         if let bodyData {
-            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            (data, response) = try await URLSession.shared.upload(for: request, from: bodyData, delegate: delegate)
+            // Only authentication POST bodies remain; there is no app snapshot upload.
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = bodyData
+            (data, response) = try await URLSession.shared.data(for: request)
         } else if let delegate {
             let result = try await URLSession.shared.download(for: request, delegate: delegate)
             response = result.1
@@ -375,27 +308,10 @@ private final class SyncTransferDelegate: NSObject, URLSessionDownloadDelegate, 
     let report: @Sendable (Double) -> Void
     init(report: @escaping @Sendable (Double) -> Void) { self.report = report }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
-                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        if totalBytesExpectedToSend > 0 { report(Double(totalBytesSent) / Double(totalBytesExpectedToSend)) }
-    }
-
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         if totalBytesExpectedToWrite > 0 { report(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
-}
-
-extension SyncSourcePayload {
-    init(source: any CatalogSource) {
-        id = SourceKey.identifier(from: source.key)
-        name = source.name
-        site = ""
-        lang = source.lang
-        version = "native"
-        url = ""
-        iconUrl = source.iconURL ?? ""
-    }
 }

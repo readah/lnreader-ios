@@ -27,13 +27,16 @@ brackets); `docs/V2_PROGRESS.md` has status.
 
 - `./scripts/typecheck.sh` typechecks the app (`-D DEBUG`); `./scripts/check.sh all` runs the
   headless checks (`./scripts/check.sh` lists them), which compile programs from `tests/` against
-  the app files they touch. No Simulator, XCTest or SwiftPM target.
+  the app files they touch and the real native Blood archive. The local Blood-only bridge suites
+  in `experimental/blood` run without Apple frameworks. No Simulator, XCTest or SwiftPM target.
 - **New `.swift` files go into the target in `LNReader.xcodeproj` by hand** — files are listed
   individually and a missing one fails silently. XcodeGen is not installed. Never touch non-Swift
   references: losing one does not fail the build. Check with
   `plutil -lint LNReader.xcodeproj/project.pbxproj`.
 - `xcodebuild` needs the sandbox bypassed and the foreground (SPM resolution fails inside it).
-- Device builds: `./scripts/build-ipa.sh [release]`; keep `ENABLE_DEBUG_DYLIB=NO`.
+- This branch builds only the isolated Blood application; do not restore a parallel Swift-only target.
+  Use `./scripts/install-blood.sh fast` for a real paired device or `--ipa` for the unsigned app.
+  Keep `ENABLE_DEBUG_DYLIB=NO`; never publish it to the ordinary LNReader feed.
 - **The type checker gives up before it gives an error.** Split big bodies (`ReaderView`,
   `LibraryView`) into computed properties instead of adding another modifier.
 

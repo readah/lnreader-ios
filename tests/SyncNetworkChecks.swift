@@ -12,7 +12,7 @@ struct SyncNetworkChecks {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("sync-network-\(UUID().uuidString)")
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let schema = Schema(versionedSchema: SchemaV3.self)
+        let schema = Schema(versionedSchema: SchemaV4.self)
         let uploadStore = try ModelContainer(for: schema, configurations: ModelConfiguration("upload", schema: schema, url: root.appendingPathComponent("upload.store")))
         let downloadStore = try ModelContainer(for: schema, configurations: ModelConfiguration("download", schema: schema, url: root.appendingPathComponent("download.store")))
         let uploadContext = uploadStore.mainContext
@@ -71,9 +71,20 @@ struct SyncNetworkChecks {
         precondition(sync.currentUser != nil, sync.lastError ?? "sign-in failed")
         await sync.restore(into: downloadContext)
         precondition(sync.lastError?.contains("no cloud copy") == true, "empty cloud must not report successful restore")
-        await sync.push(profile: profile, sources: [], context: uploadContext)
-        precondition(sync.lastError == nil, sync.lastError ?? "upload failed")
-        precondition(sync.hasSynced && sync.progress?.fraction == 1 && sync.progress?.isFinished == true)
+        try uploadContext.save()
+        var fixture = SyncPayload(profile: SyncProfilePayload(username: sync.currentUser?.username, email: sync.currentUser?.email,
+                                                              name: profile.name, image: nil),
+                                  library: [local, source].map(SyncNovelPayload.init(entry:)), sources: [], clientUpdatedAt: nil)
+        fixture.highlights = [SyncHighlightPayload(highlight)]
+        fixture.localFiles = try SyncFiles.snapshot(fixture.library)
+        for file in fixture.localFiles {
+            for index in file.chunks.indices {
+                try await seed(url: url, path: "api/sync/blobs/\(file.chunks[index])",
+                               data: SyncFiles.chunk(file, index: index), contentType: "application/octet-stream")
+            }
+        }
+        try await seed(url: url, path: "api/sync", data: JSONEncoder().encode(fixture), contentType: "application/json")
+        precondition(!sync.hasSynced, "fixture injection is not an app sync event")
         try fm.moveItem(at: localDirectory, to: root.appendingPathComponent("original-book"))
         try fm.moveItem(at: coverURL, to: root.appendingPathComponent("original-cover"))
         await sync.loadSession()
@@ -111,25 +122,45 @@ struct SyncNetworkChecks {
         let reloaded = try downloadContext.fetch(FetchDescriptor<Chapter>()).first { $0.url == second.url }!
         precondition(reloaded.progress == 54.625 && reloaded.paragraphIndex == 97 && reloaded.bookmark)
 
+        precondition(sync.hasSynced && sync.progress?.fraction == 1 && sync.progress?.isFinished == true)
+        // Even after a user edits their local reading progress, a GET restore from
+        // the pre-seeded snapshot is authoritative and does not mutate the server.
         reloaded.progress = 12.25
         reloaded.paragraphIndex = 8
         reloaded.bookmark = false
-        for saved in try downloadContext.fetch(FetchDescriptor<Highlight>()) { downloadContext.delete(saved) }
-        let downloadedProfile = try downloadContext.fetch(FetchDescriptor<UserProfile>()).first!
-        await sync.push(profile: downloadedProfile, sources: [], context: downloadContext)
-        precondition(sync.lastError == nil, sync.lastError ?? "second upload failed")
+        try downloadContext.save()
         await sync.restore(into: uploadContext)
         precondition(sync.lastError == nil, sync.lastError ?? "second device download failed")
         let roundTripContext = sync.restoredContext!
         let roundTrip = try roundTripContext.fetch(FetchDescriptor<Chapter>()).first { $0.url == second.url }!
-        precondition(roundTrip.progress == 12.25 && roundTrip.paragraphIndex == 8 && !roundTrip.bookmark)
-        let deletedHighlights = try roundTripContext.fetch(FetchDescriptor<Highlight>())
-        precondition(deletedHighlights.isEmpty, "removed bookmarks must not be resurrected")
+        precondition(roundTrip.progress == 54.625 && roundTrip.paragraphIndex == 97 && roundTrip.bookmark)
+        let retainedHighlights = try roundTripContext.fetch(FetchDescriptor<Highlight>())
+        precondition(retainedHighlights.count == 1 && retainedHighlights[0].id == highlight.id)
 
         await sync.signOut()
         precondition(sync.currentUser == nil)
-        await sync.push(profile: profile, sources: [], context: uploadContext)
+        await sync.restore(into: downloadContext)
         precondition(sync.lastError != nil && sync.progress?.failed == true && !sync.isWorking)
-        print("PASS: real backend + Swift client — login, unsaved-state upload, chunked EPUB/cover restore, exact progress/history/highlights, repeat restore, no automatic sync, expired session")
+        print("PASS: localhost-seeded backend + restore-only app — login, chunked EPUB/cover restore, exact progress/history/highlights, repeat restore without cloud mutation, signed-out rejection")
+    }
+
+    private static func seed(url: URL, path: String, data: Data, contentType: String) async throws {
+        precondition(url.scheme == "http" && url.host == "127.0.0.1")
+        var request = URLRequest(url: url.appendingPathComponent(path))
+        request.httpMethod = "PUT"
+        request.httpBody = data
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        request.setValue("http://127.0.0.1" + (url.port.map { ":\($0)" } ?? ""), forHTTPHeaderField: "Origin")
+        let (_, response) = try await URLSession.shared.data(for: request, delegate: NoRedirects())
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

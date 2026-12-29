@@ -25,18 +25,6 @@ struct LibraryBadgePrefs: DynamicProperty {
     }
 }
 
-/// What a cell loads its counts for: the entry, what it shows, and how many
-/// times the counts have been invalidated since.
-///
-/// The revision is what makes a badge follow a chapter read. Without it the
-/// task id never changed, so a cell that stayed on screen kept the count it
-/// loaded when it appeared.
-struct LibraryCountsTaskID: Hashable {
-    let id: PersistentIdentifier
-    let extras: Int
-    let revision: Int
-}
-
 /// A compact capsule: an optional symbol, then text.
 struct TextBadge: View {
     let text: String

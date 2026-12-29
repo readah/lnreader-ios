@@ -79,24 +79,6 @@ struct SyncHighlightPayload: Codable {
     var bookTitle: String
     var bookCoverURL: String?
 
-    init(_ highlight: Highlight) {
-        id = highlight.id
-        text = highlight.text
-        color = highlight.color
-        createdAt = highlight.createdAt
-        sourceKey = highlight.sourceKey
-        entryURL = highlight.entryURL
-        chapterURL = highlight.chapterURL
-        chapterName = highlight.chapterName
-        chapterNumber = highlight.chapterNumber
-        sourceOrder = highlight.sourceOrder
-        paragraphIndex = highlight.paragraphIndex
-        startOffset = highlight.startOffset
-        endOffset = highlight.endOffset
-        bookTitle = highlight.bookTitle
-        bookCoverURL = highlight.bookCoverURL
-    }
-
     func makeModel() -> Highlight {
         let highlight = Highlight(text: text, color: color, sourceKey: sourceKey, entryURL: entryURL,
             chapterURL: chapterURL, chapterName: chapterName, chapterNumber: chapterNumber,
@@ -106,16 +88,6 @@ struct SyncHighlightPayload: Codable {
         highlight.createdAt = createdAt
         return highlight
     }
-}
-
-struct SyncPayload: Codable {
-    var profile: SyncProfilePayload
-    var library: [SyncNovelPayload]
-    var sources: [SyncSourcePayload]
-    var clientUpdatedAt: String?
-    var overwrite = true
-    var localFiles: [SyncFilePayload] = []
-    var highlights: [SyncHighlightPayload] = []
 }
 
 struct RemoteSyncData: Decodable {
@@ -129,12 +101,6 @@ struct RemoteSyncData: Decodable {
 }
 
 enum SyncWire {
-    static func string(from date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
-    }
-
     static func date(from value: String?) -> Date? {
         guard let value else { return nil }
         let formatter = ISO8601DateFormatter()
@@ -303,47 +269,5 @@ enum SyncApplier {
             for highlight in highlights { context.insert(highlight.makeModel()) }
         }
         try context.save()
-    }
-}
-
-extension SyncNovelPayload {
-    init(entry: Entry) {
-        path = entry.url
-        pluginId = SourceKey.identifier(from: entry.sourceKey)
-        name = entry.title
-        cover = entry.displayThumbnailURL ?? entry.thumbnailURL
-        summary = entry.summary
-        author = entry.author
-        artist = entry.artist
-        status = entry.status.legacyRawValue
-        genres = entry.genres.isEmpty ? nil : entry.genres.joined(separator: ", ")
-        inLibrary = entry.inLibrary
-        totalPages = 0
-        chapters = ChapterOrder.oldestFirst(entry.visibleChapters).map { SyncChapterPayload(chapter: $0) }
-        sourceKey = entry.sourceKey
-        kind = entry.kind
-        lastReadAt = entry.lastReadAt.map(SyncWire.string(from:))
-        lastUpdate = entry.lastUpdate.map(SyncWire.string(from:))
-    }
-}
-
-extension SyncChapterPayload {
-    init(chapter: Chapter) {
-        path = chapter.url
-        name = chapter.name
-        releaseTime = chapter.dateUpload.map(SyncWire.string(from:))
-        bookmark = chapter.bookmark
-        unread = !chapter.read
-        isDownloaded = false
-        chapterNumber = chapter.chapterNumber >= 0 ? chapter.chapterNumber : nil
-        page = String(chapter.lastPageRead)
-        position = chapter.sourceOrder
-        progress = chapter.progress
-        lastReadParagraphIndex = chapter.paragraphIndex
-        lastPageRead = chapter.lastPageRead
-        pagesLeft = chapter.pagesLeft
-        lastRead = (chapter.history?.lastRead).map(SyncWire.string(from:))
-        timeRead = chapter.history?.timeRead
-        scanlator = chapter.scanlator
     }
 }

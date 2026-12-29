@@ -37,3 +37,6 @@ Config/Local.xcconfig
 # test backup files
 *.lnbk
 *.tachibk
+
+# Python test artifacts
+__pycache__/

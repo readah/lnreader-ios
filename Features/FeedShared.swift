@@ -9,41 +9,13 @@ import SwiftData
 /// book, Updates keeps each chapter. Undated items trail under "Unknown".
 enum DaySections {
     static func history(_ items: [History]) -> [(key: String, items: [HistoryRun])] {
-        #if LNREADER_BLOOD
-        if let sections = BloodReadingFeed.history(items) { return sections }
-        #endif
-        return of(items, date: { $0.lastRead }, rows: HistoryRun.runs(of:))
+        // If the layout runtime rejects a row, don't hide the reading history.
+        // A flat list retains every action and avoids a second grouping engine.
+        BloodReadingFeed.history(items) ?? [("History", items.map { HistoryRun(items: [$0]) })]
     }
 
     static func updates(_ items: [Chapter]) -> [(key: String, items: [Chapter])] {
-        #if LNREADER_BLOOD
-        if let sections = BloodReadingFeed.updates(items) { return sections }
-        #endif
-        return of(items, date: \.dateFetch, rows: { $0 })
-    }
-
-    static func of<Item, Row>(
-        _ items: [Item],
-        date: (Item) -> Date?,
-        rows: ([Item]) -> [Row]
-    ) -> [(key: String, items: [Row])] {
-        let calendar = Calendar.current
-        var buckets: [Date: [Item]] = [:]
-        var undated: [Item] = []
-        for item in items {
-            guard let day = date(item) else {
-                undated.append(item)
-                continue
-            }
-            buckets[calendar.startOfDay(for: day), default: []].append(item)
-        }
-        var sections: [(key: String, items: [Row])] = buckets.keys.sorted(by: >).map { day in
-            (key: day.daySectionTitle, items: rows(buckets[day] ?? []))
-        }
-        if !undated.isEmpty {
-            sections.append((key: "Unknown", items: rows(undated)))
-        }
-        return sections
+        BloodReadingFeed.updates(items) ?? [("Updates", items)]
     }
 }
 

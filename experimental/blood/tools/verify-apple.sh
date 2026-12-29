@@ -53,7 +53,8 @@ SWIFT
     if [ "$sdk" = macosx ]; then "$slice/abi-smoke"; fi
     if [ "$PKG" = lnreader ]; then
         xcrun --sdk "$sdk" swiftc -sdk "$sdk_path" -target "$triple" -parse-as-library \
-            -I "$slice/include" core/apple/ChapterOrdering.swift core/tests/ChapterOrderingChecks.swift \
+            -I "$slice/include" app/Host/BloodRuntime.swift \
+            core/apple/ChapterOrdering.swift core/tests/ChapterOrderingChecks.swift \
             "$slice/libLNReaderBlood.a" -o "$slice/chapter-ordering-checks"
         if [ "$sdk" = macosx ]; then "$slice/chapter-ordering-checks"; fi
     fi

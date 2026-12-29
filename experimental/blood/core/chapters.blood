@@ -22,32 +22,45 @@ pub fn key_for(entry: EntryKey, row: SourceChapter) -> ChapterKey {
     ChapterKey { entry: entry.clone(), path: row.path.clone() }
 }
 
+/// Direction is independent of unique identities. Imports and reconciliation
+/// may need every original row and retain their own duplicate semantics.
+pub struct ChapterDirection {
+    number_up: u64 = 0
+    number_down: u64 = 0
+    date_up: u64 = 0
+    date_down: u64 = 0
+    last_number: Option<f64> = .None
+    last_date: Option<f64> = .None
+}
+
+pub fn ChapterDirection.observe(mut state: ChapterDirection, number: f64, uploaded: Option<f64>) {
+    if number >= 0.0 {
+        if state.last_number is .Some(previous) {
+            if number > previous { state.number_up += 1 }
+            if number < previous { state.number_down += 1 }
+        }
+        state.last_number = .Some(number)
+    }
+    if uploaded is .Some(date) {
+        if state.last_date is .Some(previous) {
+            if date > previous { state.date_up += 1 }
+            if date < previous { state.date_down += 1 }
+        }
+        state.last_date = .Some(date)
+    }
+}
+
+pub fn ChapterDirection.descending(state: ChapterDirection) -> bool {
+    if state.number_up == state.number_down { state.date_down > state.date_up }
+    else { state.number_down > state.number_up }
+}
+
 /// Normalize only one-shot source lists. Native paged directories already have absolute
 /// ordinals. Never sort by number/date: specials and different scanlations have positions.
 pub fn normalized_indices(rows: [SourceChapter]) -> Vec<u64> {
-    let number_up: u64 = 0
-    let number_down: u64 = 0
-    let date_up: u64 = 0
-    let date_down: u64 = 0
-    let last_number: Option<f64> = .None
-    let last_date: Option<f64> = .None
-    for row in rows {
-        if row.number >= 0.0 {
-            if last_number is .Some(previous) {
-                if row.number > previous { number_up += 1 }
-                if row.number < previous { number_down += 1 }
-            }
-            last_number = .Some(row.number)
-        }
-        if row.uploaded is .Some(date) {
-            if last_date is .Some(previous) {
-                if date > previous { date_up += 1 }
-                if date < previous { date_down += 1 }
-            }
-            last_date = .Some(date)
-        }
-    }
-    let reverse = if number_up == number_down { date_down > date_up } else { number_down > number_up }
+    let direction = ChapterDirection {}
+    for row in rows { direction.observe(row.number, row.uploaded) }
+    let reverse = direction.descending()
     let seen: Set<str> = []
     let normalized: Vec<u64> = []
     for i in 0..rows.len() {

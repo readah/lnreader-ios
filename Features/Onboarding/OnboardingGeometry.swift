@@ -66,3 +66,28 @@ struct OnboardingLensMetrics: Equatable {
     var dispersion: Double { values[5] }
 
 }
+
+// Pure presentation policy for the host, separate from the lens motion. The
+// completion flag is durable; the three exit phases only affect how the two
+// views overlap during the animation.
+enum OnboardingStorage {
+    static let completionKey = "onboarding.glassIntroCompleted"
+}
+
+struct OnboardingPresentation {
+    enum ExitPhase: Equatable {
+        case idle, mounting, revealing
+        var isAnimating: Bool { self != .idle }
+    }
+
+    let completed: Bool
+    let exit: ExitPhase
+
+    var mountsApp: Bool { completed || exit.isAnimating }
+    var mountsIntro: Bool { !completed || exit.isAnimating }
+    var appVisible: Bool { mountsApp && exit != .mounting }
+    var introVisible: Bool { mountsIntro && exit != .revealing }
+    // Neither hidden layer can intercept taps nor be announced by VoiceOver.
+    var appInteractive: Bool { completed && !exit.isAnimating }
+    var introInteractive: Bool { !completed && !exit.isAnimating }
+}

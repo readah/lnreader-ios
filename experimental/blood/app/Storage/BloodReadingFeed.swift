@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import Foundation
 import LNReaderBlood
 
@@ -76,4 +75,3 @@ enum BloodReadingFeed {
         return valid ? sections : nil
     }
 }
-#endif

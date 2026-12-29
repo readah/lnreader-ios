@@ -1,6 +1,5 @@
 // Synchronous value-only decisions. No host objects, page bytes or URLs cross
 // this boundary, and no result is used until its thread-local trap is checked.
-#if LNREADER_BLOOD
 import LNReaderBlood
 
 enum BloodReading {
@@ -65,8 +64,9 @@ enum BloodReading {
             }
             let trap = blood_last_trap_code()
             guard status == 0, trap == 0, written <= UInt64(slots.count) else { return nil }
-            return slots.prefix(Int(written)).map { Int($0) }
+            let order = slots.prefix(Int(written))
+            guard order.allSatisfy({ $0 >= 0 && $0 < Int64(count) }) else { return nil }
+            return order.map { Int($0) }
         }
     }
 }
-#endif

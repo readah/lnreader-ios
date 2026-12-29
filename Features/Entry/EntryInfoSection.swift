@@ -11,12 +11,12 @@ struct EntryInfoSection: View {
     @Binding var showFullDescription: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if let summary, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(summary)
                         .font(Typography.body)
-                        .lineLimit(showFullDescription ? nil : 4)
+                        .lineLimit(showFullDescription ? nil : 3)
                         .foregroundStyle(.secondary)
 
                     Button(showFullDescription ? "Show less" : "Show more") {
@@ -36,7 +36,7 @@ struct EntryInfoSection: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(.thinMaterial, in: .capsule)
+                                .background(AppTheme.surface, in: .capsule)
                         }
                     }
                 }
@@ -45,6 +45,6 @@ struct EntryInfoSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
-        .padding(.bottom, 20)
+        .padding(.bottom, 12)
     }
 }

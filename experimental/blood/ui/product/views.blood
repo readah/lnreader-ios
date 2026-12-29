@@ -1,106 +1,200 @@
 namespace lnreader.productui
 
-const GAP: f32 = 8.0
+const MARGIN: f32 = 12.0
+const GRID_GAP: f32 = 10.0
+const LIST_GAP: f32 = 6.0
+const VERTICAL_INSET: f32 = 4.0
 
-fn row_height(p: Projection, width: f32) -> f32 {
-    if !p.grid { return std.f32.max(68.0, 46.0 * p.scale + 14.0) }
-    let tile = std.f32.max(24.0, (width - GAP * (p.columns.to_f32() - 1.0)) / p.columns.to_f32())
-    tile * 1.35 + 48.0 * p.scale + if p.options { 44.0 } else { 0.0 }
+fn tile_width(width: f32, columns: u64) -> f32 {
+    std.f32.max(24.0, (width - GRID_GAP * (columns.to_f32() - 1.0)) / columns.to_f32())
+}
+
+fn cover_height(width: f32) -> f32 { width * 1.5 }
+
+fn card_height(m: Model, width: f32) -> f32 {
+    let p = m.projection
+    if !p.grid { return std.f32.max(64.0, 46.0 * p.scale + 12.0) }
+    let title = if m.gridTitles { 4.0 + 34.0 * p.scale } else { 0.0 }
+    let subtitle = if m.gridSubtitles { 1.0 + 16.0 * p.scale } else { 0.0 }
+    cover_height(tile_width(width, p.columns)) + title + subtitle
+}
+
+fn row_height(m: Model, width: f32) -> f32 {
+    card_height(m, width) + if m.projection.grid { GRID_GAP } else { LIST_GAP }
 }
 
 fn window(m: Model, width: f32) -> (u64, u64) {
     let p = m.projection
-    let h = row_height(p, width)
-    let firstLine = std.num.min(p.rows.len(), (std.f32.max(0.0, m.offset) / h).to_u64())
-    let endLine = ((std.f32.max(0.0, m.offset) + m.viewport) / h).to_u64() + 2
+    let h = row_height(m, width)
+    let offset = std.f32.max(0.0, m.offset - VERTICAL_INSET)
+    let firstLine = std.num.min(p.rows.len(), (offset / h).to_u64())
+    let endLine = ((offset + m.viewport) / h).to_u64() + 2
     let cols = if p.grid { p.columns } else { 1u64 }
     (std.num.min(p.rows.len(), firstLine.saturating_sub(2) * cols),
      std.num.min(p.rows.len(), (endLine + 1) * cols))
 }
 
-fn art_view(art: Option<Artwork>, width: f32, height: f32, style: ui.StyleId, mut v: ui.View<Message>) {
+/// The cover clip owns the actual card aspect ratio. Use max (fill), not min
+/// (letterbox), for books; the layout engine preserves centered overflow under
+/// clipping. List logos retain fit so a source icon is never cropped.
+fn art_view(art: Option<Artwork>, width: f32, height: f32, fill: bool, placeholder: str, style: ui.StyleId,
+    placeholder_style: ui.StyleId, mut v: ui.View<Message>) {
     v.row("cover", ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, justify: .Center, style }) { mut v =>
         if art is .Some(a) {
-            let scale = std.f32.min(width / a.width.to_f32(), height / a.height.to_f32())
+            let x = width / a.width.to_f32()
+            let y = height / a.height.to_f32()
+            let scale = if fill { std.f32.max(x, y) } else { std.f32.min(x, y) }
             v.image("bitmap", ui.Size.new(a.width.to_f32() * scale, a.height.to_f32() * scale), ui.ImageId { raw: a.image })
+            v.decorative()
+        } else if !placeholder.is_empty() {
+            v.col("empty", ui.Box { w: .Fill, pad: ui.Insets.all(8.0), align: .Center }) { mut v =>
+                v.system_symbol("mark", "book.closed", 24.0, 20.0, 1u8, .StyleInk)
+                v.text_box("label", placeholder, .Fill, .Hug, placeholder_style)
+            }
+            v.decorative()
+        } else {
+            v.system_symbol("mark", "book.closed", 22.0, 18.0, 0u8, .StyleInk)
             v.decorative()
         }
     }
     v.decorative()
 }
 
+/// The 44-point action is an independent control over the upper-right cover
+/// corner. Its small dark chip does not consume a separate full-width grid row.
+fn grid_options(row: Row, mut v: ui.View<Message>) {
+    let ink = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let chip = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x17171bu32, 0.82)), radius: 15.0 })
+    v.row("tools", ui.Box { h: .Fixed(44.0), justify: .End, align: .Center }) { mut v =>
+        v.col("options", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center }) { mut v =>
+            v.row("chip", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), style: chip, align: .Center, justify: .Center }) { mut v =>
+                v.system_symbol("dots", "ellipsis", 22.0, 16.0, 2u8, .Color { color: ink })
+                v.decorative()
+            }
+            v.decorative()
+        }
+        v.on_click(.Options(row.id)); v.describe_label("Options for ${row.title}")
+    }
+}
+
 fn cell(m: Model, row: Row, width: f32, height: f32, mut v: ui.View<Message>) {
     let p = m.projection
     let t = if p.dark { ui.Theme.dark() } else { ui.Theme.light() }
-    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0 * p.scale, ui.FACE_SEMIBOLD) })
-    let detail = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * p.scale, ui.FACE_REGULAR) })
-    let cover = v.style(ui.Style { bg: .Some(t.surface), radius: 5.0, clip_children: true })
+    let titleFont = ui.Font.sized(14.0 * p.scale, ui.FACE_SEMIBOLD)
+    titleFont.line_height = 17.0 * p.scale
+    titleFont.trim_line_height = false
+    let detailFont = ui.Font.sized(12.0 * p.scale, ui.FACE_REGULAR)
+    detailFont.line_height = 16.0 * p.scale
+    detailFont.trim_line_height = false
+    let title = v.style(ui.Style { color: .Some(t.text), font: titleFont, clip_children: true })
+    let detail = v.style(ui.Style { color: .Some(t.muted), font: detailFont, clip_children: true })
+    let cover = v.style(ui.Style { bg: .Some(t.surface), color: .Some(t.muted), radius: 8.0, clip_children: true })
+    let placeholder = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * p.scale, ui.FACE_MEDIUM), text_align: .Some(.Center) })
     let art: Option<Artwork> = try { .Some(m.art.get(row.id)?) } catch { std.NotFound { .. } => .None }
     let label = if row.subtitle.is_empty() { row.title.clone() } else { "${row.title}, ${row.subtitle}" }
-    let clipped = v.style(ui.Style { clip_children: true })
-    v.col("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: 3.0, style: clipped }) { mut v =>
-        if p.grid {
-            let cover_h = width * 1.35 - 4.0
-            v.col("hit", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
-                art_view(art, width, cover_h, cover, mut v)
-                if row.showsTitle || art is .None {
-                    v.text_box("name", row.title, .Fill, .Hug, title)
-                    if !row.subtitle.is_empty() { v.text_box("sub", row.subtitle, .Fill, .Hug, detail) }
+    if p.grid {
+        v.stack("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+            v.col("hit", ui.Box { h: .Fill }) { mut v =>
+                art_view(art, width, cover_height(width), true, if row.showsTitle { "" } else { row.title.clone() }, cover, placeholder, mut v)
+                if row.showsTitle {
+                    v.spacer("title-gap", .Fill, .Fixed(4.0))
+                    v.text_box("name", row.title, .Fill, .Fixed(34.0 * p.scale), title)
+                    v.decorative()
+                    if !row.subtitle.is_empty() {
+                        v.spacer("sub-gap", .Fill, .Fixed(1.0))
+                        v.text_box("sub", row.subtitle, .Fill, .Fixed(16.0 * p.scale), detail)
+                        v.decorative()
+                    }
+                }
+            }
+            v.on_click(.Tap(row.id)); v.describe_label(label)
+            if p.options && row.supportsOptions { grid_options(row, mut v) }
+        }
+    } else {
+        let clipped = v.style(ui.Style { clip_children: true })
+        v.row("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: 10.0, align: .Center, style: clipped }) { mut v =>
+            v.row("hit", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                if row.cover { art_view(art, 42.0, height - 8.0, false, "", cover, placeholder, mut v) }
+                v.col("labels", ui.Box { h: .Fill, gap: 2.0, justify: .Center }) { mut v =>
+                    v.text_box("name", row.title, .Fill, .Fixed(34.0 * p.scale), title)
+                    v.decorative()
+                    if !row.subtitle.is_empty() {
+                        v.text_box("sub", row.subtitle, .Fill, .Fixed(16.0 * p.scale), detail)
+                        v.decorative()
+                    }
                 }
             }
             v.on_click(.Tap(row.id)); v.describe_label(label)
             if p.options && row.supportsOptions {
-                v.button_box("options", "⋯", .Fill, .Fixed(44.0), title, .Options(row.id))
+                v.button_box("options", "⋯", .Fixed(44.0), .Fixed(44.0), title, .Options(row.id))
                 v.describe_label("Options for ${row.title}")
             }
-        } else {
-            v.row("line", ui.Box { h: .Fill, align: .Center, gap: GAP }) { mut v =>
-                v.row("hit", ui.Box { h: .Fill, gap: GAP, align: .Center }) { mut v =>
-                    if row.cover { art_view(art, 42.0, height - 10.0, cover, mut v) }
-                    v.col("labels", ui.Box { gap: 2.0 }) { mut v =>
-                        v.text_box("name", row.title, .Fill, .Hug, title)
-                        if !row.subtitle.is_empty() { v.text_box("sub", row.subtitle, .Fill, .Hug, detail) }
-                    }
+        }
+    }
+}
+
+fn tab_icon(id: u64) -> str {
+    match id {
+        1 => "books.vertical"
+        2 => "bell"
+        3 => "clock"
+        4 => "safari"
+        _ => "ellipsis"
+    }
+}
+
+fn tab_bar(p: Projection, mut v: ui.View<Message>) {
+    let t = if p.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let panel = if p.dark { ui.Color.from_rgb(0x1b1b20u32, 1.0) } else { ui.Color.from_rgb(0xf5f5f9u32, 1.0) }
+    let active = if p.dark { ui.Color.from_rgb(0x363a53u32, 1.0) } else { ui.Color.from_rgb(0xe3e7fbu32, 1.0) }
+    let accent = if p.dark { ui.Color.from_rgb(0xcbd2ffu32, 1.0) } else { ui.Color.from_rgb(0x36458au32, 1.0) }
+    let root = v.style(ui.Style { bg: .Some(panel), radius: 20.0, clip_children: true, border_w: 1.0, border: .Some(t.border) })
+    let viewportHeight = std.f32.max(48.0, v.height())
+    let targetHeight = std.f32.max(44.0, viewportHeight - 10.0)
+    let fontSize = 11.0 * std.f32.min(p.scale, 1.25)
+    v.row("root", ui.Box { h: .Fill, style: root, align: .Center, gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v =>
+        for row in p.rows {
+            let selected = p.selected == row.id
+            let ink = if selected { accent } else { t.muted }
+            let indicator = v.style(ui.Style { bg: if selected { .Some(active) } else { .None }, corners: .Capsule })
+            let text = v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }),
+                font: ui.Font.sized(fontSize, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
+                text_align: .Some(.Center), clip_children: true })
+            v.col("tab-${row.id}", ui.Box { w: .Fill, h: .Fixed(targetHeight), align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+                v.row("indicator", ui.Box { w: .Fixed(42.0), h: .Fixed(27.0), style: indicator, align: .Center, justify: .Center }) { mut v =>
+                    v.system_symbol("icon", tab_icon(row.id), 22.0, 18.0, 1u8, .Color { color: ink })
+                    v.decorative()
                 }
-                v.on_click(.Tap(row.id)); v.describe_label(label)
-                if p.options && row.supportsOptions {
-                    v.button_box("options", "⋯", .Fixed(44.0), .Fixed(44.0), title, .Options(row.id))
-                    v.describe_label("Options for ${row.title}")
-                }
+                v.decorative()
+                v.text_box("label", row.title, .Fill, .Fixed(17.0), text)
+                v.decorative()
             }
+            v.on_click(.Tap(row.id)); v.describe_label(row.title)
+            if selected { v.describe(ui.SELECTED, "") }
         }
     }
 }
 
 pub fn draw(m: Model, mut v: ui.View<Message>) {
     let p = m.projection
+    if p.tabs { tab_bar(p, mut v); return }
     let t = if p.dark { ui.Theme.dark() } else { ui.Theme.light() }
-    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let bg = if p.dark { ui.Color.from_rgb(0x000000u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    let root = v.style(ui.Style { bg: .Some(bg) })
     let full = std.f32.max(40.0, v.width())
-    if p.tabs {
-        v.row("root", ui.Box { h: .Fill, style: root, align: .Center }) { mut v =>
-            for row in p.rows {
-                let selected = p.selected == row.id
-                let style = v.style(ui.Style { bg: if selected { .Some(t.surface) } else { .None },
-                    color: .Some(t.text), radius: 12.0, font: ui.Font.sized(12.0 * std.f32.min(p.scale, 1.3), ui.FACE_SEMIBOLD) })
-                v.button_box("tab-${row.id}", row.title, .Fill, .Fill, style, .Tap(row.id))
-                if selected { v.describe(ui.SELECTED, "") }
-            }
-        }
-        return
-    }
-    let width = std.f32.max(32.0, full - 24.0)
-    let h = row_height(p, width)
+    let width = std.f32.max(32.0, full - 2.0 * MARGIN)
+    let pitch = row_height(m, width)
+    let h = card_height(m, width)
     let (first, end) = window(m, width)
     let cols = if p.grid { p.columns } else { 1u64 }
-    let tile = std.f32.max(24.0, (width - GAP * (cols.to_f32() - 1.0)) / cols.to_f32())
+    let tile = tile_width(width, cols)
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            if first > 0 { v.spacer("before", .Fill, .Fixed((first / cols).to_f32() * h)) }
+        v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(MARGIN, VERTICAL_INSET) }) { mut v =>
+            if first > 0 { v.spacer("before", .Fill, .Fixed((first / cols).to_f32() * pitch)) }
             let line = first / cols
             while line * cols < end {
                 let start = line * cols
-                v.row("line-${line}", ui.Box { h: .Fixed(h), gap: GAP }) { mut v =>
+                v.row("line-${line}", ui.Box { h: .Fixed(pitch), gap: GRID_GAP }) { mut v =>
                     for i in start..std.num.min(start + cols, end) {
                         cell(m, p.rows[i], tile, h, mut v)
                     }
@@ -108,9 +202,9 @@ pub fn draw(m: Model, mut v: ui.View<Message>) {
                 line += 1
             }
             let totalLines = (p.rows.len() + cols - 1) / cols
-            if line < totalLines { v.spacer("after", .Fill, .Fixed((totalLines - line).to_f32() * h)) }
+            if line < totalLines { v.spacer("after", .Fill, .Fixed((totalLines - line).to_f32() * pitch)) }
             if !p.status.is_empty() {
-                let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0 * p.scale, ui.FACE_REGULAR) })
+                let st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0 * p.scale, ui.FACE_REGULAR), text_align: .Some(.Center) })
                 v.text_box("status", p.status, .Fill, .Hug, st)
                 v.describe_live_polite()
             }
@@ -128,7 +222,7 @@ pub fn observe(mut m: Model, mut scene: ui.Scene<Message>) {
     let id = ui.key("root").child("rows")
     let .Some(range) = scene.scroll_range_of(id) else { return }
     let .Some(rect) = scene.rect_of(id) else { return }
-    let width = std.f32.max(32.0, rect.w - 24.0)
+    let width = std.f32.max(32.0, rect.w - 2.0 * MARGIN)
     let old = window(m, width)
     m.offset = std.f32.clamp(scene.scroll_of(id), 0.0, range.most)
     m.viewport = range.height
@@ -139,6 +233,6 @@ pub fn observe(mut m: Model, mut scene: ui.Scene<Message>) {
         let row = m.projection.rows[i]
         if row.cover { wanted.push(row.id) }
     }
-    let near = m.projection.rows.len() > 0 && range.most - m.offset < 1.5 * row_height(m.projection, width)
+    let near = m.projection.rows.len() > 0 && range.most - m.offset < 1.5 * row_height(m, width)
     m.visibility(move wanted, near)
 }

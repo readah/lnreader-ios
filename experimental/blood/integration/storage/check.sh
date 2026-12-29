@@ -21,7 +21,7 @@ case "$(uname -s)" in
     Darwin) set -- -Xlinker -lm -Xlinker -lpthread ;;
     *) exit 2 ;;
 esac
-"$swiftc" -D LNREADER_BLOOD -parse-as-library -swift-version 5 -I "$work" -L "$work" -lLNReaderBlood "$@" \
+"$swiftc" -parse-as-library -swift-version 5 -I "$work" -L "$work" -lLNReaderBlood "$@" \
     "$package/app/Host/BloodRuntime.swift" "$root/Models/Schema/DownloadState.swift" \
     "$package"/app/Storage/*.swift "$work/StorageBridgeChecks.swift" -o "$work/storage-check"
 "$work/storage-check"

@@ -1,4 +1,3 @@
-#if LNREADER_BLOOD
 import LNReaderBlood
 
 /// The SwiftData strings on disk are unchanged. Neither persisted data nor a
@@ -43,4 +42,3 @@ enum BloodDownloadPolicy {
         }
     }
 }
-#endif
