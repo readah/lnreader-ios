@@ -1,5 +1,5 @@
-// Compact horizontal category rail. Native context menus retain all update
-// actions and VoiceOver; no snapshot overlay or double inset above Blood rows.
+// The category rail reflects the SwiftData query exactly. Only the unscoped
+// All tab is synthetic; names, ordering and update actions belong to Category.
 import SwiftData
 import SwiftUI
 
@@ -9,31 +9,37 @@ struct CategoryTabView: View {
     var isUpdating = false
     var onUpdate: (Category) -> Void = { _ in }
     var onToggleUpdates: (Category) -> Void = { _ in }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var categoryIndicator
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                categoryPill("All", selected: selectedCategory == nil) {
-                    selectedCategory = nil
-                }
+            HStack(alignment: .bottom, spacing: 17) {
+                tab(categories.contains(where: { $0.name.localizedCaseInsensitiveCompare("All") == .orderedSame })
+                    ? "All titles" : "All", selected: selectedCategory == nil) { selectedCategory = nil }
+                    .accessibilityLabel("All titles")
                 ForEach(categories) { category in
-                    categoryPill(category.name, selected: selectedCategory?.id == category.id,
-                                 excluded: CategoryFlags.isExcluded(category.flags)) {
-                        selectedCategory = category
-                    }
-                    .appContextMenu { actionsMenu(for: category) }
-                    .accessibilityAction(named: Text("Update category")) {
-                        if !isUpdating { onUpdate(category) }
-                    }
-                    .accessibilityAction(named: Text(CategoryFlags.isExcluded(category.flags)
-                        ? "Include in updates" : "Exclude from updates")) {
-                        onToggleUpdates(category)
-                    }
+                    tab(category.name, selected: selectedCategory?.id == category.id,
+                        excluded: CategoryFlags.isExcluded(category.flags)) { selectedCategory = category }
+                        .appContextMenu { actionsMenu(for: category) }
+                        .accessibilityAction(named: Text("Update category")) {
+                            if !isUpdating { onUpdate(category) }
+                        }
+                        .accessibilityAction(named: Text(CategoryFlags.isExcluded(category.flags)
+                            ? "Include in updates" : "Exclude from updates")) { onToggleUpdates(category) }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 20)
+            // Only the small rail animates. Selection must never animate the
+            // whole shelf's SwiftData projection or its retained Metal layout.
+            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: selectedCategory?.persistentModelID)
         }
         .scrollIndicators(.hidden)
+        .background(alignment: .bottom) {
+            Rectangle().fill(AppTheme.subtleBorder).frame(height: 1).accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Library categories")
     }
 
     @ViewBuilder private func actionsMenu(for category: Category) -> some View {
@@ -46,29 +52,36 @@ struct CategoryTabView: View {
         }
     }
 
-    private func categoryPill(_ title: String, selected: Bool, excluded: Bool = false,
-                              action: @escaping () -> Void) -> some View {
+    private func tab(_ title: String, selected: Bool, excluded: Bool = false,
+                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text(title).font(.subheadline.weight(selected ? .semibold : .medium))
-                    .lineLimit(1)
+                Text(title).font(Typography.body.weight(selected ? .semibold : .medium))
                 if excluded {
                     AppIcon(systemName: "pause.circle", size: 13, relativeTo: .footnote)
                         .accessibilityLabel("Excluded from updates")
                 }
             }
-            .foregroundStyle(selected ? AppTheme.selectionAccent : AppTheme.foreground)
-            .fixedSize()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(selected ? AppTheme.selectionSurface : AppTheme.panel, in: RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(AppTheme.subtleBorder, lineWidth: 1).allowsHitTesting(false)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(selected ? AppTheme.foreground : AppTheme.mutedForeground)
+            .frame(minWidth: 44, minHeight: 44)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    if reduceMotion {
+                        Rectangle().fill(AppTheme.selectionAccent).frame(height: 2)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    } else {
+                        Rectangle().fill(AppTheme.selectionAccent).frame(height: 2)
+                            .matchedGeometryEffect(id: "category-selection", in: categoryIndicator)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                }
             }
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppPlainButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

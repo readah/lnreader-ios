@@ -326,6 +326,7 @@ private struct AppPushedScreen: ViewModifier {
             .environment(\.appPressFeedbackHosted, false)
             .environment(\.appNavigationDepth, depth + 1)
             .environment(\.classicPopAction, { dismiss() })
+            .preference(key: ClassicTabBarHiddenKey.self, value: true)
     }
 }
 
@@ -455,8 +456,10 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
                     .fixedSize(horizontal: true, vertical: false)
             }
             if let title = resolvedTitle {
-                title.font(Typography.navigationTitle)
-                    .lineLimit(1)
+                title.font(isPushed ? Typography.navigationTitle : Typography.largeTitle)
+                    .foregroundStyle(AppTheme.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.75)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(.rect)
@@ -483,9 +486,9 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .frame(minHeight: 52)
+        .padding(.horizontal, isPushed ? 16 : 20)
+        .padding(.vertical, isPushed ? 4 : 8)
+        .frame(minHeight: isPushed ? 52 : 64)
     }
 }
 
@@ -515,9 +518,10 @@ struct ClassicChromeButtonStyle: ButtonStyle {
                     : (isDestructive ? AppTheme.destructive : AppTheme.foreground)
             )
             .background {
-                if prominentStyle {
-                    shape.fill(AppTheme.selectionAccent)
-                }
+                shape.fill(prominentStyle ? AppTheme.selectionAccent : AppTheme.panel)
+                    .overlay {
+                        if !prominentStyle { shape.strokeBorder(AppTheme.subtleBorder, lineWidth: 1) }
+                    }
             }
             .opacity(enabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)

@@ -1,18 +1,9 @@
 // StatisticsView.swift
-// Library and reading activity metrics using muted pastel color schemes and systemGray6 containers.
+// Reading activity from the local library, grouped into accessible charts and metrics.
 
 import Charts
 import SwiftData
 import SwiftUI
-
-// MARK: - Muted Pastel Palette
-private enum Pastel {
-    static let blue = Color(red: 0.62, green: 0.76, blue: 0.88)     // Soft Sky Blue
-    static let purple = Color(red: 0.74, green: 0.68, blue: 0.82)   // Soft Lavender
-    static let green = Color(red: 0.66, green: 0.82, blue: 0.74)    // Soft Mint Green
-    static let orange = Color(red: 0.90, green: 0.76, blue: 0.66)   // Soft Peach/Apricot
-    static let teal = Color(red: 0.62, green: 0.78, blue: 0.78)     // Soft Sage/Teal
-}
 
 // MARK: - Snapshot and chart value types
 
@@ -84,27 +75,21 @@ struct StatisticsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                // Summary Overview Grid (systemGray6 cards, flat pastel icons)
                 LazyVGrid(columns: columns, spacing: 16) {
-                    summaryCard(title: "Library", value: "\(stats.libraryCount)", icon: "books.vertical.fill", color: Pastel.blue)
-                    summaryCard(title: "Chapters Read", value: "\(readChaptersCount)", icon: "checkmark.circle.fill", color: Pastel.green)
-                    summaryCard(title: "Downloaded", value: "\(downloadedCount)", icon: "arrow.down.circle.fill", color: Pastel.teal)
-                    summaryCard(title: "Last Read", value: lastReadText, icon: "clock.arrow.circlepath", color: Pastel.orange)
+                    summaryCard(title: "Library", value: "\(stats.libraryCount)", icon: "books.vertical.fill", color: AppTheme.selectionAccent)
+                    summaryCard(title: "Chapters Read", value: "\(readChaptersCount)", icon: "checkmark.circle.fill", color: AppTheme.sage)
+                    summaryCard(title: "Downloaded", value: "\(downloadedCount)", icon: "arrow.down.circle.fill", color: AppTheme.sage)
+                    summaryCard(title: "Last Read", value: lastReadText, icon: "clock.arrow.circlepath", color: AppTheme.selectionAccent)
                 }
 
-                // 1. Weekly Reading Activity Card (muted pastel purple)
                 weeklyActivityCard
 
-                // 2. Reading Progress Stacked Card (muted pastel green and purple)
                 readingProgressCard
 
-                // 3. Category Breakdown Card (muted pastel orange progress bars)
                 categoryBreakdownCard
 
-                // 4. Best Reading Hours Card (muted pastel blue bar chart)
                 bestReadingHoursCard
 
-                // 5. Novels by Source Card (muted pastel teal progress rows)
                 novelsBySourceCard
             }
             .padding()
@@ -175,9 +160,12 @@ struct StatisticsView: View {
         var body: some View {
             content
                 .padding()
-                .background(AppTheme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .shadow(color: .black.opacity(0.05), radius: 5, x: 0, y: 2)
+                .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
         }
     }
 
@@ -191,8 +179,8 @@ struct StatisticsView: View {
                     .foregroundStyle(color)
 
                 Text(value)
-                    .font(Typography.title)
-                    .lineLimit(1)
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .lineLimit(2)
                     .minimumScaleFactor(0.7)
                     .foregroundStyle(.primary)
 
@@ -238,7 +226,7 @@ struct StatisticsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     AppIcon(systemName: "chart.bar.fill", size: 17, relativeTo: .headline)
-                        .foregroundStyle(Pastel.purple)
+                        .foregroundStyle(AppTheme.selectionAccent)
                     Text("Weekly Activity")
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -257,7 +245,7 @@ struct StatisticsView: View {
                             x: .value("Day", day.dayLabel),
                             y: .value("Chapters", day.count)
                         )
-                        .foregroundStyle(Pastel.purple)
+                        .foregroundStyle(AppTheme.selectionAccent)
                         .cornerRadius(4)
                     }
                     .frame(height: 120)
@@ -299,7 +287,7 @@ struct StatisticsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     AppIcon(systemName: "percent", size: 17, relativeTo: .headline)
-                        .foregroundStyle(Pastel.green)
+                        .foregroundStyle(AppTheme.sage)
                     Text("Reading Progress")
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -317,14 +305,14 @@ struct StatisticsView: View {
                             BarMark(
                                 x: .value("Chapters", readChaptersCount)
                             )
-                            .foregroundStyle(Pastel.green)
+                            .foregroundStyle(AppTheme.sage)
                             .cornerRadius(4)
                             
                             BarMark(
                                 x: .value("Chapters", unreadCount),
                                 stacking: .standard
                             )
-                            .foregroundStyle(Pastel.purple)
+                            .foregroundStyle(AppTheme.selectionAccent)
                             .cornerRadius(4)
                         }
                         .frame(height: 28)
@@ -334,7 +322,7 @@ struct StatisticsView: View {
                         HStack(spacing: 20) {
                             HStack(spacing: 6) {
                                 Circle()
-                                    .fill(Pastel.green)
+                                    .fill(AppTheme.sage)
                                     .frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Read")
@@ -350,7 +338,7 @@ struct StatisticsView: View {
                             
                             HStack(spacing: 6) {
                                 Circle()
-                                    .fill(Pastel.purple)
+                                    .fill(AppTheme.selectionAccent)
                                     .frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Unread")
@@ -389,7 +377,7 @@ struct StatisticsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     AppIcon(systemName: "square.grid.2x2.fill", size: 17, relativeTo: .headline)
-                        .foregroundStyle(Pastel.orange)
+                        .foregroundStyle(AppTheme.selectionAccent)
                     Text("Category Breakdown")
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -421,7 +409,7 @@ struct StatisticsView: View {
                                         let maxVal = maxCategoryNovelCount
                                         let progress = maxVal > 0 ? CGFloat(item.count) / CGFloat(maxVal) : 0
                                         RoundedRectangle(cornerRadius: 4)
-                                            .fill(Pastel.orange)
+                                            .fill(AppTheme.selectionAccent)
                                             .frame(width: geometry.size.width * progress, height: 10)
                                     }
                                 }
@@ -430,7 +418,7 @@ struct StatisticsView: View {
                                 Text("\(item.count)")
                                     .font(Typography.caption)
                                     .bold()
-                                    .foregroundStyle(Pastel.orange)
+                                    .foregroundStyle(AppTheme.selectionAccent)
                                     .frame(width: 30, alignment: .trailing)
                             }
                         }
@@ -479,7 +467,7 @@ struct StatisticsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     AppIcon(systemName: "clock.fill", size: 17, relativeTo: .headline)
-                        .foregroundStyle(Pastel.blue)
+                        .foregroundStyle(AppTheme.selectionAccent)
                     Text("Reading Hours")
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -490,7 +478,7 @@ struct StatisticsView: View {
                     Text(peakReadingHour)
                         .font(.title2)
                         .bold()
-                        .foregroundStyle(Pastel.blue)
+                        .foregroundStyle(AppTheme.selectionAccent)
                     Text("peak reading time")
                         .font(Typography.caption)
                         .foregroundStyle(.secondary)
@@ -505,7 +493,7 @@ struct StatisticsView: View {
                             y: .value("Count", data.count)
                         )
                         .foregroundStyle(
-                            data.hourLabel == peakReadingHour ? Pastel.blue : Pastel.blue.opacity(0.4)
+                            data.hourLabel == peakReadingHour ? AppTheme.selectionAccent : AppTheme.selectionAccent.opacity(0.4)
                         )
                         .cornerRadius(2)
                     }
@@ -551,7 +539,7 @@ struct StatisticsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     AppIcon(systemName: "globe", size: 17, relativeTo: .headline)
-                        .foregroundStyle(Pastel.teal)
+                        .foregroundStyle(AppTheme.sage)
                     Text("Books by Source")
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -583,7 +571,7 @@ struct StatisticsView: View {
                                         let maxVal = maxSourceNovelCount
                                         let progress = maxVal > 0 ? CGFloat(item.count) / CGFloat(maxVal) : 0
                                         RoundedRectangle(cornerRadius: 4)
-                                            .fill(Pastel.teal)
+                                            .fill(AppTheme.sage)
                                             .frame(width: geometry.size.width * progress, height: 10)
                                     }
                                 }
@@ -592,7 +580,7 @@ struct StatisticsView: View {
                                 Text("\(item.count)")
                                     .font(Typography.caption)
                                     .bold()
-                                    .foregroundStyle(Pastel.teal)
+                                    .foregroundStyle(AppTheme.sage)
                                     .frame(width: 30, alignment: .trailing)
                             }
                         }

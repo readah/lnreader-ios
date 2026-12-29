@@ -39,6 +39,11 @@ struct HistoryView: View {
             // The same List (and the same classic input) survives a search
             // going from many results to zero and back while typing.
             List {
+                Text("Your recent reading")
+                    .font(Typography.caption)
+                    .foregroundStyle(AppTheme.mutedForeground)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 if classic { pageSearch.field }
                 if incognito.isOn {
                     Button {
@@ -78,9 +83,9 @@ struct HistoryView: View {
                     .listRowBackground(Color.clear)
                 } else {
                     ForEach(groups, id: \.key) { date, runs in
-                        Section(date) {
+                        Section {
                             ForEach(runs) { run in runRows(run) }
-                        }
+                        } header: { FeedDayHeading(title: date) }
                         .listRowBackground(Color.clear)
                     }
                 }
@@ -166,6 +171,8 @@ struct HistoryView: View {
             onToggle: { toggle(run) }
         )
         .listRowBackground(Color.clear)
+        .listRowSeparatorTint(AppTheme.subtleBorder)
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
         .swipeActions {
             Button(role: .destructive) {
                 delete([run.head])

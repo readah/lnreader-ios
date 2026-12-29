@@ -75,7 +75,7 @@ struct AppearanceSettingsView: View {
                 Text("The library becomes a full-screen shelf and the tab bar is hidden. Swipe the library's title to enter it, and the title inside to leave.")
             }
         }
-        .settingsScreen("Appearance", heroImage: "settings_art_appearance")
+        .settingsScreen("Appearance")
     }
 
 

@@ -26,6 +26,35 @@ The home-screen app is **LNReader Blood**. It updates only the old preview (`org
 
 For an on-device check, try a novel and manga, read one chapter, close/relaunch, verify the reading position, and download one chapter before taking it offline. Test a backup only in the separate experimental container. Its external links use `lnreader-blood://entry`; background task identifiers are also isolated. Cloud download is still explicit; the experimental build must not overwrite a cloud library using an unreviewed unconditional upload path.
 
+## V3 design and an upgrade check
+
+The green-ink Library, Updates, History, Browse and More screens operate on the
+same records as before. The **All** tab is an aggregate, not a saved category.
+The other tabs come from your own categories in their saved order, including
+multi-category membership; the review prototype's sample titles, releases,
+categories and storage are not used. The store schema, source keys, bundle ID,
+data paths and reader preference keys have not been replaced.
+
+Before and after updating the experimental app, check an existing title with a
+custom category and per-category sort, a downloaded chapter, a bookmark and a
+partially read chapter. Use both a novel and manga. Open the same title from
+Library and its source catalog, select an alternate scanlator, and try swiping
+back; the dock should return at the root and never cover the last row. Toggle
+light/dark mode and a larger text size. More → Categories should show your own
+labels and order after relaunch. The [More device checklist](../../../tests/V3MoreDeviceChecks.md)
+covers offline reading, safe removal and restore with disposable data.
+
+### Motion on a real iPhone
+
+Switch Library → More → Browse in quick succession. The active dock rule should
+travel to the new tab; the *buttons* stay put. Change a real Library category or
+catalog listing: the selection moves and the shelf settles without resetting
+navigation or animating every cover. Hold a cover, then drag to scroll: a
+canceled press must not open the entry. Native sheet and back gestures remain
+system-owned. With **Settings → Accessibility → Motion → Reduce Motion** on,
+repeat those steps: no moving rule, zooming controls, or page-arrival effect;
+selected/pressed states, focus, and navigation must still work.
+
 ## Build boundary
 
 `prepare.sh` builds two distinct static libraries for `ios-arm64` using the checked-in manifests and creates Clang modules from their generated C headers. The UI archive has a namespaced runtime so its main-thread-owned surfaces never share a heap/handle table with the core. UIKit and the tagged Metal renderer are compiled for the same device target. Generated binaries live in the ignored `.build/blood-app`, not in Git. The old non-Blood build configurations and superseded Swift implementations have been removed from this branch. Native host code remains for real platform integrations and accessible failure paths. Direct device builds in Xcode run the same preparation step. The historical synthetic QA scene remains available only via the explicit `ui/preview/install-fixture.sh`; it is not on the product path.

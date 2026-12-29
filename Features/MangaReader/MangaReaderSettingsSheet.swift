@@ -30,9 +30,10 @@ struct MangaReaderSettingsSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
 
-            compactContent
+            ScrollView { compactContent.padding(.bottom, 12) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppTheme.canvas)
         .appSheet(isPresented: $showAllSettings, systemBackground: true) { allSettingsSheet }
     }
 
@@ -100,7 +101,7 @@ struct MangaReaderSettingsSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
+        .readerControlSurface()
     }
 
     private var tapZoneBinding: Binding<MangaTapZoneLayout> {
@@ -132,9 +133,7 @@ struct MangaReaderSettingsSheet: View {
                     mode: mode,
                     isSelected: series.resolved.readingMode == mode
                 ) {
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.setReadingMode(mode)
-                    }
+                    series.setReadingMode(mode)
                 }
             }
         }
@@ -194,7 +193,7 @@ struct MangaReaderSettingsSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 2)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
+        .readerControlSurface()
     }
 
     // MARK: - Full Sheet
@@ -204,17 +203,13 @@ struct MangaReaderSettingsSheet: View {
             readingMode: Binding(
                 get: { series.resolved.readingMode },
                 set: { mode in
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.setReadingMode(mode)
-                    }
+                    series.setReadingMode(mode)
                 }
             ),
             direction: Binding(
                 get: { series.resolved.direction },
                 set: { dir in
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.setDirection(dir)
-                    }
+                    series.setDirection(dir)
                 }
             ),
             tapZones: Binding(
@@ -248,15 +243,11 @@ struct MangaReaderSettingsSheet: View {
         Section {
             if series.hasOverrides {
                 Button("Use for all series") {
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.makeDefault()
-                    }
+                    series.makeDefault()
                 }
 
                 Button("Reset this series to default", role: .destructive) {
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        series.reset()
-                    }
+                    series.reset()
                 }
             } else {
                 Text("This series uses the default layout")
@@ -363,9 +354,7 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
                         mode: mode,
                         isSelected: readingMode == mode
                     ) {
-                        withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                            readingMode = mode
-                        }
+                        readingMode = mode
                     }
                 }
             }
@@ -387,9 +376,7 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
                     icon: "arrow.right",
                     isSelected: direction == .leftToRight
                 ) {
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        direction = .leftToRight
-                    }
+                    direction = .leftToRight
                 }
 
                 directionCard(
@@ -397,9 +384,7 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
                     icon: "arrow.left",
                     isSelected: direction == .rightToLeft
                 ) {
-                    withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) {
-                        direction = .rightToLeft
-                    }
+                    direction = .rightToLeft
                 }
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
@@ -423,7 +408,7 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
             VStack(spacing: 6) {
                 AppIcon(systemName: icon, size: 22)
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .foregroundStyle(isSelected ? AppTheme.selectionAccent : AppTheme.mutedForeground)
 
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))
@@ -438,8 +423,9 @@ struct MangaReaderSettingsContent<LayoutScope: View, BottomContent: View>: View 
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? (AppTheme.primaryFill) : Color.clear, lineWidth: 2)
+                    .stroke(isSelected ? AppTheme.primaryFill : Color.clear, lineWidth: 2)
             )
+            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isSelected)
         }
         .buttonStyle(AppPlainButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -677,13 +663,14 @@ struct ReadingModeCard: View {
     let mode: MangaReadingMode
     let isSelected: Bool
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
                 AppIcon(systemName: mode.iconName, size: 22)
                     .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .foregroundStyle(isSelected ? AppTheme.selectionAccent : AppTheme.mutedForeground)
                     .frame(height: 26)
 
                 Text(mode.displayName)
@@ -692,15 +679,9 @@ struct ReadingModeCard: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 70)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? (AppTheme.primaryFill) : Color.clear, lineWidth: 2)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .readerControlSurface(selected: isSelected)
+            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isSelected)
+            .contentShape(Rectangle())
         }
         .buttonStyle(AppPlainButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])

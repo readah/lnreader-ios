@@ -156,9 +156,10 @@ struct ReaderSettings: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
 
-                compactControls
+                ScrollView { compactControls.padding(.bottom, 12) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(AppTheme.canvas)
             .onDisappear { commitChanges() }
             .appSheet(isPresented: $showCustomize, systemBackground: true) { customizeSheet }
         }
@@ -214,36 +215,27 @@ struct ReaderSettings: View {
         .transition(.opacity)
     }
 
-    /// `A` small and `A` large either side of a hairline, in one glass capsule,
-    /// paired with a glass toggle pill for justification and bionic reading.
+    /// Font size and two independent text toggles, each a full touch target.
     private var fontSizeRow: some View {
-        AppGlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                HStack(spacing: 0) {
-                    fontSizeStep(15, delta: -1)
-                    Rectangle()
-                        .fill(.separator)
-                        .frame(width: 1, height: 22)
-                        .accessibilityHidden(true)
-                    fontSizeStep(21, delta: 1)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: GlassMetrics.side)
-                .appGlassEffect(.regular.interactive(), in: .capsule)
-
-                HStack(spacing: 4) {
-                    GlassToggleSegment(symbol: "text.justify", label: "Justify text", isOn: justifyText) {
-                        justifyText.toggle()
-                    }
-                    GlassToggleSegment(symbol: "bold", label: "Bionic reading", isOn: localBionicReading) {
-                        localBionicReading.toggle()
-                        commitChanges()
-                    }
-                }
-                .padding(4)
-                .frame(height: GlassMetrics.side)
-                .appGlassEffect(.regular.interactive(), in: .capsule)
+        HStack(spacing: 10) {
+            HStack(spacing: 0) {
+                fontSizeStep(15, delta: -1)
+                Divider().frame(height: 20)
+                fontSizeStep(21, delta: 1)
             }
+            .readerControlSurface()
+
+            HStack(spacing: 2) {
+                ReaderToggleSegment(symbol: "text.justify", label: "Justify text", isOn: justifyText) {
+                    justifyText.toggle()
+                }
+                ReaderToggleSegment(symbol: "bold", label: "Bionic reading", isOn: localBionicReading) {
+                    localBionicReading.toggle()
+                    commitChanges()
+                }
+            }
+            .padding(2)
+            .readerControlSurface()
         }
     }
 
@@ -277,7 +269,7 @@ struct ReaderSettings: View {
                 .accessibilityHidden(true)
 
             AppSlider(value: Binding(get: { 1 - dimLevel }, set: { dimLevel = 1 - $0 }), in: 0...1)
-                .tint(.primary)
+                .tint(AppTheme.selectionAccent)
                 .accessibilityLabel("Brightness")
 
             AppIcon(systemName: "sun.max", size: 17, relativeTo: .body)
@@ -1007,6 +999,7 @@ struct ThemePickerCard: View {
     /// reader marks the one you are on.
     var showsSelectedMark = false
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -1029,14 +1022,17 @@ struct ThemePickerCard: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(Color.primary.opacity(0.85), lineWidth: isSelected ? 2.5 : 0)
+                    .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isSelected)
             )
             .overlay(
                 Group {
-                    if isSelected && showsSelectedMark {
+                    if showsSelectedMark {
                         Text("*")
                             .font(.system(size: 19, weight: .bold))
                             .foregroundColor(preset.text.isEmpty ? .secondary : (Color(hex: preset.text) ?? .secondary))
-                            .opacity(0.6)
+                            .opacity(isSelected ? 0.6 : 0)
+                            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isSelected)
+                            .accessibilityHidden(true)
                             .padding([.top, .trailing], 8)
                     }
                 },
@@ -1044,6 +1040,7 @@ struct ThemePickerCard: View {
             )
         }
         .buttonStyle(AppPlainButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

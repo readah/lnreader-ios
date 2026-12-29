@@ -6,13 +6,14 @@ import SwiftData
 import SwiftUI
 
 struct ChapterListView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let entry: Entry?
     var allChapters: [ChapterDisplay] = []
     let chapters: [ChapterDisplay]
     let totalCount: Int
     let filteredCount: Int
+    let unreadCount: Int
+    let downloadedCount: Int
     /// Print each chapter's number beside its title (novels).
     var showsChapterNumbers = false
     /// A row to light briefly, after the page scrolls to it.
@@ -47,55 +48,39 @@ struct ChapterListView: View {
     @Environment(\.coverTint) private var coverTint
     @Environment(\.coverTintStrength) private var tintStrength
     @State private var visibleTrailingID: String?
-    @State private var showSearchField = false
     @State private var showScanlators = false
     @FocusState private var searchFocused: Bool
 
     private var isFiltered: Bool { selectedFilter != .all || !searchText.isEmpty }
-    private var headerButtons: some View {
-        HStack(spacing: 0) {
-            searchButton
-            filterMenu
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            AppIcon(systemName: "magnifyingglass", size: 15)
+                .foregroundStyle(AppTheme.mutedForeground)
+                .accessibilityHidden(true)
+            TextField(searchLimitedToLoaded ? "Search loaded chapters" : "Find a chapter", text: $searchText)
+                .font(.subheadline)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searchFocused)
+                .onSubmit { searchFocused = false }
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    AppIcon(systemName: "xmark.circle.fill", size: 15)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear chapter search")
+            }
         }
         .foregroundStyle(AppTheme.foreground)
-    }
-
-    private var chapterCard: some View {
-        RoundedRectangle(cornerRadius: 10)
-            .fill(AppTheme.panel)
-            .overlay {
-                if let coverTint, tintStrength > 0 {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(coverTint.opacity(tintStrength * 0.06))
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-    }
-
-    // Inserting the field reflows every visible chapter row. The glass search
-    // button keeps its press feedback; the list itself shouldn't rebound.
-    private var searchAnimation: Animation? {
-        reduceMotion ? nil : .spring(AppMotion.surfaceSpring(duration: 0.36))
-    }
-
-    private var searchButton: some View {
-        Button {
-            withAnimation(searchAnimation) {
-                showSearchField.toggle()
-                if !showSearchField { searchText = "" }
-            }
-            searchFocused = showSearchField
-        } label: {
-            AppIcon(systemName: showSearchField ? "xmark" : "magnifyingglass", size: 17)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .frame(minHeight: 44)
+        .background(AppTheme.panel, in: .rect(cornerRadius: 7))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7).strokeBorder(AppTheme.subtleBorder)
+                .allowsHitTesting(false)
         }
-        .buttonStyle(AppPlainButtonStyle())
-        .accessibilityLabel(showSearchField ? "Close chapter search" : "Search chapters")
     }
 
     /// Every scanlator in the list, for the scanlator sheet.
@@ -145,34 +130,35 @@ struct ChapterListView: View {
                     Text("Chapters").font(.title3.weight(.semibold))
                         .foregroundStyle(AppTheme.foreground)
                         .accessibilityAddTraits(.isHeader)
-                    Text(chapterCountLabel)
-                        .font(.caption.monospacedDigit()).foregroundStyle(AppTheme.mutedForeground)
+                    if !isLoading || totalCount > 0 {
+                        Text("\(unreadCount) unread · \(downloadedCount) downloaded" +
+                             (searchLimitedToLoaded ? " in known chapters" : ""))
+                            .font(.caption.monospacedDigit()).foregroundStyle(AppTheme.mutedForeground)
+                    }
                     if let fetchStatus {
                         Text(fetchStatus)
                             .font(.caption).foregroundStyle(AppTheme.mutedForeground)
                     }
                 }
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                headerButtons
+                filterMenu.foregroundStyle(AppTheme.foreground)
             }
-            .padding(.top, 8)
+            searchField
+            Text(chapterCountLabel)
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(AppTheme.mutedForeground)
 
             // Only a jump into the middle leaves a previous window. A leading
             // row appearing is also how the reader scrolls upward to the book
             // header, so it must never issue a prepend and force an anchor.
             if hasMoreBefore { feedControl(before: true) }
-            if showSearchField {
-                GlassSearchField(prompt: searchLimitedToLoaded ? "Search loaded chapters" : "Chapter name or number", text: $searchText, focus: $searchFocused)
-                    .transition(.blurReplace.combined(with: .offset(y: -6)))
-            }
-
             if chapters.isEmpty && isLoading {
                 // Initial fetch progress is shown in the pinned refresh
                 // button. Preserve the loading card's size below the fold.
                 Text("Waiting for chapters…")
                     .font(Typography.small).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 64)
-                    .background(chapterCard)
+                    .background(AppTheme.panel, in: .rect(cornerRadius: 8))
             } else if chapters.isEmpty {
                 ContentUnavailableView(isFiltered ? (searchLimitedToLoaded ? "No matches in loaded chapters" : "No matching chapters") : "No chapters yet", systemImage: "text.magnifyingglass")
             } else if (entry?.kind ?? chapters.first?.kind ?? .novel) == .manga {
@@ -186,9 +172,11 @@ struct ChapterListView: View {
             }
             feedControl(before: false)
         }
-        .padding(.horizontal)
-        .animation(searchAnimation, value: showSearchField)
-        .onAppear { showSearchField = !searchText.isEmpty }
+        .padding(.top, 16)
+        .overlay(alignment: .top) {
+            Rectangle().fill(AppTheme.subtleBorder).frame(height: 1).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
         // The first short native window may become visible while its fetch
         // task is still retiring. Recheck the actual visible edge when idle.
         .onChange(of: isPaging || pageControlsDisabled) {
@@ -283,8 +271,11 @@ struct ChapterListView: View {
         }
         .coordinateSpace(name: ChapterSelection.coordinateSpace)
         .chapterDragSelection(selection, orderedPaths: { chapters.map(\.path) })
-        .background(chapterCard)
-        .clipShape(.rect(cornerRadius: 10))
+        .background {
+            if let coverTint, tintStrength > 0 {
+                coverTint.opacity(tintStrength * 0.06)
+            }
+        }
     }
 }
 
@@ -337,6 +328,16 @@ struct ChapterDisplay: Identifiable, Hashable {
     /// Stored chapters only: `Chapter.hidden`. A source chapter has no stored
     /// decision yet, so `ScanlatorRules` is applied to those at the call site.
     let hidden: Bool
+
+    /// Both search surfaces match exact fractional numbers and scanlator
+    /// names, retaining every matching release. The full directory prints
+    /// ordinals for both kinds; the detail view prints them for novels only.
+    func matchesSearch(_ query: String, number: Double?, showsOrdinal: Bool) -> Bool {
+        if query.isEmpty || name.localizedCaseInsensitiveContains(query)
+            || scanlator?.localizedCaseInsensitiveContains(query) == true { return true }
+        guard let number, number.isFinite else { return false }
+        return chapterNumber == number || (showsOrdinal && Double(position) + 1 == number)
+    }
 
     /// Shared so a row does not rebuild a format style per access.
     private static let releaseStyle = Date.FormatStyle()
@@ -536,6 +537,8 @@ struct ChapterDirectoryView: View {
 
     private var filtered: [ChapterDisplay] {
         let displayed = ascending ? chapters : Array(chapters.reversed())
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = Double(query)
         return displayed.filter { chapter in
             let included: Bool
             switch selectedFilter {
@@ -544,7 +547,7 @@ struct ChapterDirectoryView: View {
             case .downloaded: included = chapter.downloaded
             case .bookmarked: included = chapter.bookmarked
             }
-            return included && (search.isEmpty || chapter.name.localizedCaseInsensitiveContains(search) || String(chapter.position + 1) == search.trimmingCharacters(in: .whitespaces))
+            return included && chapter.matchesSearch(query, number: number, showsOrdinal: true)
         }
     }
 

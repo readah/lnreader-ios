@@ -70,10 +70,9 @@ struct BookmarksView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Picker("Bookmark type", selection: $selection) {
-                ForEach(Kind.allCases) { kind in Text(kind.rawValue).tag(kind) }
+            AppSlidingPicker(title: "Bookmark type", selection: $selection, options: Kind.allCases) {
+                $0.rawValue
             }
-            .pickerStyle(.segmented)
             .padding(.horizontal, 16)
 
             List {
@@ -114,6 +113,8 @@ struct BookmarksView: View {
                     }
                 } header: {
                     Text(book.entry.displayTitle)
+                        .font(Typography.caption)
+                        .foregroundStyle(AppTheme.mutedForeground)
                 }
             }
         }
@@ -137,15 +138,16 @@ struct BookmarksView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(chapter.name).font(Typography.body)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(AppTheme.foreground)
                             .lineLimit(2)
                         if let scanlator = chapter.scanlator, !scanlator.isEmpty {
-                            Text(scanlator).font(Typography.caption).foregroundStyle(.secondary)
+                            Text(scanlator).font(Typography.caption).foregroundStyle(AppTheme.mutedForeground)
                         }
                     }
                     Spacer(minLength: 4)
                     AppIcon(systemName: "bookmark.fill", size: 15)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.selectionAccent)
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
@@ -227,7 +229,7 @@ private struct BookmarkBookRow: View {
                     .lineLimit(2)
                 Text("\(book.highlights.count) \(book.highlights.count == 1 ? "highlight" : "highlights") · \(book.chapterCount) \(book.chapterCount == 1 ? "chapter" : "chapters")")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.mutedForeground)
             }
         }
         .padding(.vertical, 4)
@@ -313,7 +315,7 @@ private struct BookmarkedBookView: View {
                                     HighlightRow(highlight: highlight)
                                 }
                                 .buttonStyle(AppPlainButtonStyle())
-                                .swipeActions(edge: .trailing) {
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button(role: .destructive) {
                                         modelContext.delete(highlight)
                                         try? modelContext.save()
@@ -361,11 +363,11 @@ private struct HighlightRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(highlight.text.replacingOccurrences(of: "\n", with: " "))
                     .font(.body)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(AppTheme.foreground)
                     .lineLimit(3)
                 Text(highlight.createdAt.formatted(date: .abbreviated, time: .omitted))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.mutedForeground)
             }
         }
         .padding(.vertical, 2)

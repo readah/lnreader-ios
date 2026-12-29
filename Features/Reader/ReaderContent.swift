@@ -10,6 +10,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 #if os(iOS)
     struct ReaderContent: UIViewRepresentable, Equatable {
         let htmlContent: String
+        var chapterHeading: String = ""
         let fontSize: Double
         let lineHeight: Double
         let fontFamily: String
@@ -40,6 +41,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             weak var bridge: ReaderContentBridge?
             
             var loadedHtmlContent: String?
+            var loadedHeading: String?
             var loadedFontSize: Double?
             var loadedLineHeight: Double?
             var loadedFontFamily: String?
@@ -262,6 +264,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             #endif
             
             let contentChanged = context.coordinator.loadedHtmlContent != htmlContent ||
+                                 context.coordinator.loadedHeading != chapterHeading ||
                                  context.coordinator.loadedBionicReading != bionicReading
             let styleChanged = context.coordinator.loadedFontSize != fontSize ||
                                context.coordinator.loadedLineHeight != lineHeight ||
@@ -347,6 +350,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                 webView.loadHTMLString(html, baseURL: baseURL)
                 
                 context.coordinator.loadedHtmlContent = htmlContent
+                context.coordinator.loadedHeading = chapterHeading
                 context.coordinator.loadedFontSize = fontSize
                 context.coordinator.loadedLineHeight = lineHeight
                 context.coordinator.loadedFontFamily = fontFamily
@@ -428,6 +432,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 
         static func == (lhs: ReaderContent, rhs: ReaderContent) -> Bool {
             lhs.htmlContent == rhs.htmlContent &&
+            lhs.chapterHeading == rhs.chapterHeading &&
             lhs.fontSize == rhs.fontSize &&
             lhs.lineHeight == rhs.lineHeight &&
             lhs.fontFamily == rhs.fontFamily &&
@@ -453,6 +458,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 #else
     struct ReaderContent: NSViewRepresentable, Equatable {
         let htmlContent: String
+        var chapterHeading: String = ""
         let fontSize: Double
         let lineHeight: Double
         let fontFamily: String
@@ -478,6 +484,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 
         class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             var loadedHtmlContent: String?
+            var loadedHeading: String?
             var loadedFontSize: Double?
             var loadedLineHeight: Double?
             var loadedFontFamily: String?
@@ -559,6 +566,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
             context.coordinator.onTap = onTap
             
             let contentChanged = context.coordinator.loadedHtmlContent != htmlContent ||
+                                 context.coordinator.loadedHeading != chapterHeading ||
                                  context.coordinator.loadedBionicReading != bionicReading
             let styleChanged = context.coordinator.loadedFontSize != fontSize ||
                                context.coordinator.loadedLineHeight != lineHeight ||
@@ -583,6 +591,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
                 webView.loadHTMLString(html, baseURL: baseURL)
                 
                 context.coordinator.loadedHtmlContent = htmlContent
+                context.coordinator.loadedHeading = chapterHeading
                 context.coordinator.loadedFontSize = fontSize
                 context.coordinator.loadedLineHeight = lineHeight
                 context.coordinator.loadedFontFamily = fontFamily
@@ -664,6 +673,7 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 
         static func == (lhs: ReaderContent, rhs: ReaderContent) -> Bool {
             lhs.htmlContent == rhs.htmlContent &&
+            lhs.chapterHeading == rhs.chapterHeading &&
             lhs.fontSize == rhs.fontSize &&
             lhs.lineHeight == rhs.lineHeight &&
             lhs.fontFamily == rhs.fontFamily &&
@@ -692,6 +702,14 @@ private let readerLog = Logger(subsystem: "com.lnreader", category: "reader")
 
 extension ReaderContent {
     func readerHTML(content: String) -> String {
+        // A visual chapter lead must never become a TTS paragraph or a new
+        // DOM text offset: stored highlights and resume positions use those.
+        // The attribute is escaped as HTML, not interpolated into script/CSS.
+        let heading = chapterHeading
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
         let resolvedBg = backgroundColorHex.isEmpty ? "transparent" : backgroundColorHex
         let resolvedText = textColorHex.isEmpty ? "#2c2c2e" : textColorHex
 
@@ -745,6 +763,14 @@ extension ReaderContent {
                 height: auto;
             }
             \(darkMediaQuery)
+            body:not([data-reader-heading=""]):not(:has(h1, h2, h3)):not(.tts-speech-mode)::before {
+                content: attr(data-reader-heading);
+                display: block;
+                font: 600 1.6em/1.15 Georgia, serif;
+                letter-spacing: -0.025em;
+                margin-bottom: 0.8em;
+                overflow-wrap: anywhere;
+            }
             p {
                 margin-bottom: 1em;
                 text-align: var(--reader-text-align) !important;
@@ -758,12 +784,12 @@ extension ReaderContent {
             h1 { font-size: 1.5em; }
             h2 { font-size: 1.3em; }
             h3 { font-size: 1.15em; }
-            a { color: #FA2D48; text-decoration: none; }
+            a { color: inherit; text-underline-offset: .16em; }
             blockquote {
-                border-left: 3px solid #FA2D48;
+                border-inline-start: 3px solid currentColor;
                 padding-left: 1em;
                 margin: 1em 0;
-                color: #8e8e93;
+                color: inherit;
             }
             hr { border: none; border-top: 1px solid #3a3a3c; margin: 2em 0; }
             em { font-style: italic; }
@@ -775,8 +801,7 @@ extension ReaderContent {
                 width: 6px;
                 height: 6px;
                 border-radius: 999px;
-                background: #FA2D48;
-                box-shadow: 0 0 8px rgba(250, 45, 72, 0.8);
+                background: currentColor;
                 opacity: 0;
                 pointer-events: none;
                 transition: transform 0.2s ease, opacity 0.2s ease;
@@ -817,7 +842,7 @@ extension ReaderContent {
             }
             </style>
             </head>
-            <body>
+            <body data-reader-heading="\(heading)">
             \(content)
             <div id="tts-dot"></div>
             <div id="line-focus-ruler"></div>

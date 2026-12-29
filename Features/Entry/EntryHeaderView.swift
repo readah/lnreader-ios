@@ -1,9 +1,10 @@
-// Compact book identity and one primary action. The actual cover is the zoom
-// anchor; the layout leaves room for chapters, instead of a fixed screen hero.
+// The hero shows the source's actual book identity. The cover remains the
+// transition anchor, and the reading action uses the parent’s exact chapter.
 import SwiftUI
 
 struct EntryHeaderView<Actions: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var suppressTap = false
 
     var transitionNamespace: Namespace.ID? = nil
@@ -11,103 +12,104 @@ struct EntryHeaderView<Actions: View>: View {
     let author: String?
     var artist: String? = nil
     let cover: String?
+    let kind: ContentKind
     let status: EntryStatus
-    var source: String? = nil
+    let sourceName: String
+    let source: (any CatalogSource)?
     var hasStartedReading = true
     var isFinished = false
     var continueChapterName: String? = nil
     var canStartReading = true
+    var chaptersPending = false
     var inLibrary = false
     var isAddingToLibrary = false
     let onContinueReading: () -> Void
-    let onToggleLibrary: () -> Void
+    let onLibraryAction: () -> Void
     var onScrollToCurrent: (() -> Void)? = nil
     var onCopyTitle: (() -> Void)? = nil
     @ViewBuilder var actions: Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
-                    artwork
-                    identity
-                }
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    artwork
-                    identity
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            let identityLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            identityLayout {
+                artwork
+                identity
             }
-            VStack(alignment: .leading, spacing: 4) {
-                let actionLayout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                    : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-                actionLayout {
-                    continueButton
-                    libraryButton
-                }
-                if !isFinished, let chapter = continueChapterName, !chapter.isEmpty {
-                    Text(chapter)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.mutedForeground)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                        .accessibilityLabel(Text("Next chapter: " + chapter))
-                }
+            HStack(alignment: .center, spacing: 8) {
+                continueButton
+                libraryButton
             }
             actions
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.top, 12)
+        .padding(.top, 8)
     }
 
     private var artwork: some View {
-        EntryCoverView(url: cover, aspectRatio: 2 / 3, cornerRadius: 8)
-            .frame(width: 96, height: 144)
+        EntryCoverView(url: cover, aspectRatio: 5.0 / 7, cornerRadius: 7)
+            .frame(width: 105, height: 147)
+            .overlay {
+                RoundedRectangle(cornerRadius: 7).strokeBorder(AppTheme.subtleBorder)
+            }
             .background { BookHeroAnchor() }
             .accessibilityHidden(true)
     }
 
     private var byline: String? {
         var names: [String] = []
-        for name in [author, artist].compactMap({ $0?.trimmingCharacters(in: .whitespaces) })
+        for name in [author, artist].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
             where !name.isEmpty && !names.contains(name) {
             names.append(name)
         }
         return names.isEmpty ? nil : names.joined(separator: " · ")
     }
 
-    private var statusLine: String {
-        [status == .unknown ? nil : status.displayName, source]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-    }
-
     private var identity: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(kind == .manga ? "Manga" : "Light novel")
+                .font(.caption.weight(.bold))
+                .textCase(.uppercase)
+                .tracking(1.1)
+                .foregroundStyle(AppTheme.selectionAccent)
             Text(name)
-                .font(.title2.weight(.bold))
+                .font(.system(.title, design: .serif))
                 .foregroundStyle(AppTheme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .onLongPressGesture(minimumDuration: 0.5) { onCopyTitle?() }
                 .accessibilityAction(named: Text("Copy title")) { onCopyTitle?() }
-
             if let byline {
-                Text(byline)
-                    .font(.subheadline)
+                Text(byline).font(.subheadline)
                     .foregroundStyle(AppTheme.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !statusLine.isEmpty {
-                Text(statusLine)
-                    .font(.caption)
+            HStack(spacing: 5) {
+                if let source {
+                    SourceIconView(source: source, size: 20).accessibilityHidden(true)
+                }
+                Text(sourceName).font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.mutedForeground)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 2)
+            if status != .unknown {
+                HStack(spacing: 6) {
+                    Circle().frame(width: 6, height: 6).accessibilityHidden(true)
+                    Text(status.displayName).font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(AppTheme.sage)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var readingTitle: String {
+        if isFinished { return "All caught up" }
+        if !canStartReading { return chaptersPending ? "Loading chapters…" : "No chapters to read" }
+        return hasStartedReading ? "Resume reading" : "Start reading"
     }
 
     private var continueButton: some View {
@@ -118,22 +120,31 @@ struct EntryHeaderView<Actions: View>: View {
             }
             onContinueReading()
         } label: {
-            AppLabel(
-                isFinished ? "All caught up" : (hasStartedReading ? "Continue" : "Start reading"),
-                systemName: isFinished ? "checkmark" : "book",
-                size: 16, relativeTo: .body
-            )
-            .font(.subheadline.weight(.semibold))
+            HStack(spacing: 9) {
+                AppIcon(systemName: isFinished ? "checkmark" : "book", size: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(readingTitle).font(.subheadline.weight(.semibold))
+                    if !isFinished, let chapter = continueChapterName, !chapter.isEmpty {
+                        Text(chapter).font(.caption)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if canStartReading && !dynamicTypeSize.isAccessibilitySize {
+                    AppIcon(systemName: "chevron.right", size: 12).accessibilityHidden(true)
+                }
+            }
+            .multilineTextAlignment(.leading)
             .foregroundStyle(AppTheme.onPrimaryFill)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .background(AppTheme.selectionAccent, in: .rect(cornerRadius: 8))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .background(AppTheme.primaryFill, in: .rect(cornerRadius: 8))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppPlainButtonStyle())
         .disabled(!canStartReading)
-        .opacity(canStartReading ? 1 : 0.45)
+        .opacity(canStartReading ? 1 : 0.6)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.4).onEnded { _ in
                 guard canStartReading, let onScrollToCurrent else { return }
@@ -143,6 +154,7 @@ struct EntryHeaderView<Actions: View>: View {
                 onScrollToCurrent()
             }
         )
+        .accessibilityLabel(readingTitle)
         .accessibilityValue(continueChapterName ?? "")
         .accessibilityAction(named: Text("Scroll to current chapter")) {
             if canStartReading { onScrollToCurrent?() }
@@ -151,23 +163,29 @@ struct EntryHeaderView<Actions: View>: View {
     }
 
     private var libraryButton: some View {
-        Button(action: onToggleLibrary) {
-            AppLabel(inLibrary ? "Saved" : "Library",
-                     systemName: inLibrary ? "heart.fill" : "heart",
-                     size: 16, relativeTo: .body)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(AppTheme.foreground)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(minHeight: 44)
-                .background {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+        Button(action: onLibraryAction) {
+            ZStack {
+                if isAddingToLibrary {
+                    ProgressView().controlSize(.small)
+                } else {
+                    AppIcon(systemName: inLibrary ? "checkmark" : "plus", size: 20)
+                        .contentTransition(reduceMotion ? .identity : .opacity)
                 }
-                .contentShape(Rectangle())
+            }
+            .animation(AppMotion.quickReveal(reduceMotion: reduceMotion), value: inLibrary)
+            .foregroundStyle(AppTheme.selectionAccent)
+            .frame(width: 58, height: 58)
+            .background(inLibrary ? AppTheme.selectionSurface : AppTheme.panel,
+                        in: .rect(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(inLibrary ? AppTheme.selectionAccent : AppTheme.subtleBorder)
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppPlainButtonStyle())
         .disabled(isAddingToLibrary)
-        .accessibilityLabel(inLibrary ? "Remove from library" : "Add to library")
+        .accessibilityLabel(inLibrary ? "Manage library categories" : "Add to library")
+        .accessibilityValue(inLibrary ? "In library" : "")
     }
 }

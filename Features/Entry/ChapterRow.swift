@@ -80,17 +80,35 @@ struct ChapterRow: View {
             mainButton
 
             if let entry, showsDownload {
-                // The control keeps its 52pt slot at all times. Only opacity and
+                // The control keeps its 44pt slot at all times. Only opacity and
                 // scale change on selection: animating its width (and the
                 // indicator's) used to change the title's proposed width on
                 // every frame, re-wrapping text and re-measuring every row.
-                ChapterDownloadControl(entry: entry, chapter: chapter)
-                    .padding(.trailing, 8)
-                    .frame(width: 52, height: 44)
+                ChapterDownloadControl(entry: entry, chapterPath: chapter.path)
+                    .frame(width: 44, height: 44)
                     .opacity(isSelecting ? 0 : 1)
                     .scaleEffect(isSelecting && !reduceMotion ? 0.72 : 1)
                     .allowsHitTesting(!isSelecting)
+                    .accessibilityHidden(isSelecting)
                     .animation(selectionSpring, value: isSelecting)
+            }
+            if let selection {
+                // Same selection and toolbar as a hold, also discoverable
+                // without a gesture. Never create a synthetic chapter action.
+                Button {
+                    Haptics.shared.selection()
+                    selection.begin(chapter.path)
+                } label: {
+                    AppIcon(systemName: "ellipsis", size: 16)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.foreground)
+                .opacity(isSelecting ? 0 : 1)
+                .allowsHitTesting(!isSelecting)
+                .accessibilityHidden(isSelecting)
+                .accessibilityLabel("Actions for \(chapter.name)")
             }
         }
         .frame(minHeight: 60)
@@ -143,31 +161,32 @@ struct ChapterRow: View {
                 directory: directory, chapterPosition: directory == nil ? nil : chapter.position
             )
         } label: {
-            HStack(spacing: 12) {
-                if showsNumber {
-                    Text(String(chapter.position + 1))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(AppTheme.mutedForeground)
-                        .frame(minWidth: 28, alignment: .leading)
+            HStack(spacing: 8) {
+                VStack(spacing: 3) {
+                    if showsNumber {
+                        Text(String(chapter.position + 1))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(AppTheme.mutedForeground)
+                    }
+                    if chapter.unread {
+                        Circle().fill(AppTheme.selectionAccent).frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                    } else {
+                        AppIcon(systemName: "checkmark", size: 11)
+                            .foregroundStyle(AppTheme.quietForeground)
+                            .accessibilityHidden(true)
+                    }
                 }
+                .frame(minWidth: showsNumber ? 24 : 16)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Circle()
-                            .fill(chapter.unread ? AppTheme.selectionAccent : .clear)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                        Text(chapter.name)
-                            .font(.subheadline.weight(chapter.unread ? .semibold : .regular))
-                            .foregroundStyle(chapter.unread ? AppTheme.foreground : AppTheme.mutedForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(chapter.name)
+                        .font(.subheadline.weight(chapter.unread ? .semibold : .regular))
+                        .foregroundStyle(chapter.unread ? AppTheme.foreground : AppTheme.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !metadata.isEmpty {
-                        Text(metadata)
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.mutedForeground)
+                        Text(metadata).font(.caption).foregroundStyle(AppTheme.mutedForeground)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, 12)
                     }
                 }
 
@@ -191,14 +210,14 @@ struct ChapterRow: View {
             // vacates while the indicator rides in from the leading overlay.
             .offset(x: isSelecting ? 34 : 0)
             .animation(selectionSpring, value: isSelecting)
-            .padding(.leading, 16)
-            .padding(.trailing, showsDownload ? 4 : 16)
+            .padding(.leading, 2)
+            .padding(.trailing, showsDownload ? 4 : 8)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .overlay(alignment: .leading) {
                 // Fixed gutter, not another HStack column: long chapter titles keep their width.
                 leadingIndicator
-                    .padding(.leading, 16)
+                    .padding(.leading, 2)
             }
             .contentShape(Rectangle())
             .bookTransitionSource(chapter.path, in: chapterTransition)
@@ -215,14 +234,14 @@ struct ChapterRow: View {
 /// download exists the same spot opens a menu for what can be done to it.
 struct ChapterDownloadControl: View {
     let entry: Entry
-    let chapter: ChapterDisplay
+    let chapterPath: String
     private let downloads = ChapterDownloadManager.shared
 
     private var status: ChapterDownloadStatus {
         downloads.status(sourceKey: entry.sourceKey, entryURL: entry.url,
-                         chapterURL: chapter.path, downloaded: entry.isLocal)
+                         chapterURL: chapterPath, downloaded: entry.isLocal)
     }
-    private var item: DownloadItem? { downloads.storedItem(chapter.path, in: entry) }
+    private var item: DownloadItem? { downloads.storedItem(chapterPath, in: entry) }
 
     var body: some View {
         let state = status
@@ -232,7 +251,7 @@ struct ChapterDownloadControl: View {
             if state == .none {
                 Button {
                     Haptics.shared.impact(.light)
-                    downloads.download(chapter.path, in: entry)
+                    downloads.download(chapterPath, in: entry)
                 } label: { hitTarget }
                     .buttonStyle(AppPlainButtonStyle())
                     .accessibilityLabel(label(for: state))

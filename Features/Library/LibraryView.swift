@@ -13,6 +13,7 @@ struct LibraryView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.modelContext) private var modelContext
     @Environment(\.isReaderPresented) private var isReaderPresented
     @Environment(SourceManager.self) private var sourceManager
@@ -30,6 +31,14 @@ struct LibraryView: View {
     @State private var searchText = ""
     private var pageSearch: AppPageSearch { AppPageSearch(text: $searchText, prompt: "Search library") }
     @State private var selectedCategory: Category?
+    @Namespace private var kindIndicator
+
+    /// Only an intentional change of scope replays the shelf's arrival.
+    /// A count pass, cover download, or a new chapter must not.
+    private struct ShelfScope: Equatable {
+        let category: PersistentIdentifier?
+        let kind: LibraryKindFilter
+    }
     @AppStorage("general.defaultSortOrder") private var defaultSortOrder: SortOrder = .lastRead
     @AppStorage("general.defaultSortDirection") private var defaultSortDirection: SortDirection = .descending
     /// Sort overrides, one per category (`LibrarySortStore`).
@@ -49,6 +58,8 @@ struct LibraryView: View {
     /// sort has nothing to sort by, and showing it anyway reshuffles the grid
     /// the moment the counts arrive.
     @State private var hasLoadedCounts = false
+    /// Only publish the aggregate for a complete count pass over this library.
+    @State private var summaryCounts: (titles: Int, unread: Int)?
     private var badgePrefs = LibraryBadgePrefs()
     @State private var showOptionsSheet = false
     @State private var optionsTab: LibraryOptionsSheet.Tab = .sort
@@ -231,25 +242,105 @@ struct LibraryView: View {
         kindFilterRaw = raw
     }
 
-    private var kindOptions: [LibraryKindFilter] { [.all, .manga, .novels] }
+    private var kindOptions: [LibraryKindFilter] { [.all, .novels, .manga] }
 
     private var kindPicker: some View {
-        Picker("Library content", selection: Binding(get: { kindFilterRaw }, set: selectKind)) {
+        HStack(spacing: 2) {
             ForEach(kindOptions) { option in
-                Text(option.title).tag(option.rawValue)
+                let selected = kindFilterRaw == option.rawValue
+                Button { selectKind(option.rawValue) } label: {
+                    Text(option.title)
+                        .font(Typography.caption.weight(.semibold))
+                        .foregroundStyle(selected ? AppTheme.foreground : AppTheme.mutedForeground)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selected {
+                                if reduceMotion {
+                                    RoundedRectangle(cornerRadius: 5).fill(AppTheme.raised)
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 5).fill(AppTheme.raised)
+                                        .matchedGeometryEffect(id: "kind-selection", in: kindIndicator)
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AppPlainButtonStyle())
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 3)
+        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 7))
+        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: kindFilterRaw)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Library content")
     }
 
-    /// One live Blood surface: the pinned controls never scroll with Metal's
-    /// retained row window or draw over the first/last row.
+    private var optionsSummary: some View {
+        let count = activeFilter.activeCount
+        return Button {
+            optionsTab = count == 0 ? .sort : .filter
+            showOptionsSheet = true
+        } label: {
+            HStack(spacing: 5) {
+                AppIcon(systemName: count == 0 ? "arrow.up.arrow.down" : "line.3.horizontal.decrease", size: 13)
+                Text(count == 0 ? activeSort.order.displayName : "\(count) \(count == 1 ? "filter" : "filters")")
+                    .font(Typography.caption).multilineTextAlignment(.trailing)
+            }
+            .foregroundStyle(count == 0 ? AppTheme.mutedForeground : AppTheme.selectionAccent)
+            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Library options")
+        .accessibilityValue("\(activeSort.order.displayName), \(activeSort.direction.rawValue), \(count) filters")
+    }
+
+    @ViewBuilder private var filterLine: some View {
+        let showKinds = showsKindPicker
+        if dynamicType.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) {
+                if showKinds {
+                    Picker("Library content", selection: Binding(get: { kindFilterRaw }, set: selectKind)) {
+                        ForEach(kindOptions) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.menu)
+                }
+                optionsSummary
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: 8) {
+                if showKinds { kindPicker }
+                Spacer(minLength: 0)
+                optionsSummary
+            }
+        }
+    }
+
+    private var shelfSummary: String {
+        let total = libraryCount
+        let titles = "\(total) \(total == 1 ? "title" : "titles")"
+        guard badgePrefs.settings.unread, let summaryCounts, summaryCounts.titles == total else { return titles }
+        return "\(titles) · \(summaryCounts.unread) unread"
+    }
+
+    /// The controls never overlay Metal's scroll window or the first/last row.
     private func libraryPage(_ kind: LibraryKindFilter) -> some View {
         let items = pageItems(for: kind)
-        return VStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(shelfSummary)
+                .font(Typography.caption)
+                .foregroundStyle(AppTheme.mutedForeground)
+                .padding(.horizontal, 20)
             pageSearch.field
-            if showsKindPicker { kindPicker }
+                .padding(.horizontal, 4)
             if !categories.isEmpty {
                 CategoryTabView(
                     categories: categories,
@@ -259,16 +350,20 @@ struct LibraryView: View {
                     onToggleUpdates: toggleUpdates
                 )
             }
-            if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if items.isEmpty {
-                emptyPage(kind).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
-                BloodLibraryRows(entries: items, display: displayMode, counts: filterCounts, onOpen: { entry in
-                    guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
-                    navigationPath.append(SavedBookOpen(entry: entry))
-                }, onRemove: handleDelete)
+            filterLine.padding(.horizontal, 20)
+            Group {
+                if items.isEmpty, activeSort.needsChapterCounts, !hasLoadedCounts {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if items.isEmpty {
+                    emptyPage(kind).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    BloodLibraryRows(entries: items, display: displayMode, counts: filterCounts, onOpen: { entry in
+                        guard swipeInteraction.allowsActivation(at: ProcessInfo.processInfo.systemUptime) else { return }
+                        navigationPath.append(SavedBookOpen(entry: entry))
+                    }, onRemove: handleDelete)
+                }
             }
+            .appPeerArrival(trigger: ShelfScope(category: selectedCategory?.persistentModelID, kind: kind))
         }
         .simultaneousGesture(kindSwipe)
     }
@@ -557,6 +652,7 @@ struct LibraryView: View {
         let ids = novels.map(\.persistentModelID)
         guard !ids.isEmpty else {
             filterCounts = [:]
+            summaryCounts = nil
             hasLoadedCounts = true
             return
         }
@@ -567,6 +663,8 @@ struct LibraryView: View {
             for: ids, container: modelContext.container, extras: countExtras)
         if Task.isCancelled { return }
         filterCounts = loaded
+        summaryCounts = loaded.count == ids.count
+            ? (ids.count, loaded.values.reduce(0) { $0 + $1.unread }) : nil
         hasLoadedCounts = true
     }
 

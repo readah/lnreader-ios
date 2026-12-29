@@ -25,24 +25,23 @@ struct HistoryRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 11) {
             RowCoverButton(entry: entry, stacked: earlierCount > 0 && !isExpanded, action: onOpenEntry)
 
-            details
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onOpenChapter)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityValue((history.chapter?.read ?? false) ? "Read" : "Unread")
-                .accessibilityHint("Opens the chapter")
+            Button(action: onOpenChapter) {
+                details
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue((history.chapter?.read ?? false) ? "Read" : "Unread")
+            .accessibilityHint("Opens the chapter")
 
             if earlierCount > 0 {
                 RunToggle(count: earlierCount, isExpanded: isExpanded, action: onToggle)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
     }
 
     private var metadata: String {
@@ -55,20 +54,20 @@ struct HistoryRow: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(entry?.displayTitle ?? "Unknown title")
                 .font(Typography.headline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(AppTheme.foreground)
                 .lineLimit(2)
 
             Text(history.chapter?.name ?? "Removed chapter")
                 .font(Typography.body)
-                .foregroundStyle((history.chapter?.read ?? false) ? .secondary : .primary)
+                .foregroundStyle((history.chapter?.read ?? false) ? AppTheme.mutedForeground : AppTheme.foreground)
                 .lineLimit(2)
 
             Text(metadata)
-                .font(Typography.small)
-                .foregroundStyle(.secondary)
+                .font(Typography.caption)
+                .foregroundStyle(AppTheme.mutedForeground)
                 .lineLimit(2)
         }
     }
@@ -119,7 +118,7 @@ struct HistoryChapterRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(history.chapter?.name ?? "")
                         .font(Typography.body)
-                        .foregroundStyle((history.chapter?.read ?? false) ? .secondary : .primary)
+                        .foregroundStyle((history.chapter?.read ?? false) ? AppTheme.mutedForeground : AppTheme.foreground)
                         .lineLimit(2)
 
                     if let progress = history.chapter?.progress, progress > 0, progress < 100 {

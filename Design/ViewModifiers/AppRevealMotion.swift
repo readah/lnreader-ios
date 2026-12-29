@@ -28,6 +28,23 @@ extension AppMotion {
     }
 }
 
+/// A compositor-only cue for a newly selected peer. Reusing the existing
+/// content keeps each tab's NavigationStack, input focus and scroll position;
+/// loading, pagination and incoming model changes never replay this motion.
+private struct PeerArrival<Trigger: Equatable>: ViewModifier {
+    let trigger: Trigger
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 1.0, trigger: reduceMotion ? nil : Optional(trigger)) { view, opacity in
+            view.opacity(reduceMotion ? 1 : opacity)
+        } keyframes: { _ in
+            MoveKeyframe(0.82)
+            CubicKeyframe(1.0, duration: 0.16)
+        }
+    }
+}
+
 private struct SpringUnblurTransition: ViewModifier {
     var hidden: Bool
     func body(content: Content) -> some View {
@@ -46,6 +63,10 @@ extension AnyTransition {
 }
 
 extension View {
+    func appPeerArrival<Trigger: Equatable>(trigger: Trigger) -> some View {
+        modifier(PeerArrival(trigger: trigger))
+    }
+
     /// Animate an arrival, not scrolling or model updates. A new trigger replays
     /// the reveal without changing identity, focus, navigation, or form state.
     func appReveal<Trigger: Hashable>(trigger: Trigger, edge: Edge = .bottom) -> some View {

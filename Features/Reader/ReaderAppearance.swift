@@ -96,6 +96,11 @@ enum AppMotion {
         reduceMotion ? nil : .snappy(duration: 0.3, extraBounce: 0.03)
     }
 
+    /// Small controls react on touch-down, then ease back without moving layout.
+    static func press(pressed: Bool, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeOut(duration: pressed ? 0.12 : 0.16)
+    }
+
     /// Switching between peer lists (library categories, browse catalogues).
     /// One duration so the two screens feel the same.
     static func tabSwitch(reduceMotion: Bool) -> Animation? {

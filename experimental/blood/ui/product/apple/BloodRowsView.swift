@@ -12,6 +12,11 @@ struct BloodUIRow: Equatable, Identifiable {
     var assetName: String? = nil
     var showsTitle: Bool = true
     var supportsOptions: Bool = true
+    /// Nil means the library badge preference is off or counts are not known.
+    var unreadCount: Int? = nil
+    var readingProgress: Double? = nil
+    /// A source result whose (source key, entry URL) exists in the library.
+    var owned: Bool = false
 
     var hasCover: Bool { coverURL != nil || assetName != nil }
     fileprivate var coverKey: String { (coverURL ?? "") + "\u{0}" + (assetName ?? "") }
@@ -19,6 +24,7 @@ struct BloodUIRow: Equatable, Identifiable {
 
 enum BloodRowsLayout: Equatable {
     case list
+    case sources(compact: Bool)
     case grid(columns: Int)
 }
 
@@ -51,38 +57,61 @@ struct BloodRowsView: View {
                             Button {
                                 onTap(row.id)
                             } label: {
-                                HStack {
+                                HStack(spacing: 12) {
                                     if let name = row.assetName {
-                                        Image(name).resizable().scaledToFit().frame(width: 40, height: 56)
+                                        Image(name).resizable().scaledToFit().frame(width: 44, height: 52)
                                             .accessibilityHidden(true)
                                     } else if row.coverURL != nil {
-                                        EntryCoverView(url: row.coverURL).frame(width: 40, height: 56)
+                                        EntryCoverView(url: row.coverURL).frame(width: 44, height: 58)
                                             .accessibilityHidden(true)
                                     }
-                                    VStack(alignment: .leading) {
-                                        Text(row.title).font(.headline).foregroundStyle(AppTheme.foreground)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(row.title).font(Typography.headline).foregroundStyle(AppTheme.foreground)
                                         if !row.subtitle.isEmpty {
-                                            Text(row.subtitle).font(.caption).foregroundStyle(AppTheme.mutedForeground)
+                                            Text(row.subtitle).font(Typography.caption).foregroundStyle(AppTheme.mutedForeground)
+                                        }
+                                        if let n = row.unreadCount {
+                                            Text(n > 0 ? "\(n) unread" : "Caught up").font(.caption).foregroundStyle(AppTheme.selectionAccent)
+                                        } else if row.owned {
+                                            Label("In library", systemImage: "checkmark").font(.caption).foregroundStyle(AppTheme.sage)
+                                        }
+                                        if let amount = row.readingProgress, amount.isFinite {
+                                            ProgressView(value: min(max(amount, 0), 1)).tint(AppTheme.selectionAccent)
+                                                .accessibilityLabel("Reading progress")
                                         }
                                     }
-                                    Spacer()
+                                    Spacer(minLength: 0)
                                 }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(.rect)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(row.title)
-                            .accessibilityValue(row.subtitle)
+                            .buttonStyle(BloodRowPressStyle())
+                            .accessibilityElement(children: .combine)
                             if row.supportsOptions, let onOptions {
                                 Button { onOptions(row.id) } label: {
-                                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                    Image(systemName: "ellipsis")
+                                        .foregroundStyle(AppTheme.mutedForeground)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(.rect)
                                 }
-                                    .accessibilityLabel("Options for \(row.title)")
+                                .buttonStyle(BloodRowPressStyle())
+                                .accessibilityLabel(optionLabel(row))
                             }
                         }
+                        Divider().overlay(AppTheme.subtleBorder)
                     }
                     if let status { Text(status).font(.caption) }
-                    if hasMore { Button("Load more", action: onNearEnd) }
+                    if hasMore {
+                        Button(action: onNearEnd) {
+                            Text("Load more")
+                                .foregroundStyle(AppTheme.selectionAccent)
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(BloodRowPressStyle())
+                    }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 20)
             }
             .background(AppTheme.canvas)
         } else {
@@ -90,6 +119,25 @@ struct BloodRowsView: View {
                                       tabs: false, selected: 0, onTap: onTap, onOptions: onOptions,
                                       onNearEnd: onNearEnd, onFailure: { rendererFailed = true })
         }
+    }
+
+    private func optionLabel(_ row: BloodUIRow) -> String {
+        if case .sources = layout { return "Migrate entries from \(row.title)" }
+        return "Options for \(row.title)"
+    }
+
+}
+
+/// Matches the retained Blood row's visual response without changing layout,
+/// adding competing gestures, or suppressing immediate Reduce Motion feedback.
+private struct BloodRowPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(AppMotion.press(pressed: configuration.isPressed, reduceMotion: reduceMotion),
+                       value: configuration.isPressed)
     }
 }
 
@@ -103,8 +151,10 @@ struct BloodTabBar: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
+    @Namespace private var activeRule
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let tabs = AppTab.allCases
-    private var height: CGFloat { dynamicType.isAccessibilitySize ? 66 : 52 }
+    private var height: CGFloat { dynamicType.isAccessibilitySize ? 74 : 62 }
 
     var body: some View {
         Group {
@@ -116,32 +166,38 @@ struct BloodTabBar: View {
                         Button {
                             choose(tab)
                         } label: {
-                            VStack(spacing: 2) {
-                                Capsule()
-                                    .fill(tab == selected ? AppTheme.selectionAccent : .clear)
-                                    .frame(width: 18, height: 2)
-                                    .accessibilityHidden(true)
+                            VStack(spacing: 4) {
                                 Image(systemName: tab.icon)
-                                    .font(.system(size: 21, weight: tab == selected ? .semibold : .medium))
-                                    .frame(width: 24, height: 21)
+                                    .font(.system(size: 23, weight: tab == selected ? .semibold : .medium))
+                                    .frame(width: 24, height: 24)
                                     .accessibilityHidden(true)
                                 Text(tab.title)
                                     .font(.caption2.weight(tab == selected ? .semibold : .medium))
-                                    .lineLimit(dynamicType.isAccessibilitySize ? 2 : 1)
-                                    .minimumScaleFactor(0.75)
+                                    .lineLimit(dynamicType.isAccessibilitySize ? nil : 1)
                                     .multilineTextAlignment(.center)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .foregroundStyle(tab == selected ? AppTheme.selectionAccent : AppTheme.mutedForeground)
                             .frame(maxWidth: .infinity, minHeight: height)
+                            .overlay(alignment: .top) {
+                                if tab == selected {
+                                    Capsule()
+                                        .fill(AppTheme.selectionAccent)
+                                        .frame(width: 34, height: 2)
+                                        .matchedGeometryEffect(id: "selection", in: activeRule)
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(AppPlainButtonStyle())
                         .accessibilityLabel(tab.title)
                         .accessibilityAddTraits(tab == selected ? .isSelected : [])
                     }
                 }
-                .background(AppTheme.panel)
+                .animation(AppMotion.layoutSettle(reduceMotion: reduceMotion), value: selected)
+                .background(AppTheme.bar)
             } else {
                 BloodProductRepresentable(
                     rows: tabs.enumerated().map { index, tab in
@@ -186,8 +242,14 @@ private struct BloodProductRepresentable: UIViewRepresentable {
         let cover: Bool
         let showsTitle: Bool
         let supportsOptions: Bool
+        let unread: Int
+        let progress: Double
+        let owned: Bool
         init(_ row: BloodUIRow) {
             id = row.id; title = row.title; subtitle = row.subtitle
+            unread = row.unreadCount.map { max(0, $0) } ?? -1
+            progress = row.readingProgress.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? -1
+            owned = row.owned
             cover = row.hasCover; showsTitle = row.showsTitle; supportsOptions = row.supportsOptions
         }
     }
@@ -195,6 +257,8 @@ private struct BloodProductRepresentable: UIViewRepresentable {
         let rows: [WireRow]
         let columns: Int
         let grid: Bool
+        let sourceRows: Bool
+        let compactSources: Bool
         let tabs: Bool
         let selected: UInt64
         let status: String
@@ -242,11 +306,17 @@ private struct BloodProductRepresentable: UIViewRepresentable {
         uiView.failureHandler = onFailure
         let grid: Bool
         let columns: Int
+        var sourceRows = false
+        var compactSources = false
+        uiView.holdForOptions = onOptions != nil
         switch layout {
         case .list: grid = false; columns = 1
+        case .sources(let compact):
+            grid = false; columns = 1; sourceRows = true; compactSources = compact
         case .grid(let count): grid = true; columns = min(max(count, 1), 8)
         }
         let projection = Projection(rows: rows.map(WireRow.init), columns: columns, grid: grid,
+                                    sourceRows: sourceRows, compactSources: compactSources,
                                     tabs: tabs, selected: selected, status: status, hasMore: hasMore,
                                     options: onOptions != nil, dark: colorScheme == .dark, scale: scale)
         if coordinator.appliedProjection != projection {

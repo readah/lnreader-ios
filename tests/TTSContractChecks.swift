@@ -98,6 +98,16 @@ struct ChapterDisplay { let path: String; let name: String; let position: Int }
         print("PASS: repeated focus toggles preserve WebKit layout/scroll and highlight color updates in place")
         print("PASS: exactly one spoken-word highlight, media-clock updates, and no paragraph background in real WKWebView")
         let bridge = ReaderContentBridge()
+        // Opening the chrome after reading in focus mode uses this in-session
+        // number, even for an untracked chapter. It is not a history write.
+        precondition(bridge.lastScrollPosition == nil)
+        bridge.onParagraphScroll("37:100")
+        precondition(bridge.lastScrollPosition?.percent == 38)
+        bridge.onParagraphScroll("invalid")
+        precondition(bridge.lastScrollPosition?.percent == 38)
+        bridge.contentDidChange()
+        precondition(bridge.lastScrollPosition == nil, "Previous chapter's percent must not leak into the next one")
+
         bridge.setWebView(webView); bridge.contentDidFinishLoad(); bridge.setSpeechMode(true)
         bridge.setActiveWord(.init(paragraphIndex: 0, sourceStart: 5, sourceEnd: 9, start: 0.5, end: 0.9))
         bridge.setActiveWord(nil); bridge.resumeFollowing(); bridge.setControlsVisible(true)

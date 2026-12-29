@@ -28,6 +28,7 @@ final class ReaderContentBridge: ObservableObject {
     weak var webView: WKWebView?
     @Published private(set) var isReady = false
     @Published private(set) var isFollowing = true
+    private(set) var lastScrollPosition: ReaderScrollPosition?
     let paragraphScrollPublisher = PassthroughSubject<ReaderScrollPosition, Never>()
     let wordTapPublisher = PassthroughSubject<TTSSourcePosition, Never>()
     /// A color was chosen from the native selection menu.
@@ -38,7 +39,7 @@ final class ReaderContentBridge: ObservableObject {
     private var controlsVisible = true
 
     func setWebView(_ webView: WKWebView) { self.webView = webView; isReady = false }
-    func contentDidChange() { isReady = false }
+    func contentDidChange() { isReady = false; lastScrollPosition = nil }
     func contentDidFinishLoad() {
         isReady = true
         setSpeechMode(speechMode)
@@ -62,7 +63,10 @@ final class ReaderContentBridge: ObservableObject {
         return false
     }
     func onParagraphScroll(_ message: String) {
-        if let position = ReaderScrollPosition(message: message) { paragraphScrollPublisher.send(position) }
+        if let position = ReaderScrollPosition(message: message) {
+            lastScrollPosition = position
+            paragraphScrollPublisher.send(position)
+        }
     }
     func scrollToParagraph(_ index: Int) { evaluate("window.scrollToParagraph && window.scrollToParagraph(\(index))") }
     func prepareTTS() { evaluate("window.prepareTTS && window.prepareTTS()") }

@@ -82,7 +82,7 @@ struct GeneralSettingsView: View {
 
             hapticsSection
         }
-        .settingsScreen("General", heroImage: "settings_art_general")
+        .settingsScreen("General")
     }
 
     private var browseSection: some View {

@@ -46,11 +46,9 @@ struct OfflineLibraryView: View {
             } else {
                 overviewSection
             }
+            if !pending.isEmpty { queueSection }
+            if !completed.isEmpty { downloadedSection }
             automationSection
-            if !isEmpty {
-                if !pending.isEmpty { queueSection }
-                if !completed.isEmpty { downloadedSection }
-            }
         }
         .settingsScreen("Downloads")
         .environment(\.editMode, $editMode)
@@ -152,9 +150,23 @@ struct OfflineLibraryView: View {
         return Section("Downloaded") {
             ForEach(rows, id: \.entry.persistentModelID) { row in
                 AppNavigationLink {
-                    EntryDetailView(entry: row.entry)
+                    DownloadedTitleView(entry: row.entry)
                 } label: {
-                    LabeledContent(row.entry.displayTitle, value: "\(row.items.count)")
+                    HStack(spacing: 12) {
+                        EntryCoverView(url: row.entry.displayThumbnailURL, cornerRadius: 5)
+                            .frame(width: 40, height: 56)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.entry.displayTitle)
+                                .font(Typography.headline)
+                                .foregroundStyle(AppTheme.foreground)
+                            Text("\(row.items.count) offline \(row.items.count == 1 ? "chapter" : "chapters")")
+                                .font(Typography.caption)
+                                .foregroundStyle(AppTheme.mutedForeground)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                     .swipeActions(allowsFullSwipe: false) {
                         Button("Delete", role: .destructive) {
@@ -183,6 +195,84 @@ struct OfflineLibraryView: View {
                     }
                 } label: { AppLabel("More", systemName: "ellipsis.circle", size: 17, relativeTo: .body) }
             }
+        }
+    }
+}
+
+/// The shelf can open an offline chapter without waiting for an entry refresh.
+private struct DownloadedTitleView: View {
+    let entry: Entry
+    @Query private var items: [DownloadItem]
+    @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
+    @Environment(ReaderRouter.self) private var readerRouter
+    @State private var removingID: PersistentIdentifier?
+
+    init(entry: Entry) {
+        self.entry = entry
+        let id = entry.persistentModelID
+        var descriptor = FetchDescriptor<DownloadItem>(
+            predicate: #Predicate { $0.chapter?.entry?.persistentModelID == id }
+        )
+        descriptor.relationshipKeyPathsForPrefetching = [\.chapter]
+        _items = Query(descriptor)
+    }
+
+    var body: some View {
+        let completed = items.filter { $0.state == .completed }
+        let visible = ChapterOrder.display(completed.compactMap(\.chapter).filter { !$0.hidden }, ascending: ascending)
+        List {
+            Section {
+                AppNavigationLink { EntryDetailView(entry: entry) } label: {
+                    AppLabel("Title details", systemName: "book", size: 17, relativeTo: .body)
+                }
+            }
+            Section {
+                ForEach(visible) { chapter in
+                    Button {
+                        Haptics.shared.impact(.light)
+                        readerRouter.open(chapter)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(chapter.name).font(Typography.body.weight(.semibold))
+                                .foregroundStyle(AppTheme.foreground)
+                            if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                                Text(scanlator).font(Typography.caption)
+                                    .foregroundStyle(AppTheme.mutedForeground)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(AppPlainButtonStyle())
+                    .accessibilityHint("Reads the downloaded chapter")
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("Remove download", role: .destructive) {
+                            removingID = chapter.downloadItem?.persistentModelID
+                        }
+                    }
+                }
+                if visible.isEmpty {
+                    Text(completed.isEmpty ? "No downloaded chapters remain." : "Your scanlator preferences hide these chapters.")
+                        .font(Typography.body)
+                        .foregroundStyle(AppTheme.mutedForeground)
+                }
+            } header: {
+                Text("Offline chapters")
+            }
+        }
+        .settingsScreen(entry.displayTitle)
+        .appConfirmationDialog("Remove this offline copy?", isPresented: Binding(
+            get: { removingID != nil }, set: { if !$0 { removingID = nil } }
+        ), titleVisibility: .visible) {
+            if let id = removingID, let item = completed.first(where: { $0.persistentModelID == id }) {
+                Button("Remove download", role: .destructive) {
+                    ChapterDownloadManager.shared.remove(item)
+                    removingID = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { removingID = nil }
+        } message: {
+            Text("The chapter and your reading progress stay in your library.")
         }
     }
 }
@@ -284,7 +374,7 @@ struct LibraryUpdateSettingsView: View {
                 }
             }
         }
-        .settingsScreen("Library updates", heroImage: "settings_art_updates")
+        .settingsScreen("Library updates")
         .onChange(of: enabled) { _, _ in LibraryMaintenance.schedule() }
         .onChange(of: hours) { _, _ in LibraryMaintenance.schedule() }
         .onChange(of: notify) { _, value in
@@ -1331,7 +1421,7 @@ struct LibraryBackupView: View {
                 )
             }
         }
-        .settingsScreen("Backup & restore", heroImage: "settings_art_updates")
+        .settingsScreen("Backup & restore")
         .task {
             do {
                 recoveryKey = try LibraryBackup.key()

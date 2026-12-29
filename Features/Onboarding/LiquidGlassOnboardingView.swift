@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 private enum OnboardingPalette {
-    static let background = Color.black
-    static let ink = Color.white
+    static let background = AppTheme.canvas
+    static let ink = AppTheme.foreground
 }
 
 enum OnboardingEntryPoint {
@@ -43,7 +43,7 @@ struct OnboardingHost<Content: View>: View {
                     .accessibilityHidden(!presentation.introInteractive)
             }
         }
-        .background(.black)
+        .background(AppTheme.canvas)
         .onChange(of: completed) { _, isComplete in
             // Restart from Settings can replay the intro while this host stays
             // mounted. No faded-out overlay may survive that reset.

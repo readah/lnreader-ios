@@ -12,22 +12,23 @@ import UIKit
 /// updated in a single place.
 enum AppTheme {
 
-    // Graphite surfaces and one indigo interaction accent. Keep these aligned
-    // with the product Blood renderer; the native reader's page themes remain
-    // separate and the system can still resolve destructive/disabled controls.
-    static let canvas = adaptive(light: 0xFCFCFD, dark: 0x111113)
-    static let panel = adaptive(light: 0xF9F9FB, dark: 0x19191B)
-    static let subtleBorder = adaptive(light: 0xE0E1E6, dark: 0x313136)
-    static let foreground = adaptive(light: 0x1C2024, dark: 0xEEEEF0)
-    static let mutedForeground = adaptive(light: 0x60646C, dark: 0xB5B5BA)
+    // The two reading-room palettes are shared by native chrome and Blood.
+    // Reader page themes and user-selected cover tints are intentionally separate.
+    static let canvas = adaptive(light: 0xF3EFE5, dark: 0x181D19)
+    static let bar = adaptive(light: 0xFAF7ED, dark: 0x131814)
+    static let panel = adaptive(light: 0xE8E9DF, dark: 0x242B24)
+    static let raised = adaptive(light: 0xDFE3D6, dark: 0x30382F)
+    static let subtleBorder = adaptive(light: 0xC3CABC, dark: 0x414A40)
+    static let foreground = adaptive(light: 0x252E24, dark: 0xF3EEE0)
+    static let mutedForeground = adaptive(light: 0x4B594D, dark: 0xB7BFB0)
+    static let quietForeground = adaptive(light: 0x566753, dark: 0x929C8E)
+    static let sage = adaptive(light: 0x446039, dark: 0xB9CBA4)
     static let selectionAccent = Color("AccentColor")
-    static let selectionSurface = adaptive(light: 0xE8ECFB, dark: 0x252D43)
-
-    // Existing semantic roles remain the call sites' single source of truth.
-    // Primary controls use indigo with a contrasting ink, not the cover's hue.
+    // Slightly lighter than prototype tint: normal-size accent text must clear 4.5:1.
+    static let selectionSurface = adaptive(light: 0xF3E4D6, dark: 0x392D25)
     static let accent = selectionAccent
     static let primaryFill = selectionAccent
-    static let onPrimaryFill = adaptive(light: 0xFFFFFF, dark: 0x111113)
+    static let onPrimaryFill = adaptive(light: 0xFFF5E6, dark: 0x28201A)
     static let controlFill = selectionAccent
     static let surface = panel
 
@@ -322,8 +323,8 @@ enum Typography {
     // Every token is a text style, so the scale follows the user's Dynamic Type
     // setting. The point sizes in the comments are the default (Large) sizes.
 
-    /// Extra-large heading — 28pt semibold sans.
-    static let largeTitle: Font = .system(.title, weight: .semibold)
+    /// Editorial screen title; custom relative sizing retains Dynamic Type.
+    static let largeTitle: Font = .custom("Georgia", size: 39, relativeTo: .largeTitle)
 
     /// Section heading — 22pt semibold sans.
     static let title: Font = .system(.title2, weight: .semibold)
@@ -463,7 +464,10 @@ private struct NavigationTitleFontBridge: UIViewControllerRepresentable {
             // An outgoing or offscreen screen must not restyle the current bar.
             guard navigationController.topViewController === owner else { return }
 
-            let large = navigationFont(size: 30, weight: .semibold, style: .largeTitle)
+            let large = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(
+                for: UIFont(name: "Georgia", size: 39) ?? .systemFont(ofSize: 39),
+                compatibleWith: traitCollection
+            )
             let inline = navigationFont(size: 17, weight: .semibold, style: .headline)
             let bar = navigationController.navigationBar
             let item = owner.navigationItem
@@ -691,7 +695,7 @@ extension View {
 
 extension View {
     /// The one filled call to action on a screen (Log in, Retry, Sync): a
-    /// solid indigo control in the primary fill with contrasting text.
+    /// solid accent control in the primary fill with contrasting text.
     func primaryActionStyle() -> some View {
         self
             .appGlassButtonStyle(prominent: true)

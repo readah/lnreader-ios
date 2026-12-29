@@ -38,9 +38,12 @@ struct GlobalSearchView: View {
                                   subtitle: source.name, coverURL: entry.thumbnailURL)
             }
         }
-        return VStack(spacing: 6) {
-            CatalogPageHeader(title: "Search \(kind.title)", showsBack: true) { EmptyView() }
+        return VStack(alignment: .leading, spacing: 10) {
+            CatalogBackBar { EmptyView() }
+            CatalogPageHeader(title: kind == .novels ? "Global search" : "Manga search",
+                              subtitle: "\(eligible.count) visible \(scope) sources") { EmptyView() }
             CatalogSearchField(text: $draft, prompt: "Search \(scope) sources", submit: submit)
+                .padding(.horizontal, 20)
             BloodRowsView(rows: rows, layout: .list,
                           status: status(found: !rows.isEmpty, eligible: eligible.count, failed: failures.count),
                           hasMore: false, onTap: { id in

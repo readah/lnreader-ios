@@ -39,7 +39,7 @@ struct AboutView: View {
                 )
             }
         }
-        .settingsScreen("About", heroImage: "settings_art_about", heroHeight: 245)
+        .settingsScreen("About")
     }
 
     private var header: some View {

@@ -24,7 +24,7 @@ struct CategoriesSettingsView: View {
         List {
             categoriesSection
         }
-        .settingsScreen("Categories", heroImage: "settings_art_categories")
+        .settingsScreen("Categories")
         .appToolbar { toolbar }
         .appSheet(item: $editor) { item in
             CategoryEditorSheet(

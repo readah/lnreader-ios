@@ -42,7 +42,16 @@ struct UpdatesView: View {
     var body: some View {
         AppNavigationStack(path: $path) {
             List {
-                if recentChapters.isEmpty {
+                let items = recentChapters
+                if !items.isEmpty {
+                    Text(items.count == FeedQueries.updates.fetchLimit
+                         ? "Latest \(items.count) chapters" : "\(items.count) recent \(items.count == 1 ? "chapter" : "chapters")")
+                        .font(Typography.caption)
+                        .foregroundStyle(AppTheme.mutedForeground)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                if items.isEmpty {
                     EmptyStateView(
                         icon: "bell.badge",
                         title: libraryManager.isUpdating ? "Checking for updates…" : "No new chapters",
@@ -54,8 +63,8 @@ struct UpdatesView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 } else {
-                    ForEach(groupedUpdates, id: \.key) { date, chapters in
-                        Section(date) {
+                    ForEach(DaySections.updates(items), id: \.key) { date, chapters in
+                        Section {
                             ForEach(chapters) { chapter in
                                 UpdateRow(
                                     chapter: chapter,
@@ -64,9 +73,11 @@ struct UpdatesView: View {
                                     },
                                     onOpenChapter: { readerRouter.open(chapter) }
                                 )
+                                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                                .listRowSeparatorTint(AppTheme.subtleBorder)
                                 .listRowBackground(Color.clear)
                             }
-                        }
+                        } header: { FeedDayHeading(title: date) }
                         .listRowBackground(Color.clear)
                     }
                 }
@@ -154,12 +165,5 @@ struct UpdatesView: View {
             clearedDates.merge(visible) { _, new in new }
             isClearing = false
         }
-    }
-
-    // MARK: - Grouping
-
-    /// Group chapters by the day they were fetched.
-    private var groupedUpdates: [(key: String, items: [Chapter])] {
-        DaySections.updates(recentChapters)
     }
 }

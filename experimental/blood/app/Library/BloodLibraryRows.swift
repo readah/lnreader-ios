@@ -24,7 +24,7 @@ struct BloodLibraryRows: View {
         GeometryReader { proxy in
             BloodRowsView(
                 rows: snapshot.rows,
-                layout: display == .list || dynamicTypeSize.isAccessibilitySize ? .list : .grid(columns: LibraryGridColumns.resolved(count: gridColumns, width: proxy.size.width)),
+                layout: display == .list || dynamicTypeSize.isAccessibilitySize ? .list : .grid(columns: LibraryGridColumns.resolved(count: gridColumns, width: proxy.size.width, shelf: true)),
                 status: nil, hasMore: false,
                 onTap: { id in
                     guard let entry = snapshot.entries[id], entry.modelContext != nil, entry.inLibrary else { return }
@@ -87,21 +87,37 @@ struct BloodLibraryRows: View {
         for entry in entries {
             let id = handles.id(for: entry.persistentModelID)
             let count = counts[entry.persistentModelID]
+            let source = sources.source(for: entry)
             let badge = LibraryBadges.resolve(unread: count?.unread ?? 0,
                                               downloaded: count?.downloaded ?? 0, new: count?.new ?? 0,
-                                              lang: settings.language ? sources.source(for: entry)?.lang : nil,
+                                              lang: settings.language ? source?.lang : nil,
                                               isLocal: entry.isLocal, settings: settings)
+            // Compact remains titles-only unless an optional status badge is
+            // enabled. The regular shelf adds the real source and author.
             var detail: [String] = []
-            if display == .comfortable || display == .list, let author = entry.displayAuthor, !author.isEmpty {
+            if display == .comfortable || display == .list {
+                detail.append(source?.name ?? (entry.isLocal ? "Local" : SourceKey.identifier(from: entry.sourceKey)))
+            }
+            if badge.downloaded > 0 { detail.append("\(badge.downloaded) offline") }
+            if badge.new > 0 { detail.append("\(badge.new) new") }
+            if let language = badge.language { detail.append(language) }
+            if display == .list, let count { detail.append("\(count.total) chapters") }
+            if display == .list || display == .comfortable, let author = entry.displayAuthor, !author.isEmpty {
                 detail.append(author)
             }
-            if display == .list, let count { detail.append("\(count.total) chapters") }
-            if badge.unread > 0 { detail.append("\(badge.unread) unread") }
-            if badge.new > 0 { detail.append("\(badge.new) new") }
-            if badge.downloaded > 0 { detail.append("\(badge.downloaded) downloaded") }
-            if let language = badge.language { detail.append(language) }
+            // An absent count is loading, not zero unread. A zero-chapter title
+            // has no reading progress to show. Neither asks SwiftData to fault
+            // its chapters or downloads from the scrollable view.
+            let known = count.flatMap { $0.total > 0 ? $0 : nil }
+            let unread = settings.unread ? known.map { max(0, $0.unread) } : nil
+            let progress = known.flatMap { value -> Double? in
+                let read = max(0, min(value.total, value.total - value.unread))
+                return read > 0 ? Double(read) / Double(value.total) : nil
+            }
             rows.append(BloodUIRow(id: id, title: entry.displayTitle, subtitle: detail.joined(separator: " · "),
-                                   coverURL: entry.displayThumbnailURL, showsTitle: display != .coverOnly || dynamicTypeSize.isAccessibilitySize))
+                                   coverURL: entry.displayThumbnailURL,
+                                   showsTitle: display != .coverOnly || dynamicTypeSize.isAccessibilitySize,
+                                   unreadCount: unread, readingProgress: progress))
             byID[id] = entry
         }
         return (rows, byID)

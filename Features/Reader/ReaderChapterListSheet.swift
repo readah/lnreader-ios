@@ -136,7 +136,7 @@ private struct PagedReaderChapterSheet: View {
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting {
                         hasUserScrolled = true
@@ -147,6 +147,8 @@ private struct PagedReaderChapterSheet: View {
                     }
                 }
                 .scrollContentBackground(.hidden)
+                .background(AppTheme.canvas)
+                .tint(AppTheme.selectionAccent)
                 .appSearchable(text: $search, prompt: "Search loaded chapters")
                 .appNavigationTitle("Chapters").navigationBarTitleDisplayMode(.large)
                 .appToolbar {
@@ -226,26 +228,39 @@ private struct PagedReaderChapterSheet: View {
     }
 
     private func chapterRow(_ chapter: ChapterDisplay) -> some View {
-        HStack(spacing: 12) {
+        let current = chapter.path == currentChapterPath
+        return HStack(spacing: 10) {
             Text(String(chapter.position + 1))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                .frame(minWidth: 32)
-            Text(chapter.name)
-                .font(.subheadline)
-                .fontWeight(chapter.path == currentChapterPath ? .semibold : .regular)
-                .multilineTextAlignment(.leading)
-            Spacer()
-            if chapter.path == currentChapterPath {
-                AppIcon(systemName: "book.fill", size: 17, relativeTo: .body).foregroundStyle(.tint)
-            } else if chapter.bookmarked {
-                AppIcon(systemName: "bookmark.fill", size: 17, relativeTo: .body).foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(current ? AppTheme.selectionAccent : AppTheme.mutedForeground)
+                .frame(minWidth: 32, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(chapter.name)
+                    .font(.subheadline.weight(current ? .semibold : .regular))
+                    .foregroundStyle(AppTheme.foreground)
+                if let group = chapter.scanlator, !group.isEmpty {
+                    Text(group).font(.caption).foregroundStyle(AppTheme.mutedForeground)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if current {
+                AppIcon(systemName: "book.fill", size: 16, relativeTo: .body)
+                    .foregroundStyle(AppTheme.selectionAccent).accessibilityLabel("Current chapter")
+            }
+            if chapter.bookmarked {
+                AppIcon(systemName: "bookmark.fill", size: 14, relativeTo: .body)
+                    .foregroundStyle(AppTheme.mutedForeground).accessibilityLabel("Bookmarked")
             }
             if chapter.downloaded {
-                AppIcon(systemName: "arrow.down.circle.fill", size: 17, relativeTo: .body).foregroundStyle(.secondary)
+                AppIcon(systemName: "arrow.down.circle", size: 16, relativeTo: .body)
+                    .foregroundStyle(AppTheme.mutedForeground).accessibilityLabel("Downloaded")
             }
         }
         .frame(minHeight: 50)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(current ? .isSelected : [])
     }
 
     private func request(_ position: Int?, change: FeedChange) {

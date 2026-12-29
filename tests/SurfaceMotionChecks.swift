@@ -27,6 +27,10 @@ struct SurfaceMotionChecks {
             }
         }
 
+        for pressed in [false, true] {
+            precondition(AppMotion.press(pressed: pressed, reduceMotion: true) == nil)
+            precondition(AppMotion.press(pressed: pressed, reduceMotion: false) != nil)
+        }
         precondition(AppMotion.pageSticky(speed: 900, distance: 40, reduceMotion: true) == nil)
         precondition(AppMotion.layoutSettle(reduceMotion: true) == nil)
         precondition(AppMotion.onboardingPage(reduceMotion: true) == nil)

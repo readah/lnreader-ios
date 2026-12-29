@@ -114,9 +114,9 @@ test "phone grid crop fills both tall and wide covers, with deliberate margins a
     let cover2 = scene.rect_of(card2.child("cover")) ?? ui.Rect.zero()
     let bitmap1 = scene.rect_of(card1.child("cover").child("bitmap")) ?? ui.Rect.zero()
     let bitmap2 = scene.rect_of(card2.child("cover").child("bitmap")) ?? ui.Rect.zero()
-    assert near(cover1.x, 12.0) && near(393.0 - right(cover2), 12.0)
-    assert near(cover1.w, 179.5) && near(cover1.h, 269.25)
-    assert near(cover2.x - right(cover1), 10.0)
+    assert near(cover1.x, 20.0) && near(393.0 - right(cover2), 20.0)
+    assert near(cover1.w, 171.0) && near(cover1.h, 239.4)
+    assert near(cover2.x - right(cover1), 11.0)
     assert bitmap1.w >= cover1.w - 1.0 && bitmap1.h >= cover1.h - 1.0
     assert bitmap2.w >= cover2.w - 1.0 && bitmap2.h >= cover2.h - 1.0
     assert near(bitmap1.x + bitmap1.w/2.0, cover1.x + cover1.w/2.0)
@@ -125,8 +125,8 @@ test "phone grid crop fills both tall and wide covers, with deliberate margins a
     assert near(bitmap2.y + bitmap2.h/2.0, cover2.y + cover2.h/2.0)
     let title = scene.rect_of(card1.child("name")) ?? ui.Rect.zero()
     let cover3 = scene.rect_of(list.child("line-1").child("row-3").child("hit").child("cover")) ?? ui.Rect.zero()
-    assert near(title.y - bottom(cover1), 4.0)
-    assert near(title.h, 34.0) && near(cover3.y - bottom(title), 10.0)
+    assert near(title.y - bottom(cover1), 6.0)
+    assert near(title.h, 34.0) && near(cover3.y - bottom(title), 17.0)
 }
 
 test "cover-only cards never reserve a title lane, including before art arrives" {
@@ -144,13 +144,13 @@ test "cover-only cards never reserve a title lane, including before art arrives"
     let hit3 = list.child("line-1").child("row-3").child("hit")
     let cover1 = scene.rect_of(hit1.child("cover")) ?? ui.Rect.zero()
     let cover3 = scene.rect_of(hit3.child("cover")) ?? ui.Rect.zero()
-    assert near(cover1.w, 179.5) && near(cover3.y - bottom(cover1), 10.0)
+    assert near(cover1.w, 171.0) && near(cover3.y - bottom(cover1), 17.0)
     assert scene.rect_of(hit1.child("name")) is .None
     assert scene.a11y.speak(hit1).contains("Entry 1")
 }
 
 test "flat five-tab bar fills the panel, centers the mark and keeps full sized hit targets" {
-    for width in [320.0f32, 375.0f32, 430.0f32] {
+    for width in [320.0f32, 375.0f32, 393.0f32, 430.0f32] {
         for dark in [true, false] {
             let m = Model {}
             let p = projection(5, false, true)
@@ -162,7 +162,7 @@ test "flat five-tab bar fills the panel, centers the mark and keeps full sized h
             p.dark = dark
             p.selected = 4
             p.scale = if width == 320.0 { 2.4 } else { 1.0 }
-            let height = if width == 320.0 { 66.0 } else { 52.0 }
+            let height = if width == 320.0 { 74.0 } else { 62.0 }
             assert m.replace(move p)
             let scene = ui.Scene.open<Message>(128, width, height)
             scene.prefer(.Instant)
@@ -174,17 +174,18 @@ test "flat five-tab bar fills the panel, centers the mark and keeps full sized h
             for i in 1..6u64 {
                 let tab = root.child("tab-${i}")
                 let hit = scene.rect_of(tab) ?? ui.Rect.zero()
-                let indicator = scene.rect_of(tab.child("indicator")) ?? ui.Rect.zero()
+                let indicator = scene.rect_of(tab.child(if i == 4 { "indicator" } else { "slot" })) ?? ui.Rect.zero()
                 let icon = scene.rect_of(tab.child("icon")) ?? ui.Rect.zero()
                 let label = scene.rect_of(tab.child("label")) ?? ui.Rect.zero()
                 assert hit.h >= 44.0 && hit.w >= 44.0
                 assert near(hit.w, width / 5.0) && near(hit.h, height)
                 assert near(hit.x, (i - 1).to_f32() * width / 5.0)
-                assert near(indicator.w, 18.0) && near(indicator.h, 2.0)
+                assert near(indicator.w, 34.0) && near(indicator.h, 2.0)
                 assert near(hit.x + hit.w/2.0, indicator.x + indicator.w/2.0)
                 assert near(hit.x + hit.w/2.0, icon.x + icon.w/2.0)
                 assert icon.y >= bottom(indicator) && label.y >= bottom(icon) && bottom(label) <= bottom(hit) + 1.0
-                assert near((indicator.y + bottom(label))/2.0, hit.y + hit.h/2.0)
+                assert near(indicator.y, hit.y)
+                assert near(icon.y - bottom(indicator), bottom(hit) - bottom(label))
             }
             assert scene.a11y.speak(root.child("tab-4")) == "Browse, button, selected"
             tap(mut m, mut scene, root.child("tab-4"))
@@ -252,4 +253,197 @@ test "upper-left cover touch cannot be swallowed by top-right options overlay" {
     tap(mut m, mut scene, card.child("tools").child("options"))
     assert m.take() == .Some(Action { kind: OPTIONS, id: 1 })
     assert m.take() is .None
+}
+
+test "source directory density changes the logo and row height without changing identity or migration eligibility" {
+    for compact in [false, true] {
+        let m = Model {}
+        let p = projection(2)
+        p.sourceRows = true
+        p.compactSources = compact
+        p.rows[0].title = "My source"
+        p.rows[0].subtitle = "EN · 3 in library"
+        p.rows[1].supportsOptions = false
+        assert m.replace(move p)
+        let scene = ui.Scene.open<Message>(256, 393.0, 480.0)
+        scene.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let line = ui.key("root").child("rows").child("line-0")
+        let content = line.child("row-1").child("content")
+        let hit = content.child("hit")
+        let logo = scene.rect_of(hit.child("cover")) ?? ui.Rect.zero()
+        let target = scene.rect_of(hit) ?? ui.Rect.zero()
+        assert near(logo.w, if compact { 34.0 } else { 46.0 }) && near(logo.h, logo.w)
+        assert near(target.h, if compact { 51.0 } else { 67.0 })
+        assert scene.a11y.speak(hit).contains("3 in library")
+        assert scene.a11y.speak(content.child("options")).contains("Migrate entries from My source")
+        let x = logo.x + logo.w / 2.0; let y = logo.y + logo.h / 2.0
+        let event = wire(ui.engine.EV_DOWN, x, y, 40)
+        event.mods = 1u32 << ui.engine.BUTTON_SHIFT
+        ui.ios.route_with(mut scene, mut m, event, draw, on)
+        assert m.take() == .Some(Action { kind: OPTIONS, id: 1 })
+        assert m.take() is .None
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let next = ui.key("root").child("rows").child("line-1").child("row-2").child("content")
+        assert scene.rect_of(next.child("options")) is .None
+        tap(mut m, mut scene, next.child("hit").child("cover"))
+        assert m.take() == .Some(Action { kind: TAP, id: 2 })
+        assert m.take() is .None
+    }
+}
+
+test "saved and unread states project only known user data; paint-only meter and badge never capture cover taps" {
+    let m = Model {}
+    let p = projection(3, true)
+    p.columns = 3
+    p.rows[0].unread = 11
+    p.rows[0].progress = 0.4
+    p.rows[1].owned = true
+    assert m.replace(move p)
+    let scene = ui.Scene.open<Message>(256, 393.0, 480.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let line = ui.key("root").child("rows").child("line-0")
+    let one = line.child("row-1")
+    let two = line.child("row-2")
+    let three = line.child("row-3")
+    let art = scene.rect_of(one.child("hit").child("cover")) ?? ui.Rect.zero()
+    let chip = scene.rect_of(one.child("badge-lane").child("badge")) ?? ui.Rect.zero()
+    let value = scene.rect_of(one.child("meter").child("track").child("value")) ?? ui.Rect.zero()
+    assert art.w > 90.0 && chip.w > 0.0 && near(value.w, art.w * 0.4)
+    assert near(bottom(value), bottom(art)) && near(value.h, 3.0)
+    assert scene.a11y.speak(one.child("hit")).contains("11 unread")
+    assert scene.a11y.speak(one.child("hit")).contains("40 percent read")
+    assert scene.a11y.speak(two.child("hit")).contains("in library")
+    assert scene.rect_of(three.child("badge-lane")) is .None && scene.rect_of(three.child("meter")) is .None
+    tap(mut m, mut scene, one.child("badge-lane").child("badge"))
+    assert m.take() == .Some(Action { kind: TAP, id: 1 })
+    assert m.take() is .None
+}
+
+test "active dock rule travels between stable buttons or snaps with Reduce Motion" {
+    for reduced in [false, true] {
+        let m = Model {}
+        assert m.replace(projection(5, false, true))
+        let scene = ui.Scene.open<Message>(128, 390.0, 62.0)
+        scene.prefer(if reduced { .Reduced } else { .Full })
+        let sh = ui.Window.headless(.Dark)
+        let dt: u64 = 16_666_667
+        let root = ui.key("root")
+        let from = root.child("tab-1")
+        let to = root.child("tab-4")
+        scene.input_with(mut m, .Tick { now_ns: dt }, draw, on)
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let origin = scene.rect_of(from.child("indicator")) ?? ui.Rect.zero()
+        let button = scene.rect_of(to) ?? ui.Rect.zero()
+        let destination = button.x + (button.w - origin.w) / 2.0
+        let next = projection(5, false, true)
+        next.selected = 4
+        assert m.replace(move next)
+        scene.invalidate()
+        for n in 2..70u64 {
+            scene.input_with(mut m, .Tick { now_ns: dt*n }, draw, on)
+            let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+            let rule = scene.rect_of(to.child("indicator")) ?? ui.Rect.zero()
+            let action = scene.rect_of(to) ?? ui.Rect.zero()
+            assert near(action.x, button.x) && near(action.w, button.w)
+            if reduced || n == 69 { assert near(rule.x, destination) }
+            else if n == 2 { assert near(rule.x, origin.x) }
+            else if n == 6 { assert rule.x > origin.x + 1.0 && rule.x < destination - 1.0 }
+        }
+        assert scene.a11y.speak(to).contains("selected") && !scene.wants_frame()
+    }
+}
+
+fn sample_alpha(scene: ui.Scene<Message>, id: ui.Id) -> f32 {
+    let .Some(index) = scene.slab.shown.find(id) else { assert false; return 0.0 }
+    scene.slab.shown.alpha[index]
+}
+
+test "visible Blood rows use a retained press and release paint track without moving or selecting adjacent rows" {
+    for grid in [true, false] {
+        let m = Model {}
+        let p = projection(500, grid)
+        p.columns = 2
+        p.sourceRows = !grid
+        assert m.replace(move p)
+        let scene = ui.Scene.open<Message>(256, 393.0, 540.0)
+        scene.prefer(.Full)
+        let sh = ui.Window.headless(.Dark)
+        let feedback = PressFeedback {}
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        let list = ui.key("root").child("rows")
+        let first = list.child("line-0").child("row-1")
+        let second = if grid { list.child("line-0").child("row-2") } else { list.child("line-1").child("row-2") }
+        let hit = if grid { first.child("hit") } else { first.child("content").child("hit") }
+        let cover = scene.rect_of(hit.child("cover")) ?? ui.Rect.zero()
+        let x = cover.x + 8.0; let y = cover.y + 8.0
+
+        route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_DOWN, x, y, 1_000_000_000), false)
+        assert !feedback.node.is_none() && feedback.held
+        let selected = feedback.node
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_TICK, 0.0, 0.0, 1_060_000_000), false)
+        assert scene.step_with(m, mut sh, ui.OutlineText {}, draw) is .Paint
+        let amount = sample_alpha(scene, selected)
+        assert amount > 0.72 && amount < 0.99
+        assert sample_alpha(scene, selected) == sample_alpha(scene, hit.child("cover"))
+        assert near(sample_alpha(scene, second), 1.0)
+        assert scene.rect_of(hit.child("cover")) == .Some(cover)
+        assert m.take() is .None
+
+        route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_UP, x, y, 1_080_000_000), false)
+        assert m.take() == .Some(Action { kind: TAP, id: 1 })
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_TICK, 0.0, 0.0, 1_140_000_000), false)
+        assert scene.step_with(m, mut sh, ui.OutlineText {}, draw) is .Paint
+        assert sample_alpha(scene, selected) > amount
+        route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_TICK, 0.0, 0.0, 1_600_000_000), false)
+        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+        assert sample_alpha(scene, selected) == 1.0
+        assert feedback.node.is_none() && scene.motion.items.len() == 0 && !scene.wants_frame()
+        assert m.take() is .None
+    }
+}
+
+test "independent options, cancel, drag, and reduced motion never leave a stale row pressed" {
+    let m = Model {}
+    let p = projection(100, true)
+    p.columns = 2
+    assert m.replace(move p)
+    let scene = ui.Scene.open<Message>(256, 393.0, 480.0)
+    scene.prefer(.Reduced)
+    let sh = ui.Window.headless(.Dark)
+    let feedback = PressFeedback {}
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let card = ui.key("root").child("rows").child("line-0").child("row-1")
+    let other = ui.key("root").child("rows").child("line-0").child("row-2")
+    let options = scene.rect_of(card.child("tools").child("options")) ?? ui.Rect.zero()
+    let x = options.x + options.w / 2.0; let y = options.y + options.h / 2.0
+    route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_DOWN, x, y, 100), true)
+    let chosen = feedback.node
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert sample_alpha(scene, chosen) == 0.72
+    assert sample_alpha(scene, card.child("hit")) == 1.0 && sample_alpha(scene, other) == 1.0
+    assert !scene.wants_frame()
+    route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_UP, x, y, 200), true)
+    assert m.take() == .Some(Action { kind: OPTIONS, id: 1 })
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert sample_alpha(scene, chosen) == 1.0 && feedback.node.is_none() && m.take() is .None
+
+    let cover = scene.rect_of(card.child("hit").child("cover")) ?? ui.Rect.zero()
+    let cx = cover.x + 8.0; let cy = cover.y + 8.0
+    route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_DOWN, cx, cy, 300), true)
+    assert feedback.held
+    let pressed = feedback.node
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_BLUR, cx, cy, 400), true)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert sample_alpha(scene, pressed) == 1.0 && feedback.node.is_none()
+    route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_SCROLL, 0.0, -40.0, 500), true)
+    route_event(mut scene, mut m, mut feedback, wire(ui.engine.EV_UP, cx, cy - 40.0, 600), true)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    assert scene.motion.items.len() == 0 && feedback.node.is_none() && m.take() is .None
 }

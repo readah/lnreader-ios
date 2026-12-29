@@ -30,7 +30,7 @@ struct ConnectionsSettingsView: View {
                 Toggle("Update progress automatically", isOn: $tracking.autoUpdate)
             }
         }
-        .settingsScreen("Connections", heroImage: "settings_art_connections")
+        .settingsScreen("Connections")
         .onAppear(perform: refreshSessions)
         .appSheet(item: $signingIn) { site in
             NovelFireLoginView(onLoginSuccess: { refreshSessions() }, site: site)

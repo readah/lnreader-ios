@@ -4,6 +4,7 @@
 // Talks to the v2 source layer: the source key only identifies which source to ask for,
 // everything else goes through `CatalogSource`.
 
+import SwiftData
 import SwiftUI
 
 struct SourceDetailView: View {
@@ -12,7 +13,16 @@ struct SourceDetailView: View {
     @Environment(SourceManager.self) private var sourceManager
 
     private var entries: [SourceEntry] { listingRequest.entries }
+    @Query private var savedEntries: [Entry]
     @State private var searchText = ""
+    @State private var listing = CatalogListing.popular
+
+    init(sourceKey: String, title: String) {
+        self.sourceKey = sourceKey
+        self.title = title
+        _savedEntries = Query(filter: #Predicate<Entry> { $0.inLibrary && $0.sourceKey == sourceKey })
+    }
+
     @State private var listingRequest = SourceListingRequest<SourceEntry>()
     @State private var catalogHandles = BloodCatalogHandles()
     @State private var openEntry: SourceEntry?
@@ -37,11 +47,27 @@ struct SourceDetailView: View {
     private var loginSite: CommentSite? { CommentSite.site(for: SourceKey.identifier(from: sourceKey)) }
 
     var body: some View {
-        VStack(spacing: 6) {
-            header
-            CatalogSearchField(text: $searchText, prompt: "Search \(title)", submit: submit)
-            catalog
+        VStack(alignment: .leading, spacing: 8) {
+            CatalogBackBar { catalogMenu }
+            if let source {
+                CatalogPageHeader(title: title, subtitle: [source.kind.displayName, source.lang]
+                    .filter { !$0.isEmpty }.joined(separator: " · "), source: source) { EmptyView() }
+            }
+            HStack(spacing: 8) {
+                CatalogSearchField(text: $searchText, prompt: "Search \(title)", submit: submit)
+                if hasFilters { filterButton }
+            }
+            .padding(.horizontal, 20)
+            if source?.supportsLatest == true && listingRequest.query == nil && !filterState.isModified(for: filterDefinitions) {
+                CatalogSegmentedPicker(label: "Catalog listing", choices: CatalogListing.allCases, selection: $listing, title: { $0.rawValue })
+                    .padding(.horizontal, 20)
+            }
+            if !entries.isEmpty {
+                CatalogSectionLabel("\(entries.count) \(entries.count == 1 ? "title" : "titles") loaded")
+            }
+            catalog.appPeerArrival(trigger: listing)
         }
+        .onChange(of: listing) { _, _ in listingRequest.submit(listingRequest.query) }
         .appBackdrop()
         .toolbarVisibility(.hidden, for: .navigationBar)
         .onChange(of: searchText) { _, text in
@@ -123,40 +149,38 @@ struct SourceDetailView: View {
         }
     }
 
-    private var header: some View {
-        CatalogPageHeader(title: title, showsBack: true) {
-            Menu {
-                Button("Display", systemImage: "rectangle.grid.2x2") { showDisplay = true }
-                Button("Reload", systemImage: "arrow.clockwise") { listingRequest.submit(listingRequest.query) }
-                if homepage != nil {
-                    Button("Open website", systemImage: "safari") { showWebsite = true }
-                }
-                if loginSite != nil {
-                    Button("Log in", systemImage: "person.badge.key") { showLogin = true }
-                }
-            } label: {
-                CatalogActionIcon(symbol: "ellipsis")
+    private var catalogMenu: some View {
+        Menu {
+            Button("Display", systemImage: "rectangle.grid.2x2") { showDisplay = true }
+            Button("Reload", systemImage: "arrow.clockwise") { listingRequest.submit(listingRequest.query) }
+            if homepage != nil {
+                Button("Open website", systemImage: "safari") { showWebsite = true }
             }
-            .accessibilityLabel("Catalog options")
-            if hasFilters {
-                Button { showFilters = true } label: {
-                    CatalogActionIcon(symbol: activeFilterCount > 0
-                        ? "line.3.horizontal.decrease.circle.fill"
-                        : "line.3.horizontal.decrease.circle")
-                    .overlay(alignment: .topTrailing) {
-                        if activeFilterCount > 0 {
-                            Text(activeFilterCount, format: .number)
-                                .font(.caption2.weight(.semibold))
-                                .padding(3)
-                                .background(.regularMaterial, in: Capsule())
-                                .accessibilityHidden(true)
-                        }
+            if loginSite != nil {
+                Button("Log in", systemImage: "person.badge.key") { showLogin = true }
+            }
+        } label: { CatalogActionIcon(symbol: "ellipsis") }
+        .accessibilityLabel("Catalog options")
+    }
+
+    private var filterButton: some View {
+        Button { showFilters = true } label: {
+            CatalogActionIcon(symbol: "line.3.horizontal.decrease")
+                .overlay(alignment: .topTrailing) {
+                    if activeFilterCount > 0 {
+                        Text(activeFilterCount, format: .number)
+                            .font(.caption2.weight(.semibold))
+                            .padding(3)
+                            .foregroundStyle(AppTheme.onPrimaryFill)
+                            .background(AppTheme.primaryFill, in: Capsule())
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
                 }
-                .accessibilityLabel("Filters")
-                .accessibilityValue("\(activeFilterCount) active")
-            }
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Filters")
+        .accessibilityValue("\(activeFilterCount) active")
     }
 
     private var catalog: some View {
@@ -184,12 +208,16 @@ struct SourceDetailView: View {
     }
 
     private var catalogRows: [BloodUIRow] {
+        let savedURLs = Set(savedEntries.map(\.url))
         var seen = Set<String>()
         return entries.compactMap { entry in
             guard seen.insert(entry.id).inserted else { return nil }
-            let author = displayMode == .comfortable || displayMode == .list ? entry.author ?? "" : ""
-            return BloodUIRow(id: catalogHandles.id(for: entry.id), title: entry.title, subtitle: author,
-                              coverURL: entry.thumbnailURL, showsTitle: displayMode != .coverOnly)
+            let metadata = displayMode == .comfortable || displayMode == .list
+                ? [title, entry.author].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                : ""
+            return BloodUIRow(id: catalogHandles.id(for: entry.id), title: entry.title, subtitle: metadata,
+                              coverURL: entry.thumbnailURL, showsTitle: displayMode != .coverOnly,
+                              owned: savedURLs.contains(entry.url))
         }
     }
 
@@ -203,7 +231,7 @@ struct SourceDetailView: View {
 
     private func failureFooter(message: String, retry: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            Text(message).font(.caption).foregroundStyle(.secondary)
+            Text(message).font(Typography.caption).foregroundStyle(AppTheme.mutedForeground)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Retry", action: retry)
@@ -211,7 +239,7 @@ struct SourceDetailView: View {
                 .frame(minHeight: 44)
         }
         .padding(.horizontal, 12)
-        .background(.regularMaterial)
+        .background(AppTheme.panel)
     }
 
     private func submit() {
@@ -270,15 +298,14 @@ struct SourceDetailView: View {
     /// carries them only once changed, through `popular` for sources that read them there and
     /// through an empty search for the rest.
     private func fetchPage(_ page: Int, from source: any CatalogSource) async throws -> EntriesPage {
-        if let query = listingRequest.query {
-            return try await source.search(query: query, page: page, filters: filterState)
+        let route = listing.route(query: listingRequest.query, modifiedFilters: filterState.isModified(for: filterDefinitions),
+                                  filtersApplyToPopular: source.filtersApplyToPopular, supportsLatest: source.supportsLatest)
+        switch route {
+        case .search(let term): return try await source.search(query: term, page: page, filters: filterState)
+        case .filteredPopular: return try await source.popular(page: page, filters: filterState)
+        case .popular: return try await source.popular(page: page, filters: FilterState())
+        case .latest: return try await source.latest(page: page, filters: FilterState())
         }
-        if filterState.isModified(for: filterDefinitions) {
-            return source.filtersApplyToPopular
-                ? try await source.popular(page: page, filters: filterState)
-                : try await source.search(query: "", page: page, filters: filterState)
-        }
-        return try await source.popular(page: page, filters: FilterState())
     }
 
     private func loadFirstPage(revision: UInt) async {
@@ -289,7 +316,9 @@ struct SourceDetailView: View {
         do {
             let page = try await fetchPage(1, from: source)
             guard !Task.isCancelled else { return }
-            listingRequest.firstPage(revision, entries: page.entries, hasMore: page.hasNextPage)
+            var seen = Set<String>()
+            let unique = page.entries.filter { seen.insert($0.id).inserted }
+            listingRequest.firstPage(revision, entries: unique, hasMore: page.hasNextPage)
         } catch {
             guard !Task.isCancelled else { return }
             listingRequest.firstPageFailed(revision, message: error.localizedDescription)

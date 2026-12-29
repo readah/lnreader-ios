@@ -1,20 +1,21 @@
 namespace lnreader.productui
 
-const MARGIN: f32 = 12.0
-const GRID_GAP: f32 = 10.0
-const LIST_GAP: f32 = 6.0
+const MARGIN: f32 = 20.0
+const GRID_GAP: f32 = 11.0
+const GRID_ROW_GAP: f32 = 17.0
+const LIST_GAP: f32 = 1.0
 const VERTICAL_INSET: f32 = 4.0
 
 /// Keep these semantic colors in lockstep with AppTheme. Covers and
 /// content carry the color; navigation and controls use one selection accent.
 fn palette(dark: bool) -> ui.Theme {
     let t = if dark { ui.Theme.dark() } else { ui.Theme.light() }
-    t.bg = ui.Color.from_rgb(if dark { 0x111113u32 } else { 0xfcfcfdu32 }, 1.0)
-    t.surface = ui.Color.from_rgb(if dark { 0x19191bu32 } else { 0xf9f9fbu32 }, 1.0)
-    t.border = ui.Color.from_rgb(if dark { 0x313136u32 } else { 0xe0e1e6u32 }, 1.0)
-    t.text = ui.Color.from_rgb(if dark { 0xeeeef0u32 } else { 0x1c2024u32 }, 1.0)
-    t.muted = ui.Color.from_rgb(if dark { 0xb5b5bau32 } else { 0x60646cu32 }, 1.0)
-    t.accent = ui.Color.from_rgb(if dark { 0x9eb1ffu32 } else { 0x3a5bc7u32 }, 1.0)
+    t.bg = ui.Color.from_rgb(if dark { 0x181d19u32 } else { 0xf3efe5u32 }, 1.0)
+    t.surface = ui.Color.from_rgb(if dark { 0x242b24u32 } else { 0xe8e9dfu32 }, 1.0)
+    t.border = ui.Color.from_rgb(if dark { 0x414a40u32 } else { 0xc3cabcu32 }, 1.0)
+    t.text = ui.Color.from_rgb(if dark { 0xf3eee0u32 } else { 0x252e24u32 }, 1.0)
+    t.muted = ui.Color.from_rgb(if dark { 0xb7bfb0u32 } else { 0x4b594du32 }, 1.0)
+    t.accent = ui.Color.from_rgb(if dark { 0xfc9b79u32 } else { 0xad431fu32 }, 1.0)
     t
 }
 
@@ -22,18 +23,21 @@ fn tile_width(width: f32, columns: u64) -> f32 {
     std.f32.max(24.0, (width - GRID_GAP * (columns.to_f32() - 1.0)) / columns.to_f32())
 }
 
-fn cover_height(width: f32) -> f32 { width * 1.5 }
+fn cover_height(width: f32) -> f32 { width * 1.4 }
 
 fn card_height(m: Model, width: f32) -> f32 {
     let p = m.projection
-    if !p.grid { return std.f32.max(64.0, 46.0 * p.scale + 12.0) }
-    let title = if m.gridTitles { 4.0 + 34.0 * p.scale } else { 0.0 }
+    if !p.grid {
+        let base = if p.sourceRows && p.compactSources { 52.0 } else { 68.0 }
+        return std.f32.max(base, 37.0 * p.scale + 12.0)
+    }
+    let title = if m.gridTitles { 6.0 + 34.0 * p.scale } else { 0.0 }
     let subtitle = if m.gridSubtitles { 1.0 + 16.0 * p.scale } else { 0.0 }
     cover_height(tile_width(width, p.columns)) + title + subtitle
 }
 
 fn row_height(m: Model, width: f32) -> f32 {
-    card_height(m, width) + if m.projection.grid { GRID_GAP } else { LIST_GAP }
+    card_height(m, width) + if m.projection.grid { GRID_ROW_GAP } else { LIST_GAP }
 }
 
 fn window(m: Model, width: f32) -> (u64, u64) {
@@ -90,10 +94,41 @@ fn grid_options(row: Row, mut v: ui.View<Message>) {
     }
 }
 
+/// Paint-only metadata is independent of navigation and the options button.
+fn cover_states(row: Row, width: f32, options: bool, dark: bool, t: ui.Theme, mut v: ui.View<Message>) {
+    if row.unread >= 0 || row.owned {
+        let caught = row.owned || row.unread == 0
+        let ink = ui.Color.from_rgb(if caught { if dark { 0x243025u32 } else { 0xffffffu32 } } else {
+            if dark { 0x28201au32 } else { 0xfff5e6u32 }
+        }, 1.0)
+        let bg = if caught { ui.Color.from_rgb(if dark { 0xb9cba4u32 } else { 0x446039u32 }, 1.0) } else { t.accent }
+        let badge = v.style(ui.Style { bg: .Some(bg), color: .Some(ink), radius: 4.0,
+            font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), text_align: .Some(.Center), clip_children: true })
+        // Keep the badge clear of the independent 44pt options target.
+        v.row("badge-lane", ui.Box { h: .Fixed(31.0), pad: ui.Insets.xy(4.0, 4.0),
+            justify: if options { .Start } else { .End } }) { mut v =>
+            let text = if caught { "✓" } else { "${row.unread}" }
+            let w = std.f32.min(width - 8.0, std.f32.max(22.0, 8.0 * text.len().to_f32() + 9.0))
+            v.text_box("badge", text, .Fixed(w), .Fixed(23.0), badge)
+        }
+        v.decorative()
+    }
+    if row.progress >= 0.0 {
+        let track = v.style(ui.Style { bg: .Some(t.surface) })
+        let fill = v.style(ui.Style { bg: .Some(t.accent) })
+        v.col("meter", ui.Box { h: .Fixed(cover_height(width)), justify: .End }) { mut v =>
+            v.row("track", ui.Box { h: .Fixed(3.0), style: track }) { mut v =>
+                v.rect("value", ui.Box { w: .Fixed(width * std.f32.clamp(row.progress, 0.0, 1.0)), h: .Fill, style: fill })
+            }
+        }
+        v.decorative()
+    }
+}
+
 fn cell(m: Model, row: Row, width: f32, height: f32, mut v: ui.View<Message>) {
     let p = m.projection
     let t = palette(p.dark)
-    let titleFont = ui.Font.sized(14.0 * p.scale, ui.FACE_SEMIBOLD)
+    let titleFont = ui.Font.sized(if p.grid { 14.0 * p.scale } else { 15.0 * p.scale }, ui.FACE_SEMIBOLD)
     titleFont.line_height = 17.0 * p.scale
     titleFont.trim_line_height = false
     let detailFont = ui.Font.sized(12.0 * p.scale, ui.FACE_REGULAR)
@@ -101,16 +136,19 @@ fn cell(m: Model, row: Row, width: f32, height: f32, mut v: ui.View<Message>) {
     detailFont.trim_line_height = false
     let title = v.style(ui.Style { color: .Some(t.text), font: titleFont, clip_children: true })
     let detail = v.style(ui.Style { color: .Some(t.muted), font: detailFont, clip_children: true })
-    let cover = v.style(ui.Style { bg: .Some(t.surface), color: .Some(t.muted), radius: 8.0, clip_children: true })
+    let cover = v.style(ui.Style { bg: .Some(t.surface), color: .Some(t.muted), radius: if p.grid { 5.0 } else { 9.0 }, clip_children: true })
     let placeholder = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0 * p.scale, ui.FACE_MEDIUM), text_align: .Some(.Center) })
     let art: Option<Artwork> = try { .Some(m.art.get(row.id)?) } catch { std.NotFound { .. } => .None }
     let label = if row.subtitle.is_empty() { row.title.clone() } else { "${row.title}, ${row.subtitle}" }
+    if row.owned { label = "${label}, in library" }
+    if row.unread >= 0 { label = if row.unread == 0 { "${label}, caught up" } else { "${label}, ${row.unread} unread" } }
+    if row.progress >= 0.0 { label = "${label}, ${(row.progress * 100.0).to_u64()} percent read" }
     if p.grid {
         v.stack("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
             v.col("hit", ui.Box { h: .Fill }) { mut v =>
                 art_view(art, width, cover_height(width), true, if row.showsTitle { "" } else { row.title.clone() }, cover, placeholder, mut v)
                 if row.showsTitle {
-                    v.spacer("title-gap", .Fill, .Fixed(4.0))
+                    v.spacer("title-gap", .Fill, .Fixed(6.0))
                     v.text_box("name", row.title, .Fill, .Fixed(34.0 * p.scale), title)
                     v.decorative()
                     if !row.subtitle.is_empty() {
@@ -121,27 +159,47 @@ fn cell(m: Model, row: Row, width: f32, height: f32, mut v: ui.View<Message>) {
                 }
             }
             v.on_click(.Tap(row.id)); v.describe_label(label)
+            if p.options && row.supportsOptions { v.on_right_click(.Options(row.id)) }
+            cover_states(row, width, p.options && row.supportsOptions, p.dark, t, mut v)
             if p.options && row.supportsOptions { grid_options(row, mut v) }
         }
     } else {
-        let clipped = v.style(ui.Style { clip_children: true })
-        v.row("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: 10.0, align: .Center, style: clipped }) { mut v =>
-            v.row("hit", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
-                if row.cover { art_view(art, 42.0, height - 8.0, false, "", cover, placeholder, mut v) }
-                v.col("labels", ui.Box { h: .Fill, gap: 2.0, justify: .Center }) { mut v =>
-                    v.text_box("name", row.title, .Fill, .Fixed(34.0 * p.scale), title)
-                    v.decorative()
-                    if !row.subtitle.is_empty() {
-                        v.text_box("sub", row.subtitle, .Fill, .Fixed(16.0 * p.scale), detail)
+        let state = if row.unread > 0 { "${row.unread} unread" } else if row.unread == 0 { "Caught up" }
+            else if row.owned { "In library" } else { "" }
+        let byline = if state.is_empty() { row.subtitle.clone() } else if row.subtitle.is_empty() { state.clone() }
+            else { "${state} · ${row.subtitle}" }
+        let rule = v.style(ui.Style { bg: .Some(t.border) })
+        v.col("row-${row.id}", ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+            v.row("content", ui.Box { h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                v.row("hit", ui.Box { h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    if p.sourceRows {
+                        let side = if p.compactSources { 34.0 } else { 46.0 }
+                        art_view(art, side, side, false, "", cover, placeholder, mut v)
+                    } else if row.cover {
+                        art_view(art, 42.0, height - 10.0, true, "", cover, placeholder, mut v)
+                    }
+                    v.col("labels", ui.Box { h: .Fill, gap: 3.0, justify: .Center }) { mut v =>
+                        v.text_box("name", row.title, .Fill, .Fixed(18.0 * p.scale), title)
+                        v.decorative()
+                        if !byline.is_empty() {
+                            v.text_box("sub", byline, .Fill, .Fixed(16.0 * p.scale), detail)
+                            v.decorative()
+                        }
+                    }
+                    if !p.options || !row.supportsOptions {
+                        v.system_symbol("open", "chevron.right", 16.0, 13.0, 1u8, .Color { color: t.muted })
                         v.decorative()
                     }
                 }
+                v.on_click(.Tap(row.id)); v.describe_label(label)
+                if p.options && row.supportsOptions {
+                    v.on_right_click(.Options(row.id))
+                    v.button_box("options", "⋯", .Fixed(44.0), .Fixed(44.0), title, .Options(row.id))
+                    v.describe_label(if p.sourceRows { "Migrate entries from ${row.title}" } else { "Options for ${row.title}" })
+                }
             }
-            v.on_click(.Tap(row.id)); v.describe_label(label)
-            if p.options && row.supportsOptions {
-                v.button_box("options", "⋯", .Fixed(44.0), .Fixed(44.0), title, .Options(row.id))
-                v.describe_label("Options for ${row.title}")
-            }
+            v.rect("separator", ui.Box { h: .Fixed(1.0), style: rule })
+            v.decorative()
         }
     }
 }
@@ -158,22 +216,31 @@ fn tab_icon(id: u64) -> str {
 
 fn tab_bar(p: Projection, mut v: ui.View<Message>) {
     let t = palette(p.dark)
-    let root = v.style(ui.Style { bg: .Some(t.surface) })
+    let bar = ui.Color.from_rgb(if p.dark { 0x131814u32 } else { 0xfaf7edu32 }, 1.0)
+    let root = v.style(ui.Style { bg: .Some(bar) })
+    let marker = v.style(ui.Style { bg: .Some(t.accent), radius: 1.0, animate: true })
+    let hit = v.style(ui.Style { pressed_opacity: .Some(0.76) })
     let fontSize = 11.0 * std.f32.min(p.scale, 1.25)
     v.row("root", ui.Box { h: .Fill, style: root, align: .Center }) { mut v =>
         for row in p.rows {
             let selected = p.selected == row.id
             let ink = if selected { t.accent } else { t.muted }
-            let marker = v.style(ui.Style { bg: if selected { .Some(t.accent) } else { .None }, radius: 1.0 })
             let text = v.style(ui.Style { color: .Some(ink),
                 font: ui.Font.sized(fontSize, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
                 text_align: .Some(.Center), clip_children: true })
-            v.col("tab-${row.id}", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
-                v.rect("indicator", ui.Box { w: .Fixed(18.0), h: .Fixed(2.0), style: marker })
+            v.col("tab-${row.id}", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, style: hit }) { mut v =>
+                if selected {
+                    v.rect("indicator", ui.Box { w: .Fixed(34.0), h: .Fixed(2.0), style: marker })
+                    v.shared("active-tab-rule"); v.decorative()
+                } else {
+                    v.spacer("slot", .Fixed(34.0), .Fixed(2.0))
+                }
+                v.spacer("above", .Fixed(1.0), .Fill)
+                v.system_symbol("icon", tab_icon(row.id), 24.0, 23.0, if selected { 2u8 } else { 1u8 }, .Color { color: ink })
                 v.decorative()
-                v.system_symbol("icon", tab_icon(row.id), 24.0, 21.0, if selected { 2u8 } else { 1u8 }, .Color { color: ink })
-                v.decorative()
+                v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
                 v.text_box("label", row.title, .Fill, .Fixed(18.0), text)
+                v.spacer("below", .Fixed(1.0), .Fill)
                 v.decorative()
             }
             v.on_click(.Tap(row.id)); v.describe_label(row.title)

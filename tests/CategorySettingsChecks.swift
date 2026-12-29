@@ -67,6 +67,28 @@ struct CategorySettingsChecks {
         filters.remove("Comics")
         check(filters.filter(for: "Comics").unread == .off && filters.filter(for: nil).unread == .include, "delete drops one filter override")
 
+        // Names are user data, not a predefined enum (nor the unscoped All).
+        // Verify the exact persisted JSON, not just a newly created UI model.
+        let userName = "通勤 / Read later 📚"
+        var savedDisplay = LibraryDisplayStore()
+        savedDisplay.set(.compact, for: nil)
+        savedDisplay.set(.coverOnly, for: "All")
+        savedDisplay.set(.list, for: "Default")
+        savedDisplay.set(.comfortable, for: userName)
+        let restoredDisplay = LibraryDisplayStore(json: savedDisplay.json)
+        check(restoredDisplay.mode(for: nil, default: .list) == .compact, "unscoped category survives restore")
+        check(restoredDisplay.mode(for: "All", default: .list) == .coverOnly, "a named All is independent of the unscoped shelf")
+        check(restoredDisplay.mode(for: "Default", default: .comfortable) == .list, "a named Default is user data")
+        check(restoredDisplay.mode(for: userName, default: .list) == .comfortable, "non-Latin and punctuation in category names survive restore")
+        var userFilters = LibraryFilterStore()
+        var excluded = LibraryFilter()
+        excluded.newChapters = .exclude
+        userFilters.set(excluded, for: userName)
+        var loadedFilters = LibraryFilterStore(json: userFilters.json)
+        loadedFilters.rename(from: userName, to: "On the train")
+        check(loadedFilters.filter(for: "On the train").newChapters == .exclude, "custom category retains exclusion after rename")
+        check(!loadedFilters.filter(for: userName).isActive && !loadedFilters.filter(for: nil).isActive, "rename doesn't leave stale or global filters")
+
         print("PASS: category settings — update flag, update scope, per-category display/filter stores, name migration")
     }
 }

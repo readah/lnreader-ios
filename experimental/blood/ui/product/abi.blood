@@ -1,6 +1,80 @@
 namespace lnreader.productui
 
-pub struct Surface { model: Model, native: ui.ios.Surface<Message> }
+pub struct Surface {
+    model: Model
+    native: ui.ios.Surface<Message>
+    pressFeedback: PressFeedback = PressFeedback {}
+}
+
+/// Animate the retained interactive node the hit-testing engine picked. A
+/// single opacity track adds feedback without enabling FLIP on virtual rows
+/// or rebuilding their layout on every motion frame. The toolkit’s short
+/// fade spring and native AppMotion.press share the same restrained feedback.
+pub struct PressFeedback {
+    node: ui.Id = ui.Id.none()
+    held: bool = false
+    reduced: bool = false
+}
+
+fn PressFeedback.clear(mut feedback: PressFeedback, mut scene: ui.Scene<Message>) {
+    if !feedback.node.is_none() {
+        scene.motion.drop(feedback.node, .Alpha)
+        scene.pending = scene.pending.join(.Paint)
+    }
+    feedback.node = ui.Id.none()
+    feedback.held = false
+}
+
+fn PressFeedback.update(mut feedback: PressFeedback, mut scene: ui.Scene<Message>, cancel: bool, reduced: bool) {
+    if cancel {
+        feedback.clear(mut scene)
+        return
+    }
+    let pressed = scene.pressed()
+    if !feedback.node.is_none() && !scene.motion.has_track(feedback.node, .Alpha) {
+        // The pressed row may have been removed by a new projection. Never
+        // keep a stale animation attached to a recycled virtual cell.
+        feedback.node = ui.Id.none()
+        feedback.held = false
+    }
+    if pressed.is_none() {
+        if feedback.node.is_none() { return }
+        if reduced { feedback.clear(mut scene); return }
+        if feedback.held {
+            let from = scene.motion.opacity(feedback.node, 1.0, scene.now_ns)
+            scene.motion.animate(feedback.node, .Alpha, from, 1.0, scene.now_ns,
+                .Inherit)
+            scene.pending = scene.pending.join(.Paint)
+            feedback.held = false
+        } else if scene.motion.opacity(feedback.node, 1.0, scene.now_ns).x >= 0.999 {
+            feedback.clear(mut scene)
+        }
+        return
+    }
+    if feedback.node != pressed {
+        feedback.clear(mut scene)
+        feedback.node = pressed
+    } else if feedback.held && feedback.reduced == reduced {
+        return
+    }
+    let from = scene.motion.opacity(pressed, 1.0, scene.now_ns)
+    let curve: ui.Transition = if reduced { .Snap } else { .Inherit }
+    scene.motion.animate(pressed, .Alpha, from, 0.72, scene.now_ns, curve)
+    scene.pending = scene.pending.join(.Paint)
+    feedback.held = true
+    feedback.reduced = reduced
+}
+
+fn route_event(mut scene: ui.Scene<Message>, mut model: Model, mut pressFeedback: PressFeedback,
+    ev: ui.engine.HostEvent, reduced: bool) {
+    ui.ios.route_with(mut scene, mut model, ev, draw, on)
+    // A drag, secondary press or resize must restore a row immediately, not
+    // carry a pressed appearance into the next scroll position or modal.
+    if model.projection.tabs { return }
+    let cancel = ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_SCROLL ||
+        ev.kind == ui.engine.EV_RESIZE || (ev.kind == ui.engine.EV_DOWN && !(ui.engine.button_from_mods(ev.mods) is .Left))
+    pressFeedback.update(mut scene, cancel, reduced)
+}
 
 @export("lnr_product_ui_abi")
 pub fn abi() -> u32 { 1 }
@@ -30,7 +104,7 @@ pub fn project(h: u64, bytes: [u8]) -> bool {
 pub fn event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduced: bool) -> u32 {
     let .Some(s) = std.hot.try_box_take<Surface>(h) else { return 0 }
     s.native.window.prefer(if reduced { .Reduced } else { .Full })
-    ui.ios.route_with(mut s.native.window, mut s.model, ui.engine.HostEvent { kind, mods, a, b, t_ns: now }, draw, on)
+    route_event(mut s.native.window, mut s.model, mut s.pressFeedback, ui.engine.HostEvent { kind, mods, a, b, t_ns: now }, reduced)
     provide { ui.WindowHost } { s.native.frame_with(s.model, h, draw) }
     observe(mut s.model, mut s.native.window)
     let flags = s.native.requests(0, false)

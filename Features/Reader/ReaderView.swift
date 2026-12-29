@@ -4,7 +4,6 @@
 import SwiftData
 import SwiftUI
 import WebKit
-import GlurBackdrop
 
 struct ReaderView: View {
     @Environment(SourceManager.self) private var sourceManager
@@ -107,6 +106,7 @@ struct ReaderView: View {
     /// Read once when the reader opens: a fetch in the body would run on every
     /// scroll and TTS tick.
     @State private var displayCover: String?
+    @State private var bookTitle: String?
 
 
     init(
@@ -167,7 +167,9 @@ struct ReaderView: View {
     var body: some View {
         presentation
             .task {
-                displayCover = fetchEntry()?.displayThumbnailURL
+                let entry = fetchEntry()
+                displayCover = entry?.displayThumbnailURL
+                bookTitle = entry?.displayTitle ?? directory?.entry.title
                 await loadChapter()
                 updateSpeechState()
             }
@@ -314,6 +316,7 @@ struct ReaderView: View {
             } else {
                 ReaderContent(
                     htmlContent: htmlContent,
+                    chapterHeading: currentChapterName,
                     fontSize: fontSize,
                     lineHeight: lineHeight,
                     fontFamily: fontFamily,
@@ -340,10 +343,6 @@ struct ReaderView: View {
                 .ignoresSafeArea(.all)
                 .opacity(ttsBridge.isReady ? 1 : 0)
             }
-
-            // The edge blur alone keeps text clear of the toolbar; the old
-            // solid gradient band across the top is gone.
-            chromeGlur
 
             // Brightness. A veil over the page only: the toolbar and the
             // settings sheet stay at full contrast so they are still usable
@@ -376,7 +375,7 @@ struct ReaderView: View {
         }
     }
 
-    // Animation is scoped to the floating controls. WebKit never receives a
+    // Animation is scoped to the control strips. WebKit never receives a
     // spring transaction, even if a tap arrives during a scroll or word seek.
     private var readerControls: some View {
         ZStack {
@@ -384,7 +383,11 @@ struct ReaderView: View {
                 visible: chrome.isControl,
                 origin: chromeOrigin,
                 controlSpace: controlSpace,
+                bookTitle: bookTitle,
                 chapterName: currentChapterName,
+                chapterPath: currentChapterPath,
+                chapter: currentChapter,
+                bridge: ttsBridge,
                 hasPrevious: hasPreviousChapter,
                 hasNext: hasNextChapter,
                 isPreparingTTS: isPreparingTTS,
@@ -415,24 +418,6 @@ struct ReaderView: View {
         .accessibilityHidden(!chrome.isControl)
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chrome)
         .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: isCurrentSpeech)
-    }
-
-    /// The manga reader's edge blur, shown with the controls: text melts into
-    /// the top and bottom of the screen instead of stopping at a hard line.
-    /// Same light radius as the manga reader; it never intercepts taps or
-    /// scrolls, and it fades out with the controls.
-    private var chromeGlur: some View {
-        VStack(spacing: 0) {
-            GlurView(radius: 2, direction: .up)
-                .frame(height: 140)
-            Spacer(minLength: 0)
-            GlurView(radius: 2, direction: .down)
-                .frame(height: 140)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .opacity(chrome.isControl ? 1 : 0)
-        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chrome)
     }
 
     private var settingsSheet: some View {

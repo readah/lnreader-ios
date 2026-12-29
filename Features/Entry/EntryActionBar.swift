@@ -25,7 +25,7 @@ struct EntryActionBar: View {
     var body: some View {
         if showsAnyAction {
             let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 16))
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7)) : AnyLayout(HStackLayout(spacing: 7))
             layout {
                 if let entry, inLibrary {
                     trackingButton
@@ -34,11 +34,6 @@ struct EntryActionBar: View {
                 if !isManga { audioButton }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(AppTheme.subtleBorder)
-                    .frame(height: 0.5)
-                    .accessibilityHidden(true)
-            }
             .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: inLibrary)
             .hapticFeedback(.success, trigger: inLibrary)
             .accessibilityElement(children: .contain)
@@ -74,16 +69,17 @@ struct EntryActionBar: View {
                 .contentTransition(.symbolEffect(.replace))
             Text(title)
                 .font(Typography.caption.weight(.semibold))
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
         }
         .foregroundStyle(active ? AppTheme.selectionAccent : AppTheme.foreground)
         .padding(.horizontal, 4)
         .padding(.vertical, 6)
-        .frame(minWidth: 44, minHeight: 44)
-        .background {
-            if active {
-                RoundedRectangle(cornerRadius: 6).fill(AppTheme.selectionAccent.opacity(0.10))
-            }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(active ? AppTheme.selectionSurface : AppTheme.panel,
+                    in: .rect(cornerRadius: 7))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7).strokeBorder(AppTheme.subtleBorder)
+                .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
     }

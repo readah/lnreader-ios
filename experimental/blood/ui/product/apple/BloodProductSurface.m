@@ -22,6 +22,8 @@ enum { WantsFrame = 1, Dragging = 16 };
 @property(nonatomic) uint32_t imageSerial;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic) CGPoint origin, previous;
+@property(nonatomic, strong) UILongPressGestureRecognizer *rowHold;
+- (void)point:(uint32_t)kind at:(CGPoint)p;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b;
 @end
 
@@ -149,7 +151,31 @@ static BOOL trapped(void) {
     self.isAccessibilityElement = NO;
     self.clipsToBounds = YES;
     _textures = [NSMutableDictionary dictionary];
+    _rowHold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(heldRow:)];
+    _rowHold.minimumPressDuration = 0.45;
+    _rowHold.allowableMovement = 7;
+    _rowHold.cancelsTouchesInView = NO;
+    _rowHold.enabled = NO;
+    [self addGestureRecognizer:_rowHold];
     return self;
+}
+- (BOOL)holdForOptions { return _rowHold.enabled; }
+- (void)setHoldForOptions:(BOOL)enabled {
+    if (_rowHold.enabled != enabled) _rowHold.enabled = enabled;
+}
+// Reuse the actual pressed Blood node, not coordinates mapped back to an
+// estimated Swift row. Consuming this touch prevents the release from opening
+// the title as the options/migration sheet appears. Scrolls never select.
+- (void)heldRow:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan || !_finger || _dragging || _controlDrag) return;
+    CGPoint point = [_finger locationInView:self];
+    _finger = nil;
+    [self point:UI_EV_BLUR at:point];
+    // UI_EV_DOWN with a secondary button invokes the toolkit's confirmed
+    // on_right_click route. It cannot dispatch the primary navigation action.
+    const uint32_t right = UI_BUTTON_RIGHT << UI_BUTTON_SHIFT;
+    [self send:Down mods:right a:(int32_t)lrint(point.x * 16) b:(int32_t)lrint(point.y * 16)];
+    [self send:Up mods:right a:(int32_t)lrint(point.x * 16) b:(int32_t)lrint(point.y * 16)];
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];

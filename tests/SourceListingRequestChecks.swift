@@ -1,6 +1,25 @@
 @main
 enum SourceListingRequestChecks {
     static func main() {
+        // Both catalog segments use the provider's own page endpoint. A
+        // committed query or filters take precedence; unsupported Latest does
+        // not accidentally hit a dead route, even after a source swap.
+        for selection in CatalogListing.allCases {
+            for supportsLatest in [true, false] {
+                for directFilters in [true, false] {
+                    for modified in [true, false] {
+                        let route = selection.route(query: nil, modifiedFilters: modified,
+                                                    filtersApplyToPopular: directFilters, supportsLatest: supportsLatest)
+                        let expected: CatalogListing.Route = modified ? (directFilters ? .filteredPopular : .search(""))
+                            : (selection == .latest && supportsLatest ? .latest : .popular)
+                        precondition(route == expected)
+                        precondition(selection.route(query: "Comet", modifiedFilters: modified,
+                                                     filtersApplyToPopular: directFilters, supportsLatest: supportsLatest) == .search("Comet"))
+                    }
+                }
+            }
+        }
+
         var listing = SourceListingRequest<String>()
         precondition(listing.phase == .loading && listing.claimPage() == nil)
         listing.firstPage(listing.revision, entries: ["Popular"], hasMore: true)

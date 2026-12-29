@@ -31,7 +31,7 @@ private struct AppPressFeedback: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scaleEffect(active ? 0.97 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: active)
+            .animation(AppMotion.press(pressed: active, reduceMotion: reduceMotion), value: active)
     }
 }
 
@@ -53,8 +53,8 @@ struct AppAutomaticButtonStyle: ButtonStyle {
 struct AppPlainButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .appPressFeedback(configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .appPressFeedback(configuration.isPressed, always: true)
     }
 }
 struct AppBorderlessButtonStyle: ButtonStyle {

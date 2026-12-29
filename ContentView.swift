@@ -192,6 +192,7 @@ struct ContentView: View {
                         .id(tabResets[.library, default: 0])
                         .appBackdrop()
                         .toolbarVisibility(.hidden, for: .tabBar)
+                        .relayDockVisibility(when: selectedTab == .library)
                 } label: {
                     Label(AppTab.library.title, systemImage: AppTab.library.icon)
                 }
@@ -200,6 +201,7 @@ struct ContentView: View {
                     UpdatesView()
                         .appBackdrop()
                         .toolbarVisibility(.hidden, for: .tabBar)
+                        .relayDockVisibility(when: selectedTab == .updates)
                 } label: {
                     Label(AppTab.updates.title, systemImage: AppTab.updates.icon)
                 }
@@ -208,6 +210,7 @@ struct ContentView: View {
                     HistoryView(resumeTrigger: historyResume)
                         .appBackdrop()
                         .toolbarVisibility(.hidden, for: .tabBar)
+                        .relayDockVisibility(when: selectedTab == .history)
                 } label: {
                     Label(AppTab.history.title, systemImage: AppTab.history.icon)
                 }
@@ -217,6 +220,7 @@ struct ContentView: View {
                         .id(tabResets[.browse, default: 0])
                         .appBackdrop()
                         .toolbarVisibility(.hidden, for: .tabBar)
+                        .relayDockVisibility(when: selectedTab == .browse)
                 } label: {
                     Label(AppTab.browse.title, systemImage: AppTab.browse.icon)
                 }
@@ -226,10 +230,12 @@ struct ContentView: View {
                         .id(tabResets[.more, default: 0])
                         .appBackdrop()
                         .toolbarVisibility(.hidden, for: .tabBar)
+                        .relayDockVisibility(when: selectedTab == .more)
                 } label: {
                     Label(AppTab.more.title, systemImage: AppTab.more.icon)
                 }
             }
+            .appPeerArrival(trigger: selectedTab)
             .tabBarMinimizeBehavior(.never)
             .scrollContentBackground(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -246,6 +252,16 @@ struct ContentView: View {
         }
         .background(AppTheme.canvas)
         .onPreferenceChange(ClassicTabBarHiddenKey.self) { classicTabBarHidden = $0 }
+    }
+}
+
+private extension View {
+    /// TabView may keep inactive stacks mounted. A drill-in on another tab
+    /// must not hide the dock for a newly opened root or an incoming deep link.
+    func relayDockVisibility(when selected: Bool) -> some View {
+        transformPreference(ClassicTabBarHiddenKey.self) { hidden in
+            if !selected { hidden = false }
+        }
     }
 }
 

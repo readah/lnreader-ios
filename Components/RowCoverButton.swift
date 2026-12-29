@@ -15,8 +15,8 @@ struct RowCoverButton: View {
     var action: () -> Void
 
     private static let width: CGFloat = 44
-    private static let height: CGFloat = 63
-    private static let corner: CGFloat = 6
+    private static let height: CGFloat = 60
+    private static let corner: CGFloat = 4
 
     var body: some View {
         Button(action: action) {
@@ -43,5 +43,18 @@ struct RowCoverButton: View {
                     .offset(y: -4)
             }
         }
+    }
+}
+
+/// The two chronological feeds share day headings, not navigation or data.
+struct FeedDayHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(.headline, design: .serif, weight: .semibold))
+            .foregroundStyle(AppTheme.foreground)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
     }
 }

@@ -28,6 +28,15 @@ import Foundation
         for width: CGFloat in [320, 375, 390, 430] {
             precondition(LibraryGridColumns.resolved(count: 0, width: width) == 2)
         }
+        for width: CGFloat in [375, 393, 430] {
+            precondition(LibraryGridColumns.resolved(count: 0, width: width, shelf: true) == 3)
+            precondition(LibraryGridColumns.resolved(count: 0, width: width) == 2)
+        }
+        precondition(LibraryGridColumns.resolved(count: 0, width: 320, shelf: true) == 2)
+        for selected in LibraryGridColumns.range {
+            precondition(LibraryGridColumns.resolved(count: selected, width: 393, shelf: true) == selected)
+            precondition(LibraryGridColumns.resolved(count: selected, width: 393) == selected)
+        }
         precondition(LibraryGridColumns.resolved(count: 0, width: 744) == 4)
         precondition(LibraryGridColumns.resolved(count: 0, width: 1024) == 5)
         precondition(LibraryGridColumns.resolved(count: 0, width: 10_000) == 8)

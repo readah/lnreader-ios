@@ -9,26 +9,26 @@ struct EntryInfoSection: View {
     let summary: String?
     let genres: [String]
     @Binding var showFullDescription: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let summary, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Synopsis")
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
                     Text(summary)
                         .font(.subheadline)
+                        .lineSpacing(2)
                         .lineLimit(showFullDescription ? nil : 3)
                         .foregroundStyle(AppTheme.mutedForeground)
 
                     Button(showFullDescription ? "Show less" : "Read more") {
-                        withAnimation { showFullDescription.toggle() }
+                        withAnimation(AppMotion.gentle(reduceMotion: reduceMotion)) { showFullDescription.toggle() }
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.foreground)
+                    .foregroundStyle(AppTheme.selectionAccent)
                     .buttonStyle(.plain)
                     .padding(.vertical, 4)
+                    .frame(minHeight: 44, alignment: .leading)
                 }
             }
 
@@ -41,8 +41,9 @@ struct EntryInfoSection: View {
                                 .foregroundStyle(AppTheme.mutedForeground)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
+                                .background(AppTheme.panel, in: .rect(cornerRadius: 4))
                                 .overlay {
-                                    Capsule().strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 4).strokeBorder(AppTheme.subtleBorder)
                                 }
                         }
                     }

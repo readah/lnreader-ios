@@ -21,18 +21,22 @@ Native headless checks: `blood --frozen test --offline product/` from this UI wo
 The device screenshot revealed that the previous 78-point invisible-glass-sized overlay
 could cover the last title in a UIKit-hosted catalog. The root now physically reserves the
 bottom panel as a layout sibling, not a transparent inset or overlay. The Blood tab row
-is a flat, edge-to-edge 52-point panel (at least 66 at accessibility sizes), with a
-restrained indigo selection accent, centered symbols and labels, and an 18×2-point
-selection rule instead of a floating pill. A subtle boundary separates it from content;
+is a flat, edge-to-edge 62-point panel (at least 74 at accessibility sizes), with a
+vermilion selection accent, centered symbols and labels, and a 34×2-point
+selection rule at the upper edge instead of a floating pill. A subtle boundary separates it from content;
 the solid surface continues through the home-indicator safe area. Native VoiceOver
 and large-text recovery retain all routes and real rows. The Blood palette mirrors
 AppTheme's semantic canvas, panel, border, text, muted foreground and selection accent
 in light and dark appearances.
 
 The grid uses a single measured row pitch for rendering and viewport realization.
-At a 393-point phone viewport, two clipped 2:3 covers occupy 179.5×269.25 points each,
-with 12-point side margins and 10-point gaps. Tall and wide decoded images fill the
-entire cover and crop centered; logos in list mode retain aspect fit. The fixed two-line
+At a 393-point phone viewport, two clipped 5:7 covers occupy 171×239.4 points each,
+with 20-point side margins, 11-point intercolumn gaps and 17-point row gaps. Tall and wide decoded images fill the
+entire cover and crop centered; the source directory fits actual logos into 46- or
+34-point squares. Saved catalog badges use the source-scoped library identity. Shelf
+badges and optional progress are supplied by the existing library count and preference
+projection; missing data is not rendered as "caught up." The badges and progress
+paint over the cover without becoming tap targets. The fixed two-line
 title lane is removed entirely for cover-only projections. Grid options sit over the
 cover as independent 44-point targets. Regression tests measure the real Blood scene,
 including centered bitmap bounds, exact title/gap pitch, tab controls at narrow and large

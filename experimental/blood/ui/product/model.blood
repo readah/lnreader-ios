@@ -8,6 +8,10 @@ pub struct Row {
     cover: bool
     showsTitle: bool
     supportsOptions: bool
+    /// -1 means unavailable/disabled. Zero unread is the distinct caught-up state.
+    unread: i64 = -1
+    progress: f32 = -1.0
+    owned: bool = false
 }
 
 /// A complete display projection from the authoritative Swift view model. IDs are scoped to
@@ -17,6 +21,8 @@ pub struct Projection {
     rows: Vec<Row> = []
     columns: u64 = 1
     grid: bool = false
+    sourceRows: bool = false
+    compactSources: bool = false
     tabs: bool = false
     selected: u64 = 0
     status: str = ""

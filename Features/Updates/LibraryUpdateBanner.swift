@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct LibraryUpdateNotice: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(LibraryManager.self) private var library
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
@@ -17,8 +18,8 @@ struct LibraryUpdateNotice: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(run.headline).font(Typography.headline)
-                    Text(run.detail).font(Typography.caption).foregroundStyle(.secondary)
+                    Text(run.headline).font(Typography.headline).foregroundStyle(AppTheme.foreground)
+                    Text(run.detail).font(Typography.caption).foregroundStyle(AppTheme.mutedForeground)
                         .lineLimit(2)
                         .accessibilityLabel(run.detail)
                 }
@@ -34,27 +35,34 @@ struct LibraryUpdateNotice: View {
                             .frame(minHeight: 44, alignment: .leading)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AppPlainButtonStyle())
                     .accessibilityHint("Review errors and open affected entries")
                 }
             }
             .padding(.top, 4)
             Spacer(minLength: 0)
-            Button {
-                guard library.updateProgress?.id == run.id else { return }
-                Haptics.shared.selection()
-                if canCancel {
+            if canCancel {
+                Button {
+                    guard library.updateProgress?.id == run.id else { return }
+                    Haptics.shared.selection()
                     library.cancelUpdate()
-                } else {
-                    library.dismissUpdateNotice(id: run.id)
+                } label: {
+                    AppIcon(systemName: "stop.circle", size: 17, relativeTo: .body)
+                        .frame(width: 44, height: 44).contentShape(.rect)
                 }
+                .buttonStyle(AppPlainButtonStyle())
+                .accessibilityLabel("Stop library update")
+            }
+            Button {
+                Haptics.shared.selection()
+                library.dismissUpdateNotice(id: run.id)
             } label: {
                 AppIcon(systemName: "xmark", size: 15, relativeTo: .body)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+                    .frame(width: 44, height: 44).contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(canCancel ? "Cancel library update" : "Dismiss update notification")
+            .buttonStyle(AppPlainButtonStyle())
+            .accessibilityLabel("Dismiss update notification")
+            .accessibilityHint(run.isFinished ? "" : "The update continues in the background")
         }
         .padding(.leading, 14).padding(.trailing, 3).padding(.vertical, 5)
         .frame(maxWidth: .infinity)
@@ -81,6 +89,7 @@ struct LibraryUpdateNotice: View {
                 .foregroundStyle(run.hasProblems ? AppTheme.warning : .primary)
         } else if run.total > 0 {
             ProgressView(value: run.fraction).progressViewStyle(.circular)
+                .animation(AppMotion.quickReveal(reduceMotion: reduceMotion), value: run.fraction)
         } else {
             ProgressView().controlSize(.small)
         }
@@ -222,7 +231,7 @@ struct BottomActivityPanel<Controls: View>: View {
                 // One edge-to-edge reserved surface, including the home
                 // indicator safe area. No floating glass shell or inset dock.
                 rows
-                    .background { AppTheme.panel.ignoresSafeArea(edges: .bottom) }
+                    .background { AppTheme.bar.ignoresSafeArea(edges: .bottom) }
                     .overlay(alignment: .top) {
                         Rectangle()
                             .fill(AppTheme.subtleBorder)

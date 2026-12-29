@@ -293,6 +293,26 @@ struct V2SchemaChecks {
         precondition(entry.categories.isEmpty)
         try expectCount(context, Entry.self, 1)
         try expectCount(context, SchemaV4.Category.self, 1)
+
+        // Entry details edits the short side of this inverse: only the
+        // tapped membership changes. Category names and order come from the
+        // store, not fixed reading statuses. Exercise a reload, too.
+        let custom = SchemaV4.Category(name: "Weekend queue", order: 2, flags: 1)
+        context.insert(custom)
+        entry.categories = [category, custom]
+        try context.save()
+        precondition(Set(custom.entries.map(\.persistentModelID)) == [entry.persistentModelID])
+        entry.categories.removeAll { $0.persistentModelID == category.persistentModelID }
+        try context.save()
+        let reopened = ModelContext(context.container)
+        let saved = try unwrap(reopened.model(for: entry.persistentModelID) as? Entry)
+        let removedCategory = try unwrap(reopened.model(for: category.persistentModelID) as? SchemaV4.Category)
+        precondition(saved.categories.map(\.name) == ["Weekend queue"])
+        precondition(saved.categories.first?.flags == 1 && saved.categories.first?.order == 2)
+        precondition(removedCategory.entries.isEmpty)
+        precondition(saved.chapters.count == entry.chapters.count)
+        context.delete(custom)
+        try context.save()
     }
 
     // MARK: History

@@ -80,6 +80,7 @@ struct EntryDetailView: View {
 
     // Search + navigation state
     @State private var chapterSearch = ""
+    @State private var showLibraryCategories = false
     @State private var showTracker = false
     @State private var showMigrate = false
     @State private var showWebView = false
@@ -102,9 +103,9 @@ struct EntryDetailView: View {
     /// Rebuilt with `orderedChapters` so the body never walks relationships.
     @State private var resumeChapter: ChapterDisplay?
     @State private var resumePosition: Int?
-    @State private var hasUnreadChapters = false
+    @State private var unreadChapterCount = 0
     @State private var hasStartedChapters = false
-    @State private var hasDownloadedChapters = false
+    @State private var downloadedChapterCount = 0
     @State private var availableScanlators: [String] = []
     @State private var showCoverPicker = false
     /// A cover resolved or chosen on this screen before it is written to the entry.
@@ -278,6 +279,15 @@ struct EntryDetailView: View {
         .appSheet(isPresented: $showWebView) {
             if let webURL { EntryWebView(url: webURL, title: displayTitle) }
         }
+        .appSheet(isPresented: $showLibraryCategories) {
+            if let localEntry, localEntry.inLibrary {
+                EntryLibraryCategories(entry: localEntry) {
+                    showLibraryCategories = false
+                    libraryManager.removeFromLibrary(entry: localEntry, context: modelContext)
+                }
+                .appPresentationDetents([.medium, .large])
+            }
+        }
         .appSheet(isPresented: $showTracker) {
             if let localEntry { TrackerSheet(entry: localEntry) }
         }
@@ -346,8 +356,8 @@ struct EntryDetailView: View {
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .appToolbar {
             AppToolbarItemGroup(placement: .topBarTrailing, sharedBackground: .hidden) {
-                moreMenu
                 if canRefetch { refreshButton }
+                moreMenu
             }
         }
     }
@@ -423,16 +433,19 @@ struct EntryDetailView: View {
             author: displayAuthor,
             artist: localEntry?.displayArtist ?? details?.artist,
             cover: displayCover,
-            status: localEntry?.status ?? details?.status ?? .unknown,
-            source: sourceName,
+            kind: contentKind,
+            status: localEntry?.status ?? details?.status ?? sourceEntry?.status ?? .unknown,
+            sourceName: sourceName,
+            source: sourceManager.source(forKey: sourceKey),
             hasStartedReading: hasStartedReading,
             isFinished: isFinished,
             continueChapterName: resumeChapter?.name,
-            canStartReading: !allChapters.isEmpty && !isFinished,
+            canStartReading: !isFinished && (resumeChapter != nil || resumePosition != nil),
+            chaptersPending: fetchRequest != nil || isRefreshingChapterRows,
             inLibrary: localEntry?.inLibrary ?? false,
             isAddingToLibrary: isAddingToLibrary,
             onContinueReading: continueReading,
-            onToggleLibrary: toggleLibrary,
+            onLibraryAction: manageLibrary,
             onScrollToCurrent: scrollToCurrentChapter,
             onCopyTitle: copyTitle
         ) {
@@ -457,6 +470,8 @@ struct EntryDetailView: View {
             chapters: displayed,
             totalCount: remoteFeed?.total ?? orderedChapters.count,
             filteredCount: remoteFeed != nil ? displayed.count : filteredChapters.count,
+            unreadCount: unreadChapterCount,
+            downloadedCount: downloadedChapterCount,
             showsChapterNumbers: !isManga,
             highlightedChapterID: highlightedChapterID,
             scanlatorSettings: scanlatorSettings,
@@ -664,7 +679,7 @@ struct EntryDetailView: View {
     /// chapter HTML to put in a reading spine.
     private var canExportEPUB: Bool {
         guard let localEntry, !localEntry.isLocal, !isManga else { return false }
-        return hasDownloadedChapters
+        return downloadedChapterCount > 0
     }
 
     private var exportFilename: String {
@@ -862,15 +877,17 @@ struct EntryDetailView: View {
             resumeChapter = ChapterOrder.resume(oldestFirst: oldestFirst, lastOpenedPath: lastOpenedPath, isUnread: \.unread)
             resumePosition = resumeChapter?.position
         }
-        var unread = false
-        var downloaded = false
+        // Count the already materialized, rule-filtered display values, never
+        // the SwiftData relationship from a view. A partial feed is labelled
+        // as such, rather than claiming these are whole-book totals.
+        var unread = 0
+        var downloaded = 0
         for chapter in orderedChapters {
-            if chapter.unread { unread = true }
-            if chapter.downloaded { downloaded = true }
-            if unread && downloaded { break }
+            if chapter.unread { unread += 1 }
+            if chapter.downloaded { downloaded += 1 }
         }
-        hasUnreadChapters = unread
-        hasDownloadedChapters = downloaded
+        unreadChapterCount = unread
+        downloadedChapterCount = downloaded
         var started = false
         var scanlatorSet: Set<String> = []
         for chapter in allChapters {
@@ -890,11 +907,9 @@ struct EntryDetailView: View {
         case .bookmarked: result = result.filter { $0.bookmarked }
         }
         if !chapterSearch.isEmpty {
-            let query = chapterSearch.trimmingCharacters(in: .whitespaces)
-            result = result.filter {
-                $0.name.localizedCaseInsensitiveContains(query)
-                    || ($0.chapterNumber.map { String(Int($0)) } == query)
-            }
+            let query = chapterSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let number = Double(query)
+            result = result.filter { $0.matchesSearch(query, number: number, showsOrdinal: !isManga) }
         }
         return result
     }
@@ -1193,7 +1208,7 @@ struct EntryDetailView: View {
 
     /// Every visible chapter is read, so the hero button is disabled and says so.
     private var isFinished: Bool {
-        hasCompleteDirectory && localEntry != nil && !orderedChapters.isEmpty && !hasUnreadChapters
+        hasCompleteDirectory && localEntry != nil && !orderedChapters.isEmpty && unreadChapterCount == 0
     }
 
     private var hasStartedReading: Bool {
@@ -1456,17 +1471,13 @@ struct EntryDetailView: View {
         )
     }
 
-    private func toggleLibrary() {
+    private func manageLibrary() {
         guard !isAddingToLibrary else { return }
 
         let morph = AppMotion.glassMorph(reduceMotion: reduceMotion)
 
-        // Removing is local and instant. The flag flips inside the animation so
-        // the action bar merges back into the library button.
-        if let localEntry, localEntry.inLibrary {
-            withAnimation(morph) {
-                libraryManager.removeFromLibrary(entry: localEntry, context: modelContext)
-            }
+        if localEntry?.inLibrary == true {
+            showLibraryCategories = true
             return
         }
 
@@ -1520,6 +1531,7 @@ struct EntryDetailView: View {
                 localEntry = added
                 isAddingToLibrary = false
             }
+            showLibraryCategories = true
             if let directory, remoteFeed != nil {
                 do {
                     let pages = await directory.loadedPages()
@@ -1599,6 +1611,92 @@ struct EntryDetailView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1100))
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { highlightedChapterID = nil }
+        }
+    }
+}
+
+/// Membership is the actual SwiftData relationship for one entry. Category
+/// names, flags, order and other titles are never rewritten here.
+private struct EntryLibraryCategories: View {
+    let entry: Entry
+    let removeFromLibrary: () -> Void
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.appDismiss) private var dismiss
+    @Query(sort: \Category.order) private var categories: [Category]
+    @State private var memberIDs: Set<PersistentIdentifier> = []
+    @State private var confirmRemoval = false
+    @State private var saveError: String?
+
+    var body: some View {
+        AppNavigationStack {
+            List {
+                Section {
+                    if categories.isEmpty {
+                        Text("No categories yet. Create your own in More → Categories.")
+                            .foregroundStyle(AppTheme.mutedForeground)
+                    }
+                    ForEach(categories) { category in
+                        let selected = memberIDs.contains(category.persistentModelID)
+                        Button { toggle(category) } label: {
+                            HStack {
+                                Text(category.name)
+                                Spacer()
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selected ? AppTheme.selectionAccent : AppTheme.quietForeground)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                } header: {
+                    Text(entry.displayTitle).textCase(nil)
+                } footer: {
+                    Text("A title can belong to several categories, or none.")
+                }
+                Section {
+                    Button("Remove from library", role: .destructive) { confirmRemoval = true }
+                }
+            }
+            .appNavigationTitle("Library categories")
+            .navigationBarTitleDisplayMode(.inline)
+            .appToolbar {
+                AppToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear { memberIDs = Set(entry.categories.map(\.persistentModelID)) }
+            .appConfirmationDialog("Remove this title from your library?",
+                                   isPresented: $confirmRemoval, titleVisibility: .visible) {
+                Button("Remove from library", role: .destructive, action: removeFromLibrary)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your chapters and reading history are kept.")
+            }
+            .appAlert("Couldn't change category", isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+            )) { Button("OK", role: .cancel) {} } message: { Text(saveError ?? "") }
+        }
+    }
+
+    private func toggle(_ category: Category) {
+        let previous = entry.categories
+        let id = category.persistentModelID
+        if previous.contains(where: { $0.persistentModelID == id }) {
+            entry.categories.removeAll { $0.persistentModelID == id }
+        } else {
+            entry.categories.append(category)
+        }
+        do {
+            try modelContext.save()
+            memberIDs = Set(entry.categories.map(\.persistentModelID))
+            Haptics.shared.selection()
+        } catch {
+            entry.categories = previous
+            saveError = error.localizedDescription
         }
     }
 }

@@ -1,7 +1,7 @@
 // ReaderChromeState.swift - The reader's two states.
 //
-// Focus: just the content. Control: every number and every action, floating on
-// Liquid Glass. One tap moves between them; there is no third state.
+// Focus: just the content. Control: metadata and actions at the edges.
+// One tap moves between them; there is no third state.
 
 import SwiftUI
 
@@ -72,7 +72,11 @@ private struct ReaderBarProjection: GeometryEffect {
 extension AnyTransition {
     static func readerChrome(from origin: ReaderChromeOrigin?, top: Bool, reduceMotion: Bool) -> Self {
         guard !reduceMotion else { return .identity }
-        guard let origin else { return .opacity }
+        // A button, keyboard action or auto-hide has no tap pivot. Slide only
+        // the chrome from its own edge; the underlying page never moves.
+        guard let origin else {
+            return .offset(y: top ? -18 : 18).combined(with: .opacity)
+        }
         return .modifier(active: ReaderBarProjection(origin: origin, top: top, phase: 1),
                          identity: ReaderBarProjection(origin: origin, top: top, phase: 0))
             .combined(with: .opacity)

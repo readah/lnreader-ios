@@ -1,7 +1,5 @@
 // LibraryToolbar.swift
-// Least to most likely used, left to right: importing a book is rare, a random
-// pick is occasional, the options sheet is the one people reach for. No
-// one-item overflow menu: Import is a real action, so it gets its own button.
+// Infrequent imports and random picks share one menu; refresh stays one tap.
 
 import SwiftUI
 import SwiftData
@@ -28,18 +26,18 @@ struct LibraryToolbar: AppToolbarContent {
 
     private var content: some AppToolbarContent {
         AppToolbarItemGroup(placement: .primaryAction) {
-            Button(action: onImport) {
-                AppIcon(systemName: "square.and.arrow.down", size: 17, relativeTo: .body)
-            }
-            .accessibilityLabel("Import EPUB or PDF")
-
-            if hasManga {
-                Button(action: onOpenRandom) {
-                    AppIcon(systemName: "dice", size: 17, relativeTo: .body)
+            AppMenu {
+                AppMenuButton("Filter, sort and display", systemImage: "slider.horizontal.3", action: onShowOptions)
+                AppMenuButton("Import EPUB or PDF", systemImage: "square.and.arrow.down", action: onImport)
+                if hasManga {
+                    AppMenuButton("Open random unread manga", systemImage: "dice", action: onOpenRandom)
+                        .disabled(isPickingRandom)
                 }
-                .disabled(isPickingRandom)
-                .accessibilityLabel("Open random unread manga")
+            } label: {
+                AppIcon(systemName: isCustomised ? "slider.horizontal.3" : "ellipsis", size: 17, relativeTo: .body)
             }
+            .accessibilityLabel("Library actions")
+            .accessibilityValue(isCustomised ? "Customised" : "")
 
             Button(action: onRefresh) {
                 if isUpdating {
@@ -50,16 +48,6 @@ struct LibraryToolbar: AppToolbarContent {
             }
             .disabled(!canRefresh)
             .accessibilityLabel(isUpdating ? "Refreshing library" : "Refresh library")
-
-            Button(action: onShowOptions) {
-                // The accent is plain white in dark mode, so tinting the icon
-                // cannot show "on". The filled variant of the symbol does.
-                AppIcon(systemName: isCustomised
-                      ? "line.3.horizontal.decrease.circle.fill"
-                      : "line.3.horizontal.decrease", size: 17)
-            }
-            .accessibilityLabel("Library options: filter, sort and display")
-            .accessibilityValue(isCustomised ? "Customised" : "")
         }
     }
 }

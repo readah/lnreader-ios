@@ -60,6 +60,10 @@ palette["accent"] = (asset_rgb(light), asset_rgb(dark))
 assert palette["accent"] == blood_pair("accent"), "palette mismatch: accent"
 palette["selectionSurface"] = native_pair("selectionSurface")
 palette["onPrimaryFill"] = native_pair("onPrimaryFill")
+for token in ("bar", "raised", "quietForeground", "sage"):
+    palette[token] = native_pair(token)
+bar = re.search(r"let bar = ui.Color.from_rgb\(if p.dark \{ (0x[\da-f]+)u32 \} else \{ (0x[\da-f]+)u32 \}", blood, re.I)
+assert bar and tuple(int(value, 16) for value in reversed(bar.groups())) == palette["bar"], "tab bar mismatch"
 
 # WCAG AA 4.5:1 minimum for normal-size text. Dividers are decorative, not
 # required to convey the selected state (labels, weight and markers do that).
@@ -67,9 +71,12 @@ for index, appearance in enumerate(("light", "dark")):
     for ink, surface in (("foreground", "canvas"), ("foreground", "panel"),
                          ("mutedForeground", "canvas"), ("mutedForeground", "panel"),
                          ("accent", "canvas"), ("accent", "panel"),
-                         ("accent", "selectionSurface"), ("onPrimaryFill", "accent")):
+                         ("accent", "selectionSurface"), ("onPrimaryFill", "accent"),
+                         ("accent", "bar"), ("mutedForeground", "bar"),
+                         ("quietForeground", "canvas"), ("sage", "panel"),
+                         ("foreground", "raised")):
         ratio = contrast(palette[ink][index], palette[surface][index])
         assert ratio >= 4.5, f"{appearance}: {ink} on {surface}: {ratio:.2f}"
         print(f"{appearance} {ink}/{surface}: {ratio:.2f}:1")
 
-print("PASS: exact cross-runtime graphite/indigo palette and 16 text contrast pairs")
+print("PASS: native/Blood reading-room palette and 26 text contrast pairs")
