@@ -1,7 +1,7 @@
 // EntryInfoSection.swift
 // Expandable description and genre tags.
 //
-// Author, status and source are in the hero, so they are not repeated here.
+// Author, status and source are in the header, so they are not repeated here.
 
 import SwiftUI
 
@@ -14,16 +14,21 @@ struct EntryInfoSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if let summary, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("Synopsis")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(summary)
-                        .font(Typography.body)
+                        .font(.subheadline)
                         .lineLimit(showFullDescription ? nil : 3)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.mutedForeground)
 
-                    Button(showFullDescription ? "Show less" : "Show more") {
+                    Button(showFullDescription ? "Show less" : "Read more") {
                         withAnimation { showFullDescription.toggle() }
                     }
-                    .font(Typography.caption)
-                    .buttonStyle(AppBorderlessButtonStyle())
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.foreground)
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 4)
                 }
             }
 
@@ -32,11 +37,13 @@ struct EntryInfoSection: View {
                     HStack(spacing: 8) {
                         ForEach(genres, id: \.self) { genre in
                             Text(genre)
-                                .font(Typography.small)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(AppTheme.surface, in: .capsule)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.mutedForeground)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .overlay {
+                                    Capsule().strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                                }
                         }
                     }
                 }
@@ -45,6 +52,6 @@ struct EntryInfoSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
-        .padding(.bottom, 12)
+        .padding(.bottom, 18)
     }
 }

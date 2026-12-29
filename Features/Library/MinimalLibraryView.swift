@@ -122,6 +122,7 @@ struct MinimalLibraryView: View {
         // The detail screens follow the dark surface, so the zoom transition
         // does not flip colour scheme mid-flight.
         .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
     }
 
     // MARK: - Shelf

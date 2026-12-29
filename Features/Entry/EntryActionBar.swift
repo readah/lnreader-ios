@@ -25,7 +25,7 @@ struct EntryActionBar: View {
     var body: some View {
         if showsAnyAction {
             let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 16))
             layout {
                 if let entry, inLibrary {
                     trackingButton
@@ -33,7 +33,13 @@ struct EntryActionBar: View {
                 }
                 if !isManga { audioButton }
             }
-            .animation(AppMotion.glassMorph(reduceMotion: reduceMotion), value: inLibrary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(AppTheme.subtleBorder)
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
+            .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: inLibrary)
             .hapticFeedback(.success, trigger: inLibrary)
             .accessibilityElement(children: .contain)
         }
@@ -70,11 +76,15 @@ struct EntryActionBar: View {
                 .font(Typography.caption.weight(.semibold))
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
-        .foregroundStyle(active ? AppTheme.onPrimaryFill : Color.primary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(active ? AppTheme.primaryFill : AppTheme.surface, in: .rect(cornerRadius: 10))
+        .foregroundStyle(active ? AppTheme.selectionAccent : AppTheme.foreground)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+        .frame(minWidth: 44, minHeight: 44)
+        .background {
+            if active {
+                RoundedRectangle(cornerRadius: 6).fill(AppTheme.selectionAccent.opacity(0.10))
+            }
+        }
         .contentShape(Rectangle())
     }
 

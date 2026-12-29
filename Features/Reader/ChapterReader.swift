@@ -27,6 +27,10 @@ struct ChapterReader: View {
                 chapterName: chapterName,
                 directory: directory
             )
+            // Manga's image canvas and white overlay controls deliberately
+            // retain their dark presentation, independent of app appearance.
+            .preferredColorScheme(.dark)
+            .environment(\.colorScheme, .dark)
         case .novel:
             ReaderView(
                 chapterPath: chapterURL,

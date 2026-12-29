@@ -407,7 +407,8 @@ extension WebViewCapture {
 final class ChallengeController: UIViewController {
     private let webView: WKWebView
     private let onCancel: () -> Void
-    private let classicChrome = UserDefaults.standard.bool(forKey: ChromeAppearance.noLiquidGlassKey)
+    private let classicChrome = UserDefaults.standard.object(forKey: ChromeAppearance.noLiquidGlassKey) as? Bool
+        ?? ChromeAppearance.defaultNoLiquidGlass
 
     var presentationContainer: UIViewController {
         if classicChrome {

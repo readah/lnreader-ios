@@ -57,11 +57,14 @@ struct CategoryTabView: View {
                         .accessibilityLabel("Excluded from updates")
                 }
             }
-            .foregroundStyle(selected ? AppTheme.onPrimaryFill : Color.primary)
+            .foregroundStyle(selected ? AppTheme.selectionAccent : AppTheme.foreground)
             .fixedSize()
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(selected ? AppTheme.primaryFill : AppTheme.surface, in: .capsule)
+            .padding(.vertical, 8)
+            .background(selected ? AppTheme.selectionSurface : AppTheme.panel, in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(AppTheme.subtleBorder, lineWidth: 1).allowsHitTesting(false)
+            }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }

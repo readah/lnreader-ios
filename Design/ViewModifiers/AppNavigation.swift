@@ -184,8 +184,12 @@ protocol AppToolbarContent {
 }
 struct AppToolbarItem<Content: View>: AppToolbarContent {
     var placement: AppToolbarPlacement = .automatic
+    var sharedBackground: Visibility = .automatic
     @ViewBuilder var content: () -> Content
-    var native: some ToolbarContent { ToolbarItem(placement: placement.native, content: content) }
+    var native: some ToolbarContent {
+        ToolbarItem(placement: placement.native, content: content)
+            .sharedBackgroundVisibility(sharedBackground)
+    }
     var regions: Set<AppToolbarRegion> { [placement.region] }
     @ViewBuilder func classic(in region: AppToolbarRegion) -> some View {
         if placement.region == region {
@@ -196,8 +200,12 @@ struct AppToolbarItem<Content: View>: AppToolbarContent {
 }
 struct AppToolbarItemGroup<Content: View>: AppToolbarContent {
     var placement: AppToolbarPlacement = .automatic
+    var sharedBackground: Visibility = .automatic
     @ViewBuilder var content: () -> Content
-    var native: some ToolbarContent { ToolbarItemGroup(placement: placement.native, content: content) }
+    var native: some ToolbarContent {
+        ToolbarItemGroup(placement: placement.native, content: content)
+            .sharedBackgroundVisibility(sharedBackground)
+    }
     var regions: Set<AppToolbarRegion> { [placement.region] }
     @ViewBuilder func classic(in region: AppToolbarRegion) -> some View {
         if placement.region == region {
@@ -345,7 +353,7 @@ private struct AdaptiveNavigationChrome<Items: AppToolbarContent>: ViewModifier 
 
 private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
     @Environment(\.noLiquidGlass) private var classic
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.appScreenTitle) private var environmentTitle
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appNavigationDepth) private var depth
@@ -356,7 +364,6 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
     let items: Items
     @State private var title: Text?
     @State private var titleSwipe: AppTitleSwipeAction?
-    @State private var headerScrolled = false
 
     private var isPushed: Bool { depth > 0 }
     private var resolvedTitle: Text? { environmentTitle ?? title }
@@ -371,8 +378,8 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if enabled, items.regions.contains(.bottom) {
                     HStack(spacing: 8) { items.classic(in: .bottom) }
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                        .background { FrostedBackdrop() }
+                        .padding(.horizontal, 16).padding(.vertical, 4)
+                        .background { AppTheme.panel.ignoresSafeArea(edges: .bottom) }
                 }
             }
             .onPreferenceChange(AppScreenTitleKey.self) { newTitle in
@@ -383,11 +390,6 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
                 }
             }
             .onPreferenceChange(AppTitleSwipeKey.self) { titleSwipe = $0 }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 8
-            } action: { _, scrolled in
-                if enabled { headerScrolled = scrolled }
-            }
     }
 
     private func goBack() {
@@ -405,12 +407,21 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
 
     private var isSheetRoot: Bool { sheetClose != nil && !isPushed }
 
-    @ViewBuilder
     private var header: some View {
-        if isSheetRoot { sheetRootHeader } else { barHeader }
+        Group {
+            if isSheetRoot { sheetRootHeader } else { barHeader }
+        }
+        .background { AppTheme.canvas.ignoresSafeArea(edges: .top) }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(AppTheme.subtleBorder)
+                .frame(height: 1 / displayScale)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
-    /// Dead-center title and borderless iOS 18 actions for a sheet's root.
+    /// Dead-center title and borderless actions for a sheet's root.
     /// The ZStack keeps the title mathematically centered no matter how wide
     /// the leading/trailing slots grow.
     private var sheetRootHeader: some View {
@@ -425,16 +436,10 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .background {
-            FrostedBackdrop()
-                .opacity(headerScrolled ? 1 : 0)
-                .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: headerScrolled)
-                .ignoresSafeArea(edges: .top)
-        }
     }
 
     private var barHeader: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if isPushed {
                 Button {
                     Haptics.shared.selection()
@@ -478,22 +483,15 @@ private struct ClassicScreenChrome<Items: AppToolbarContent>: ViewModifier {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .frame(minHeight: 60)
-        .background {
-            FrostedBackdrop()
-                .opacity(headerScrolled ? 1 : 0)
-                .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: headerScrolled)
-                .ignoresSafeArea(edges: .top)
-        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: 52)
     }
 }
 
 struct ClassicChromeButtonStyle: ButtonStyle {
     var prominent = false
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func isProminent(_ configuration: Configuration) -> Bool {
@@ -503,22 +501,22 @@ struct ClassicChromeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let prominentStyle = isProminent(configuration)
         let isDestructive = configuration.role == .destructive
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
         configuration.label
             .font(Typography.body.weight(prominentStyle ? .semibold : .medium))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .frame(minWidth: 36, minHeight: 36)
-            .padding(.horizontal, prominentStyle ? 14 : 6)
+            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, prominentStyle ? 12 : 0)
             .foregroundStyle(
                 prominentStyle
-                    ? (colorScheme == .dark ? Color.black : Color.white)
-                    : (isDestructive ? AppTheme.destructive : .primary)
+                    ? AppTheme.onPrimaryFill
+                    : (isDestructive ? AppTheme.destructive : AppTheme.foreground)
             )
             .background {
                 if prominentStyle {
-                    shape.fill(colorScheme == .dark ? Color.white : Color.black)
+                    shape.fill(AppTheme.selectionAccent)
                 }
             }
             .opacity(enabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)

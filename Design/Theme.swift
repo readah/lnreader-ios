@@ -12,38 +12,33 @@ import UIKit
 /// updated in a single place.
 enum AppTheme {
 
-    // MARK: Interactive Palette
+    // Graphite surfaces and one indigo interaction accent. Keep these aligned
+    // with the product Blood renderer; the native reader's page themes remain
+    // separate and the system can still resolve destructive/disabled controls.
+    static let canvas = adaptive(light: 0xFCFCFD, dark: 0x111113)
+    static let panel = adaptive(light: 0xF9F9FB, dark: 0x19191B)
+    static let subtleBorder = adaptive(light: 0xE0E1E6, dark: 0x313136)
+    static let foreground = adaptive(light: 0x1C2024, dark: 0xEEEEF0)
+    static let mutedForeground = adaptive(light: 0x60646C, dark: 0xB5B5BA)
+    static let selectionAccent = Color("AccentColor")
+    static let selectionSurface = adaptive(light: 0xE8ECFB, dark: 0x252D43)
 
-    /// Primary interactive color: black in light mode, white in dark mode.
-    ///
-    /// The interface is deliberately monochrome, like the system's own glass
-    /// apps: text is primary or secondary, and anything you can tap is
-    /// primary too. Grey means "less important", never "tappable". Red is
-    /// *not* the accent — it is reserved for destructive actions and error
-    /// states so that it still means something when it does appear.
-    ///
-    /// This is also the `AccentColor` asset, which is where controls get
-    /// their tint. Do not put a `.tint` at the root: an explicit tint beats a
-    /// button's role, so destructive swipe actions would lose their red.
-    static let accent = Color("AccentColor")
-    static let confirmation = Color.blue
+    // Existing semantic roles remain the call sites' single source of truth.
+    // Primary controls use indigo with a contrasting ink, not the cover's hue.
+    static let accent = selectionAccent
+    static let primaryFill = selectionAccent
+    static let onPrimaryFill = adaptive(light: 0xFFFFFF, dark: 0x111113)
+    static let controlFill = selectionAccent
+    static let surface = panel
 
-    /// High-contrast fill for a primary control (play button, selected dot).
-    static let primaryFill = Color.primary
-
-    /// Track fill for an enabled switch. A primary track would be
-    /// white-on-white in dark mode, so switches get this mid gray instead,
-    /// applied once at the root by `AppToggleStyle`.
-    static let controlFill = Color(light: Color(white: 0.12), dark: Color(white: 0.62))
-
-    /// Content drawn on top of `primaryFill`.
-    static let onPrimaryFill = Color(light: .white, dark: .black)
-
-    /// Grouped surface for cards and inset rows (systemGray6).
-    static let surface = Color(
-        light: Color(red: 242 / 255, green: 242 / 255, blue: 247 / 255),
-        dark: Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
-    )
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        func rgb(_ value: UInt32) -> Color {
+            Color(.sRGB, red: Double((value >> 16) & 0xFF) / 255,
+                  green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255)
+        }
+        return Color(light: rgb(light), dark: rgb(dark))
+    }
 
     // MARK: Reader
 
@@ -61,11 +56,11 @@ enum AppTheme {
 
     // MARK: Surface & Text
 
-    /// Subtle card background (systemGray6).
+    /// Quiet inset card background.
     static let cardBackground = surface
 
     /// Hairline outline for cards and avatars.
-    static let hairline = Color(uiColor: .separator)
+    static let hairline = subtleBorder
 
     // MARK: Semantic
 
@@ -80,6 +75,21 @@ enum AppTheme {
     static let warning = Color.orange
 }
 
+/// The app's canvas appearance, independent of the reader's own page themes.
+enum AppColorScheme: String, CaseIterable, Identifiable {
+    case dark, light, system
+    static let key = "appearance.colorScheme"
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+    var value: ColorScheme? {
+        switch self {
+        case .dark: .dark
+        case .light: .light
+        case .system: nil
+        }
+    }
+}
+
 // MARK: - Switches
 
 /// The app's switch: the stock switch with the `controlFill` track. Applied
@@ -88,8 +98,10 @@ enum AppTheme {
 /// roles. Toggles inside menus still draw as checkmarks.
 struct AppToggleStyle: ToggleStyle {
     @Environment(\.noLiquidGlass) private var classic
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if classic {
+        if classic && !dynamicTypeSize.isAccessibilitySize && !voiceOver {
             Toggle(configuration).toggleStyle(ClassicToggleStyle())
         } else {
             Toggle(configuration).toggleStyle(.switch).tint(AppTheme.controlFill)
@@ -100,7 +112,7 @@ struct AppToggleStyle: ToggleStyle {
 // MARK: - Sliding selection
 
 /// Shared by the library, source catalogues, reader settings, and options sheets.
-/// Supports both tap-to-switch and continuous drag-to-scrub across the glass lens.
+/// Supports both tap-to-switch and continuous drag-to-scrub.
 struct AppSlidingPicker<Selection: Hashable>: View {
     let title: String
     @Binding var selection: Selection
@@ -110,9 +122,7 @@ struct AppSlidingPicker<Selection: Hashable>: View {
     @Namespace private var indicator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.coverTint) private var coverTint
 
     @State private var isDragging = false
     @State private var dragX: CGFloat?
@@ -121,10 +131,8 @@ struct AppSlidingPicker<Selection: Hashable>: View {
         options.firstIndex(of: selection) ?? 0
     }
 
-    private var isDark: Bool { colorScheme == .dark }
-
-    private var lensSpring: Animation? {
-        reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)
+    private var selectionSpring: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.18)
     }
 
     var body: some View {
@@ -140,11 +148,11 @@ struct AppSlidingPicker<Selection: Hashable>: View {
         .accessibilityLabel(title)
     }
 
-    // MARK: - Horizontal Liquid Glass Lens Bar
+    // MARK: - Horizontal selection
 
     private var horizontalBar: some View {
-        let inset: CGFloat = 3
-        let barHeight: CGFloat = 42
+        let inset: CGFloat = 4
+        let barHeight: CGFloat = 52
 
         return GeometryReader { geo in
             let count = max(options.count, 1)
@@ -157,7 +165,7 @@ struct AppSlidingPicker<Selection: Hashable>: View {
                 : selectedIndex
             let restingX = CGFloat(visualIndex) * segmentWidth
 
-            let lensX: CGFloat = {
+            let selectionX: CGFloat = {
                 guard let dragX else { return restingX }
                 let centered = dragX - inset - segmentWidth * 0.5
                 if centered < 0 { return dampedOverdrag(centered) }
@@ -166,32 +174,17 @@ struct AppSlidingPicker<Selection: Hashable>: View {
             }()
 
             ZStack(alignment: .leading) {
-                // Quiet recessed channel — stays out of the way on black.
-                Capsule(style: .continuous)
-                    .fill(isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.045))
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(AppTheme.panel)
                     .overlay {
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                (isDark ? Color.white : Color.black).opacity(0.07),
-                                lineWidth: 0.5
-                            )
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
                     }
 
-                // Pure Liquid Glass lens + subtle bottom accent hairline.
-                Capsule(style: .continuous)
-                    .fill(.clear)
-                    .appGlassEffect(.regular.interactive(), in: .capsule)
-                    .overlay(alignment: .bottom) {
-                        Capsule()
-                            .fill((coverTint ?? (isDark ? Color.white : Color.black)).opacity(isDragging ? 0.85 : 0.45))
-                            .frame(width: isDragging ? 20 : 14, height: 2.5)
-                            .padding(.bottom, 3.5)
-                    }
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(AppTheme.selectionSurface)
                     .frame(width: segmentWidth, height: barHeight - inset * 2)
-                    .scaleEffect(
-                        isDragging && !reduceMotion ? CGSize(width: 1.03, height: 1.05) : CGSize(width: 1, height: 1)
-                    )
-                    .offset(x: inset + lensX)
+                    .offset(x: inset + selectionX)
                     .allowsHitTesting(false)
 
                 // Segment labels
@@ -199,20 +192,16 @@ struct AppSlidingPicker<Selection: Hashable>: View {
                     ForEach(options, id: \.self) { option in
                         let isSelected = selection == option
                         Button {
-                            withAnimation(lensSpring) { selection = option }
+                            withAnimation(selectionSpring) { selection = option }
                         } label: {
                             Text(label(option))
                                 .font(Typography.subheadline)
                                 .fontWeight(isSelected ? .semibold : .regular)
-                                .foregroundStyle(
-                                    isSelected
-                                        ? AnyShapeStyle(.primary)
-                                        : AnyShapeStyle(.primary.opacity(0.48))
-                                )
+                                .foregroundStyle(isSelected ? AppTheme.selectionAccent : AppTheme.mutedForeground)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.82)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(.capsule)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(AppPlainButtonStyle())
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -220,7 +209,7 @@ struct AppSlidingPicker<Selection: Hashable>: View {
                 }
                 .padding(inset)
             }
-            .contentShape(.capsule)
+            .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
@@ -240,14 +229,14 @@ struct AppSlidingPicker<Selection: Hashable>: View {
                         }
                     }
                     .onEnded { _ in
-                        withAnimation(lensSpring) {
+                        withAnimation(selectionSpring) {
                             isDragging = false
                             dragX = nil
                         }
                     }
             )
-            .animation(isDragging && !reduceMotion ? .interactiveSpring(response: 0.14, dampingFraction: 0.88) : lensSpring, value: lensX)
-            .animation(lensSpring, value: selection)
+            .animation(isDragging && !reduceMotion ? .interactiveSpring(response: 0.14, dampingFraction: 0.88) : selectionSpring, value: selectionX)
+            .animation(selectionSpring, value: selection)
         }
         .frame(height: barHeight)
     }
@@ -259,40 +248,37 @@ struct AppSlidingPicker<Selection: Hashable>: View {
             ForEach(options, id: \.self) { option in
                 let isSelected = selection == option
                 Button {
-                    withAnimation(lensSpring) { selection = option }
+                    withAnimation(selectionSpring) { selection = option }
                 } label: {
                     Text(label(option))
                         .font(Typography.body)
                         .fontWeight(isSelected ? .semibold : .regular)
-                        .foregroundStyle(
-                            isSelected
-                                ? AnyShapeStyle(.primary)
-                                : AnyShapeStyle(.primary.opacity(0.5))
-                        )
+                        .foregroundStyle(isSelected ? AppTheme.selectionAccent : AppTheme.mutedForeground)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
                             if isSelected {
-                                Capsule(style: .continuous)
-                                    .fill(.clear)
-                                    .appGlassEffect(.regular.interactive(), in: .capsule)
+                                RoundedRectangle(cornerRadius: 7)
+                                    .fill(AppTheme.selectionSurface)
                                     .matchedGeometryEffect(id: "selection", in: indicator)
                             }
                         }
-                        .contentShape(.capsule)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(AppPlainButtonStyle())
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.045))
-        )
-        .animation(lensSpring, value: selection)
+        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .animation(selectionSpring, value: selection)
     }
 
     private func dampedOverdrag(_ excess: CGFloat) -> CGFloat {
@@ -336,13 +322,13 @@ enum Typography {
     // Every token is a text style, so the scale follows the user's Dynamic Type
     // setting. The point sizes in the comments are the default (Large) sizes.
 
-    /// Extra-large heading — 28pt bold rounded.
-    static let largeTitle: Font = .system(.title, design: .rounded, weight: .bold)
+    /// Extra-large heading — 28pt semibold sans.
+    static let largeTitle: Font = .system(.title, weight: .semibold)
 
-    /// Section heading — 22pt semibold rounded.
-    static let title: Font = .system(.title2, design: .rounded, weight: .semibold)
+    /// Section heading — 22pt semibold sans.
+    static let title: Font = .system(.title2, weight: .semibold)
 
-    static let navigationTitle: Font = .system(.title2, design: .serif, weight: .bold)
+    static let navigationTitle: Font = .system(.headline, weight: .semibold)
 
     /// Row / card heading — 17pt semibold.
     static let headline: Font = .headline
@@ -477,8 +463,8 @@ private struct NavigationTitleFontBridge: UIViewControllerRepresentable {
             // An outgoing or offscreen screen must not restyle the current bar.
             guard navigationController.topViewController === owner else { return }
 
-            let large = serifFont(size: 34, weight: .bold, style: .largeTitle)
-            let inline = serifFont(size: 17, weight: .semibold, style: .headline)
+            let large = navigationFont(size: 30, weight: .semibold, style: .largeTitle)
+            let inline = navigationFont(size: 17, weight: .semibold, style: .headline)
             let bar = navigationController.navigationBar
             let item = owner.navigationItem
             updateTitleSwipe(on: bar)
@@ -640,11 +626,9 @@ private struct NavigationTitleFontBridge: UIViewControllerRepresentable {
             return found
         }
 
-        private func serifFont(size: CGFloat, weight: UIFont.Weight, style: UIFont.TextStyle) -> UIFont {
-            let base = UIFont.systemFont(ofSize: size, weight: weight)
-            let descriptor = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
-            return UIFontMetrics(forTextStyle: style).scaledFont(
-                for: UIFont(descriptor: descriptor, size: size),
+        private func navigationFont(size: CGFloat, weight: UIFont.Weight, style: UIFont.TextStyle) -> UIFont {
+            UIFontMetrics(forTextStyle: style).scaledFont(
+                for: UIFont.systemFont(ofSize: size, weight: weight),
                 compatibleWith: traitCollection
             )
         }
@@ -707,7 +691,7 @@ extension View {
 
 extension View {
     /// The one filled call to action on a screen (Log in, Retry, Sync): a
-    /// prominent glass capsule in the primary fill with contrasting text.
+    /// solid indigo control in the primary fill with contrasting text.
     func primaryActionStyle() -> some View {
         self
             .appGlassButtonStyle(prominent: true)
@@ -716,7 +700,7 @@ extension View {
     }
 
     /// Chrome shared by every settings screen: a large sentence-case title, a
-    /// clear scroll surface and the app's light field behind it.
+    /// clear scroll surface on the adaptive app canvas.
     func settingsScreen(_ title: String) -> some View {
         self
             .appNavigationTitle(title)

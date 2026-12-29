@@ -18,7 +18,7 @@ struct ContentView: View {
     @AppStorage(AppTab.openingKey) private var openingPreference = AppTab.library.rawValue
     @AppStorage("general.autoUpdateOnLaunch") private var autoUpdateOnLaunch = false
     @AppStorage(MinimalMode.enabledKey) private var minimalMode = false
-    @AppStorage(ChromeAppearance.noLiquidGlassKey) private var noLiquidGlass = false
+    @AppStorage(ChromeAppearance.noLiquidGlassKey) private var noLiquidGlass = ChromeAppearance.defaultNoLiquidGlass
     @AppStorage(AppearanceTint.enabledKey) private var tintDetails = false
     @AppStorage(AppearanceTint.strengthKey) private var tintStrength = AppearanceTint.defaultStrength
     @State private var classicTabBarHidden = false
@@ -239,15 +239,12 @@ struct ContentView: View {
                 BottomActivityPanel(notice: notice, backupActive: backupActive, placement: .tabs) {
                     if !classicTabBarHidden {
                         BloodTabBar(selected: selectedTab, select: selectTab)
+                            .frame(maxWidth: 520)
                     }
                 }
-                .frame(maxWidth: 520)
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-                .padding(.bottom, 4)
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(AppTheme.canvas)
         .onPreferenceChange(ClassicTabBarHiddenKey.self) { classicTabBarHidden = $0 }
     }
 }

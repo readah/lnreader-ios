@@ -187,6 +187,7 @@ struct BackupActivityBanner: View {
 /// One surface for all live rows and the controls underneath them.
 struct BottomActivityPanel<Controls: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     let notice: LibraryUpdateNotice?
     let backupActive: Bool
     enum Placement { case floating, tabs, classic }
@@ -197,10 +198,10 @@ struct BottomActivityPanel<Controls: View>: View {
         let expanded = notice != nil || backupActive
         let rows = VStack(spacing: 0) {
             if let notice {
-                notice.transition(rowTransition)
+                notice.frame(maxWidth: placement == .tabs ? 520 : .infinity).transition(rowTransition)
             }
             if backupActive {
-                BackupActivityBanner().transition(rowTransition)
+                BackupActivityBanner().frame(maxWidth: placement == .tabs ? 520 : .infinity).transition(rowTransition)
             }
             controls()
         }
@@ -217,18 +218,28 @@ struct BottomActivityPanel<Controls: View>: View {
         }
 
         Group {
-            if placement == .classic {
+            if placement == .tabs {
+                // One edge-to-edge reserved surface, including the home
+                // indicator safe area. No floating glass shell or inset dock.
+                rows
+                    .background { AppTheme.panel.ignoresSafeArea(edges: .bottom) }
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(AppTheme.subtleBorder)
+                            .frame(height: 1 / displayScale)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+            } else if placement == .classic {
                 rows.background {
                     FrostedBackdrop(dense: true).ignoresSafeArea(edges: .bottom)
                 }
             } else {
                 rows
                     .background {
-                        if placement != .tabs || expanded {
-                            Color.clear.appGlassEffect(.regular, in: .rect(cornerRadius: 31))
-                                .allowsHitTesting(false)
-                                .transition(.opacity)
-                        }
+                        Color.clear.appGlassEffect(.regular, in: .rect(cornerRadius: 31))
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
                     }
                     .padding(.horizontal, placement == .floating ? ChromeAppearance.bottomBarMargin : 0)
             }

@@ -41,13 +41,11 @@ struct ChapterListView: View {
     var searchLimitedToLoaded = false
     var pageError: String?
     var onLoadMore: ((Bool) -> Void)?
-    var onVisibleRow: ((String, Bool) -> Void)?
     var onRetryPage: (() -> Void)?
     @AppStorage(ChapterOrder.ascendingKey) private var ascending = false
     /// Colour from the open book's cover, when Settings › Appearance turns it on.
     @Environment(\.coverTint) private var coverTint
     @Environment(\.coverTintStrength) private var tintStrength
-    @State private var visibleLeadingID: String?
     @State private var visibleTrailingID: String?
     @State private var showSearchField = false
     @State private var showScanlators = false
@@ -55,22 +53,26 @@ struct ChapterListView: View {
 
     private var isFiltered: Bool { selectedFilter != .all || !searchText.isEmpty }
     private var headerButtons: some View {
-        AppGlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                searchButton.foregroundStyle(AppTheme.primaryFill)
-                filterMenu.foregroundStyle(AppTheme.primaryFill)
-            }
+        HStack(spacing: 0) {
+            searchButton
+            filterMenu
         }
+        .foregroundStyle(AppTheme.foreground)
     }
 
     private var chapterCard: some View {
-        RoundedRectangle(cornerRadius: 12)
-            .fill(AppTheme.surface)
+        RoundedRectangle(cornerRadius: 10)
+            .fill(AppTheme.panel)
             .overlay {
                 if let coverTint, tintStrength > 0 {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(coverTint.opacity(tintStrength * 0.10))
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(coverTint.opacity(tintStrength * 0.06))
                 }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
     }
 
@@ -81,16 +83,19 @@ struct ChapterListView: View {
     }
 
     private var searchButton: some View {
-        GlassIconButton(
-            symbol: showSearchField ? "xmark" : "magnifyingglass",
-            label: showSearchField ? "Close chapter search" : "Search chapters"
-        ) {
+        Button {
             withAnimation(searchAnimation) {
                 showSearchField.toggle()
                 if !showSearchField { searchText = "" }
             }
             searchFocused = showSearchField
+        } label: {
+            AppIcon(systemName: showSearchField ? "xmark" : "magnifyingglass", size: 17)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(AppPlainButtonStyle())
+        .accessibilityLabel(showSearchField ? "Close chapter search" : "Search chapters")
     }
 
     /// Every scanlator in the list, for the scanlator sheet.
@@ -104,11 +109,7 @@ struct ChapterListView: View {
     /// The list's only menu: order, filter, and scanlators when there are any.
     /// Entry-wide actions (downloads, tracking) live in `EntryActionBar`.
     private var filterMenu: some View {
-        GlassMenuButton(
-            symbol: selectedFilter != .all || hasActiveScanlatorRules
-                ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease",
-            label: "Sort and filter chapters"
-        ) {
+        AppMenu {
             AppPicker("Order", selection: $ascending) {
                 AppLabel("Newest first", systemName: "arrow.down", size: 17, relativeTo: .body).tag(false)
                 AppLabel("Oldest first", systemName: "arrow.up", size: 17, relativeTo: .body).tag(true)
@@ -123,8 +124,16 @@ struct ChapterListView: View {
                     }
                 }
             }
+        } label: {
+            AppIcon(systemName: selectedFilter != .all || hasActiveScanlatorRules
+                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease", size: 17)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(AppPlainButtonStyle())
+        .accessibilityLabel("Sort and filter chapters")
     }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -134,12 +143,13 @@ struct ChapterListView: View {
             headerLayout {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Chapters").font(.title3.weight(.semibold))
+                        .foregroundStyle(AppTheme.foreground)
                         .accessibilityAddTraits(.isHeader)
                     Text(chapterCountLabel)
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit()).foregroundStyle(AppTheme.mutedForeground)
                     if let fetchStatus {
                         Text(fetchStatus)
-                            .font(Typography.small).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(AppTheme.mutedForeground)
                     }
                 }
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
@@ -147,9 +157,10 @@ struct ChapterListView: View {
             }
             .padding(.top, 8)
 
-            if hasMoreBefore {
-                feedControl(before: true)
-            }
+            // Only a jump into the middle leaves a previous window. A leading
+            // row appearing is also how the reader scrolls upward to the book
+            // header, so it must never issue a prepend and force an anchor.
+            if hasMoreBefore { feedControl(before: true) }
             if showSearchField {
                 GlassSearchField(prompt: searchLimitedToLoaded ? "Search loaded chapters" : "Chapter name or number", text: $searchText, focus: $searchFocused)
                     .transition(.blurReplace.combined(with: .offset(y: -6)))
@@ -181,7 +192,7 @@ struct ChapterListView: View {
         // The first short native window may become visible while its fetch
         // task is still retiring. Recheck the actual visible edge when idle.
         .onChange(of: isPaging || pageControlsDisabled) {
-            triggerVisibleEdge(allowLeading: false)
+            triggerVisibleEdge()
         }
         .appSheet(isPresented: $showScanlators) {
             if let scanlatorSettings {
@@ -215,7 +226,7 @@ struct ChapterListView: View {
                 if let onRetryPage { Button("Retry", action: onRetryPage) }
             }
         } else if (before ? hasMoreBefore : hasMoreAfter), !isPaging {
-            Button(before ? "Load previous chapters" : "Load more chapters") { onLoadMore?(before) }
+            Button(before ? "Load earlier chapters" : "Load more chapters") { onLoadMore?(before) }
                 .buttonStyle(.plain)
                 .foregroundStyle(AppTheme.primaryFill)
                 .disabled(pageControlsDisabled || pageError != nil)
@@ -224,23 +235,19 @@ struct ChapterListView: View {
     }
 
     private func rowVisible(_ index: Int, id: String, visible: Bool) {
-        guard index == 0 || index == max(0, chapters.count - 4) else { return }
-        if index == 0 {
-            if visible { visibleLeadingID = id }
-            else if visibleLeadingID == id { visibleLeadingID = nil }
+        guard index == max(0, chapters.count - 4) else { return }
+        if visible {
+            visibleTrailingID = id
+            triggerVisibleEdge()
+        } else if visibleTrailingID == id {
+            visibleTrailingID = nil
         }
-        if index == max(0, chapters.count - 4) {
-            if visible { visibleTrailingID = id }
-            else if visibleTrailingID == id { visibleTrailingID = nil }
-        }
-        if visible { triggerVisibleEdge(allowLeading: true) }
     }
 
-    private func triggerVisibleEdge(allowLeading: Bool) {
-        guard !isPaging, !pageControlsDisabled, pageError == nil,
+    private func triggerVisibleEdge() {
+        guard !isPaging, !pageControlsDisabled, pageError == nil, hasMoreAfter,
               !(searchLimitedToLoaded && isFiltered), !chapters.isEmpty else { return }
-        if allowLeading, hasMoreBefore, visibleLeadingID == chapters.first?.id { onLoadMore?(true) }
-        else if hasMoreAfter, visibleTrailingID == chapters[max(0, chapters.count - 4)].id { onLoadMore?(false) }
+        if visibleTrailingID == chapters[max(0, chapters.count - 4)].id { onLoadMore?(false) }
     }
 
     private func chapterRows(audioCounts: [String: Int]) -> some View {
@@ -255,10 +262,9 @@ struct ChapterListView: View {
                            audioCount: audioCounts[chapter.path] ?? 0,
                            directory: directory)
                     .onScrollVisibilityChange(threshold: 0.5) { visible in
-                        onVisibleRow?(chapter.id, visible)
                         rowVisible(index, id: chapter.id, visible: visible)
                     }
-                    .onDisappear { onVisibleRow?(chapter.id, false) }
+                    .onDisappear { rowVisible(index, id: chapter.id, visible: false) }
                     .overlay {
                         if chapter.id == highlightedChapterID {
                             Rectangle()
@@ -269,14 +275,16 @@ struct ChapterListView: View {
                     }
                 // No rule inside or at the edge of a selected block.
                 if index + 1 < chapters.count {
-                    Divider().padding(.leading, 22).opacity(selected || joins.below ? 0 : 1)
+                    Rectangle().fill(AppTheme.subtleBorder)
+                        .frame(height: 0.5).padding(.leading, 16)
+                        .opacity(selected || joins.below ? 0 : 1)
                 }
             }
         }
         .coordinateSpace(name: ChapterSelection.coordinateSpace)
         .chapterDragSelection(selection, orderedPaths: { chapters.map(\.path) })
         .background(chapterCard)
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: 10))
     }
 }
 

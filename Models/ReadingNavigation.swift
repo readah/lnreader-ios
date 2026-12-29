@@ -201,3 +201,53 @@ enum ChapterDirectoryStep: Equatable {
                                           total: total, direction: direction)
     }
 }
+
+/// A one-shot request to a specific chapter identity. Repeating the same
+/// chapter intentionally creates a new token, so late callbacks cannot consume it.
+struct ChapterScrollRequest: Equatable {
+    let id: String
+    let token = UUID()
+    var preserveAnchor = false
+}
+
+/// Tracks the user's current scroll intention across asynchronous directory
+/// fetches and SwiftUI row refreshes. Ordinary data changes never create a
+/// scroll request. An actual finger drag invalidates both pending and active
+/// intentions, even if the chapter's page arrives much later.
+struct ChapterScrollState {
+    private(set) var intent = UUID()
+    private(set) var active: ChapterScrollRequest?
+    private var pending: ChapterScrollRequest?
+
+    var hasRequest: Bool { active != nil || pending != nil }
+
+    @discardableResult
+    mutating func beginIntent() -> UUID {
+        cancel()
+        return intent
+    }
+
+    mutating func cancel() {
+        intent = UUID()
+        active = nil
+        pending = nil
+    }
+
+    mutating func request(_ request: ChapterScrollRequest, intent expected: UUID, waitingForRows: Bool) {
+        guard expected == intent else { return }
+        active = waitingForRows ? nil : request
+        pending = waitingForRows ? request : nil
+    }
+
+    mutating func rowsReady() {
+        guard let pending else { return }
+        active = pending
+        self.pending = nil
+    }
+
+    mutating func consume(token: UUID) -> ChapterScrollRequest? {
+        guard let active, active.token == token else { return nil }
+        self.active = nil
+        return active
+    }
+}

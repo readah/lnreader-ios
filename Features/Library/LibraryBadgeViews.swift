@@ -40,10 +40,10 @@ struct TextBadge: View {
         }
         .font(Typography.small)
         .fontWeight(.bold)
-        .foregroundStyle(AppTheme.onPrimaryFill)
+        .foregroundStyle(style.textColor)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(style.color, in: .capsule)
+        .background(style.color, in: RoundedRectangle(cornerRadius: 4))
         .accessibilityElement(children: .combine)
     }
 }

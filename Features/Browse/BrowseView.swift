@@ -136,22 +136,26 @@ struct CatalogPageHeader<Actions: View>: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 8) {
             if showsBack {
                 Button { dismiss() } label: { CatalogActionIcon(symbol: "chevron.left") }
                     .accessibilityLabel("Back")
             }
             Text(title)
-                .font(.title3.weight(.semibold))
+                .font(Typography.headline)
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity, alignment: .leading)
             actions()
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .frame(minHeight: 44)
-        .padding(.horizontal, 12)
+        .foregroundStyle(AppTheme.foreground)
+        .frame(minHeight: 52)
+        .padding(.horizontal, 16)
+        .background(AppTheme.canvas)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(AppTheme.subtleBorder).frame(height: 1).allowsHitTesting(false)
+        }
     }
 }
 
@@ -174,10 +178,11 @@ struct CatalogSearchField: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.mutedForeground)
                 .accessibilityHidden(true)
             TextField(prompt, text: $text)
-                .font(.body)
+                .font(Typography.body)
+                .foregroundStyle(AppTheme.foreground)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -187,7 +192,7 @@ struct CatalogSearchField: View {
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.mutedForeground)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -198,7 +203,11 @@ struct CatalogSearchField: View {
         .padding(.leading, 12)
         .padding(.trailing, text.isEmpty ? 12 : 0)
         .frame(minHeight: 44)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? AppTheme.selectionAccent : AppTheme.subtleBorder, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .padding(.horizontal, 12)
     }
 }

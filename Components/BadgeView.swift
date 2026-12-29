@@ -14,8 +14,15 @@ struct BadgeView: View {
 
         var color: Color {
             switch self {
-            case .accent: Color.primary
-            case .secondary: .secondary
+            case .accent: AppTheme.primaryFill
+            case .secondary: AppTheme.panel
+            }
+        }
+
+        var textColor: Color {
+            switch self {
+            case .accent: AppTheme.onPrimaryFill
+            case .secondary: AppTheme.foreground
             }
         }
     }
@@ -24,10 +31,10 @@ struct BadgeView: View {
         Text("\(count)")
             .font(Typography.small)
             .fontWeight(.bold)
-            .foregroundStyle(AppTheme.onPrimaryFill)
+            .foregroundStyle(style.textColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(style.color, in: .capsule)
+            .background(style.color, in: RoundedRectangle(cornerRadius: 4))
     }
 }
 

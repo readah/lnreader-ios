@@ -8,26 +8,25 @@ struct AppearanceSettingsView: View {
     @AppStorage(AppearanceTint.strengthKey) private var strength = AppearanceTint.defaultStrength
     @AppStorage(IconPack.storageKey) private var iconPack = IconPack.swiftIcons.rawValue
     @AppStorage(MinimalMode.enabledKey) private var minimalMode = false
-    @AppStorage(ChromeAppearance.noLiquidGlassKey) private var noLiquidGlass = false
-    @AppStorage(ChromeAppearance.systemFormsKey) private var systemForms = true
+    @AppStorage(AppColorScheme.key) private var appColorScheme = AppColorScheme.dark
+    @AppStorage(ChromeAppearance.noLiquidGlassKey) private var noLiquidGlass = ChromeAppearance.defaultNoLiquidGlass
+    @AppStorage(ChromeAppearance.systemFormsKey) private var systemForms = ChromeAppearance.defaultSystemForms
     @AppStorage(RevealMotion.enabledKey) private var springUnblurMotion = false
 
     var body: some View {
         AppForm {
             Section {
-                Toggle(isOn: $noLiquidGlass) { betaLabel("No Liquid Glass") }
+                AppPicker("Appearance", selection: $appColorScheme) {
+                    ForEach(AppColorScheme.allCases) { scheme in
+                        Text(scheme.title).tag(scheme)
+                    }
+                }
+                Toggle("Neutral controls", isOn: $noLiquidGlass)
+                Toggle("Use iOS default forms", isOn: $systemForms)
             } header: {
                 Text("Interface")
             } footer: {
-                Text("Use frosted materials and blurred navigation bars for native screens instead of Liquid Glass. The Blood navigation bar and onboarding stay unchanged.")
-            }
-
-            Section {
-                Toggle(isOn: $systemForms) { betaLabel("Use iOS default forms") }
-            } header: {
-                Text("Beta")
-            } footer: {
-                Text("Uses iOS's native grouped form layout for every settings screen and option sheet instead of the custom frosted cards. Titles, buttons and content stay ours.")
+                Text("Neutral controls use solid panels and fine borders. Turn them off to use the system's Liquid Glass on native controls. The Blood renderer and its dock keep the app theme. Accessibility text sizes and VoiceOver use native forms.")
             }
 
             Section {
@@ -79,17 +78,5 @@ struct AppearanceSettingsView: View {
         .settingsScreen("Appearance", heroImage: "settings_art_appearance")
     }
 
-    /// A toggle label with a small "Beta" badge, marking an experimental option.
-    private func betaLabel(_ title: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-            Text("Beta")
-                .font(Typography.small.weight(.semibold))
-                .foregroundStyle(AppTheme.accent)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(AppTheme.accent.opacity(0.14), in: .capsule)
-                .accessibilityHidden(true)
-        }
-    }
+
 }

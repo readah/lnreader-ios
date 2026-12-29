@@ -21,8 +21,13 @@ Native headless checks: `blood --frozen test --offline product/` from this UI wo
 The device screenshot revealed that the previous 78-point invisible-glass-sized overlay
 could cover the last title in a UIKit-hosted catalog. The root now physically reserves the
 bottom panel as a layout sibling, not a transparent inset or overlay. The Blood tab row
-is 58 points (66 at accessibility sizes), with a small 42×27-point selected icon capsule
-and centered labels. Native VoiceOver recovery retains all routes and real rows.
+is a flat, edge-to-edge 52-point panel (at least 66 at accessibility sizes), with a
+restrained indigo selection accent, centered symbols and labels, and an 18×2-point
+selection rule instead of a floating pill. A subtle boundary separates it from content;
+the solid surface continues through the home-indicator safe area. Native VoiceOver
+and large-text recovery retain all routes and real rows. The Blood palette mirrors
+AppTheme's semantic canvas, panel, border, text, muted foreground and selection accent
+in light and dark appearances.
 
 The grid uses a single measured row pitch for rendering and viewport realization.
 At a 393-point phone viewport, two clipped 2:3 covers occupy 179.5×269.25 points each,

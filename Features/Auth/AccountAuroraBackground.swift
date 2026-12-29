@@ -16,15 +16,13 @@ struct OnboardingBackdrop: View {
 }
 
 extension View {
-    /// The onboarding light field behind a screen.
-    ///
-    /// Each screen paints it: a background outside a `TabView` or
-    /// `NavigationStack` is covered by the container's system surface, and
-    /// pushed destinations add their own layer.
+    /// Each screen owns the same solid adaptive canvas. The actual animated
+    /// onboarding light field stays in OnboardingBackdrop, not behind lists.
     func appBackdrop() -> some View {
         background {
-            OnboardingBackdrop()
+            AppTheme.canvas
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
     }
 }

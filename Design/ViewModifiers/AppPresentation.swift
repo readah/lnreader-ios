@@ -53,20 +53,17 @@ private struct AppCornerModifier: ViewModifier {
 }
 private final class DeferredPopupAction { var action: (() -> Void)? }
 
-/// Opaque under Reduce Transparency, the sheet's thick material otherwise,
-/// with the cover tint washed over it. The sheet's own glass never shows
-/// through because this is the presentation background.
+/// Solid adaptive sheet panel; optional cover tint remains a restrained wash.
 private struct AppSheetBackground: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.coverTint) private var coverTint
     @Environment(\.coverTintStrength) private var strength
 
     var body: some View {
         ZStack {
             Rectangle()
-                .fill(reduceTransparency ? AnyShapeStyle(AppTheme.surface) : AnyShapeStyle(Material.thickMaterial))
+                .fill(AppTheme.panel)
             if let coverTint, strength > 0 {
-                coverTint.opacity(strength * 0.16)
+                coverTint.opacity(strength * 0.08)
             }
         }
         .ignoresSafeArea()

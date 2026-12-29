@@ -4,26 +4,34 @@ import UIKit
 /// Settings share the same cards in a full screen and in a classic sheet.
 /// Data-heavy lists keep List's reuse and editing behavior instead.
 struct AppForm<Content: View>: View {
-    @AppStorage(ChromeAppearance.systemFormsKey) private var systemForms = true
+    @AppStorage(ChromeAppearance.systemFormsKey) private var systemForms = ChromeAppearance.defaultSystemForms
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.noLiquidGlass) private var neutralControls
     @ViewBuilder var content: () -> Content
 
+    private var accessibilityForm: Bool { dynamicTypeSize.isAccessibilitySize || voiceOver }
+
     var body: some View {
-        if systemForms {
-            // Beta: a plain UIKit-backed grouped Form. No custom button style,
-            // row insets, cards, press scale or form-row environment — this is
-            // genuinely the system's form, not our rows in a different colour.
+        if systemForms || accessibilityForm {
+            // Retain the system's accessible focus, controls and form layout
+            // for the native preference or accessibility-sized text.
             Form { content() }
+                .scrollContentBackground(.hidden)
+                .appBackdrop()
                 .buttonStyle(.automatic)
                 .environment(\.appFormRow, false)
+                .environment(\.noLiquidGlass, accessibilityForm ? false : neutralControls)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(sections: content()) { section in
                         VStack(alignment: .leading, spacing: 8) {
                             if !section.header.isEmpty {
                                 section.header
                                     .font(Typography.caption)
-                                    .padding(.horizontal, 14)
+                                    .foregroundStyle(AppTheme.mutedForeground)
+                                    .padding(.horizontal, 12)
                             }
                             VStack(spacing: 0) {
                                 ForEach(subviews: section.content) { row in
@@ -32,21 +40,22 @@ struct AppForm<Content: View>: View {
                                             .padding(.leading, 16)
                                     }
                                     row
+                                        .padding(.horizontal, 12).padding(.vertical, 8)
                                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                        .padding(.horizontal, 16).padding(.vertical, 8)
                                 }
                             }
-                            .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 22), dense: true) }
+                            .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 10)) }
                             if !section.footer.isEmpty {
-                                section.footer.font(Typography.caption).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 14)
+                                section.footer.font(Typography.caption).foregroundStyle(AppTheme.mutedForeground)
+                                    .padding(.horizontal, 12)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 16)
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
-            .scrollBounceBehavior(.always)
+            .scrollBounceBehavior(.basedOnSize)
+            .appBackdrop()
             .scrollDismissesKeyboard(.interactively)
             .buttonStyle(AppFormButtonStyle())
             .environment(\.appFormRow, true)
@@ -71,7 +80,7 @@ private struct AppFormButtonStyle: ButtonStyle {
         configuration.label
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(.rect)
-            .foregroundStyle(configuration.role == .destructive ? AppTheme.destructive : AppTheme.accent)
+            .foregroundStyle(configuration.role == .destructive ? AppTheme.destructive : AppTheme.foreground)
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
             .appPressFeedback(configuration.isPressed)
     }
@@ -122,10 +131,10 @@ extension EnvironmentValues {
 /// without having to infer `AppPopupMenuSurface`'s `Content` parameter.
 enum AppPopupMenuMetrics {
     /// The gutter between the surface edge and the rows, and the radius the
-    /// rows must subtract from their own: `14 - 4 = 10`. A highlight concentric
+    /// rows must subtract from their own: `12 - 4 = 8`. A highlight concentric
     /// with the container is what makes it read as part of the card rather than
     /// a slightly-too-square box floating inside it.
-    static let cornerRadius: CGFloat = 14
+    static let cornerRadius: CGFloat = 12
     static let rowInset: CGFloat = 4
     static let rowCornerRadius: CGFloat = cornerRadius - rowInset
 }
@@ -135,7 +144,7 @@ struct AppPopupMenuSurface<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 2, content: content)
+            VStack(alignment: .leading, spacing: 4, content: content)
                 .padding(AppPopupMenuMetrics.rowInset)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -236,7 +245,7 @@ struct AppPicker<Selection: Hashable, Content: View, Label: View>: View {
                 if style == .segmented {
                     choices(segmented: true)
                         .padding(4)
-                        .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 20)) }
+                        .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 10)) }
                 } else if closePopup != nil || style == .inline || style == .wheel {
                     VStack(alignment: .leading, spacing: 6) {
                         label().font(Typography.caption)
@@ -426,8 +435,6 @@ struct AppButtonToggleStyle: ToggleStyle {
 struct ClassicToggleStyle: ToggleStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.layoutDirection) private var direction
-    @Environment(\.coverTint) private var coverTint
 
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 12) {
@@ -444,8 +451,7 @@ struct ClassicToggleStyle: ToggleStyle {
             .buttonStyle(
                 ClassicSwitchButtonStyle(
                     isOn: configuration.isOn,
-                    activeTint: coverTint ?? AppTheme.controlFill,
-                    direction: direction,
+                    activeTint: AppTheme.controlFill,
                     reduceMotion: reduceMotion
                 )
             )
@@ -462,9 +468,7 @@ struct ClassicToggleStyle: ToggleStyle {
 private struct ClassicSwitchButtonStyle: ButtonStyle {
     let isOn: Bool
     let activeTint: Color
-    let direction: LayoutDirection
     let reduceMotion: Bool
-    @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
@@ -473,27 +477,22 @@ private struct ClassicSwitchButtonStyle: ButtonStyle {
         let knobHeight: CGFloat = 24
         let knobWidth: CGFloat = pressed && !reduceMotion ? 29 : 24
         let padding: CGFloat = 3
-        let isDark = colorScheme == .dark
 
         ZStack(alignment: isOn ? .trailing : .leading) {
             Capsule()
-                .fill(isOn ? activeTint : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.12)))
+                .fill(isOn ? activeTint : AppTheme.panel)
                 .overlay {
-                    Capsule()
-                        .strokeBorder(
-                            (isDark ? Color.white : Color.black).opacity(isOn ? 0.16 : 0.10),
-                            lineWidth: 0.5
-                        )
+                    Capsule().strokeBorder(isOn ? Color.clear : AppTheme.subtleBorder, lineWidth: 1)
                 }
 
             Capsule()
-                .fill(Color.white)
+                .fill(isOn ? AppTheme.onPrimaryFill : AppTheme.foreground)
                 .frame(width: knobWidth, height: knobHeight)
-                .shadow(color: .black.opacity(0.22), radius: 3, y: 1.5)
                 .padding(padding)
         }
         .frame(width: trackWidth, height: trackHeight)
-        .contentShape(Capsule())
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
         .animation(ClassicMotion.micro(reduceMotion: reduceMotion), value: isOn)
         .animation(ClassicMotion.micro(reduceMotion: reduceMotion), value: pressed)
     }
@@ -518,7 +517,7 @@ struct AppStepper<Value: Strideable, Label: View>: View where Value: Comparable,
                         .disabled(value >= bounds.upperBound).accessibilityLabel("Increase")
                 }
                 .buttonStyle(AppPlainButtonStyle())
-                .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 16)) }
+                .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 8)) }
             }
         } else { Stepper(value: $value, in: bounds, step: step, label: label) }
     }
@@ -581,7 +580,7 @@ private struct AppSearchModifier: ViewModifier {
                     }
                 }
                 .padding(.horizontal, 16).frame(height: 46)
-                .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 18)) }
+                .background { FrostedSurface(shape: RoundedRectangle(cornerRadius: 8)) }
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
             }
         } else { content.searchable(text: $text, placement: placement, prompt: prompt) }

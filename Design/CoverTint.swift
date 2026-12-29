@@ -18,14 +18,15 @@ enum AppearanceTint {
 
 /// One living cover backdrop shared by the detail screen, the audio sheet and
 /// the chapter directory: a blurred, over-saturated cover under a tint glow and
-/// a scrim deep enough for white text. Not a wash of colour over the shader
-/// backdrop — the same canvas at every depth, so nothing seams on push.
+/// a scrim that preserves readable text in either appearance. The optional
+/// colour belongs to the artwork, rather than the app chrome.
 struct EntryAtmosphericBackdrop: View {
     let coverURL: String?
     var tint: Color?
     var strength: Double = AppearanceTint.defaultStrength
     var scrimDepth: Double = 0.72
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
@@ -39,14 +40,14 @@ struct EntryAtmosphericBackdrop: View {
 
             // Driven straight off the settings slider so 10% reads whisper-subtle
             // and 100% reads vivid, with no fixed floor to flatten the range.
-            let blurOpacity = clampedStrength * 0.85
-            let glowPrimary = clampedStrength * 0.50
-            let glowSecondary = clampedStrength * 0.24
+            let blurOpacity = clampedStrength * (colorScheme == .dark ? 0.65 : 0.16)
+            let glowPrimary = clampedStrength * (colorScheme == .dark ? 0.32 : 0.10)
+            let glowSecondary = clampedStrength * (colorScheme == .dark ? 0.16 : 0.05)
             // The scrim opens a little at high strength so the tint is not crushed.
             let dynamicBottomScrim = max(0.55, scrimDepth - clampedStrength * 0.18)
 
             ZStack {
-                Color.black
+                AppTheme.canvas
 
                 if !reduceTransparency, clampedStrength > 0 {
                     if let coverURL, let url = URL(string: coverURL) {
@@ -77,22 +78,22 @@ struct EntryAtmosphericBackdrop: View {
                         startRadius: 20,
                         endRadius: maxDim * 0.90
                     )
-                    .blendMode(.plusLighter)
+                    .blendMode(colorScheme == .dark ? .plusLighter : .multiply)
                     .scaleEffect(isSettled ? 1.0 : 0.84, anchor: .top)
                     .offset(y: isSettled ? 0 : -proxy.size.height * 0.30)
                     .opacity(isSettled ? 1 : 0.6)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: tint != nil)
                 } else if let tint, clampedStrength > 0 {
-                    tint.opacity(clampedStrength * 0.25)
+                    tint.opacity(clampedStrength * (colorScheme == .dark ? 0.15 : 0.08))
                 }
 
                 // Readability scrim stays anchored while the light flows underneath it.
                 LinearGradient(
                     stops: [
-                        .init(color: .black.opacity(0.12), location: 0.0),
-                        .init(color: .black.opacity(0.28), location: 0.58),
-                        .init(color: .black.opacity(0.52), location: 0.84),
-                        .init(color: .black.opacity(dynamicBottomScrim), location: 1.0)
+                        .init(color: AppTheme.canvas.opacity(0.12), location: 0.0),
+                        .init(color: AppTheme.canvas.opacity(0.28), location: 0.58),
+                        .init(color: AppTheme.canvas.opacity(0.52), location: 0.84),
+                        .init(color: AppTheme.canvas.opacity(dynamicBottomScrim), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom

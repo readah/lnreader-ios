@@ -149,36 +149,51 @@ test "cover-only cards never reserve a title lane, including before art arrives"
     assert scene.a11y.speak(hit1).contains("Entry 1")
 }
 
-test "compact five-tab bar centers icons and text and keeps a 44-point hit area" {
-    for width in [296.0f32, 369.0f32, 406.0f32] {
-        let m = Model {}
-        let p = projection(5, false, true)
-        p.rows[0].title = "Library"
-        p.rows[1].title = "Updates"
-        p.rows[2].title = "History"
-        p.rows[3].title = "Browse"
-        p.rows[4].title = "More"
-        let scale = if width == 296.0 { 2.4 } else { 1.0 }
-        p.scale = scale
-        let height = if scale > 1.0 { 66.0 } else { 58.0 }
-        assert m.replace(move p)
-        let scene = ui.Scene.open<Message>(128, width, height)
-        scene.prefer(.Instant)
-        let sh = ui.Window.headless(.Dark)
-        let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
-        let root = ui.key("root")
-        for i in 1..6u64 {
-            let tab = root.child("tab-${i}")
-            let hit = scene.rect_of(tab) ?? ui.Rect.zero()
-            let indicator = scene.rect_of(tab.child("indicator")) ?? ui.Rect.zero()
-            let icon = scene.rect_of(tab.child("indicator").child("icon")) ?? ui.Rect.zero()
-            let text = scene.rect_of(tab.child("label")) ?? ui.Rect.zero()
-            assert hit.h >= 44.0 && hit.w >= 44.0
-            assert near(indicator.w, 42.0) && near(indicator.h, 27.0)
-            assert near(hit.x + hit.w/2.0, indicator.x + indicator.w/2.0)
-            assert near(indicator.x + indicator.w/2.0, icon.x + icon.w/2.0)
-            assert text.y >= bottom(icon) && bottom(text) <= bottom(hit) + 1.0
-            assert near((indicator.y + bottom(text))/2.0, hit.y + hit.h/2.0)
+test "flat five-tab bar fills the panel, centers the mark and keeps full sized hit targets" {
+    for width in [320.0f32, 375.0f32, 430.0f32] {
+        for dark in [true, false] {
+            let m = Model {}
+            let p = projection(5, false, true)
+            p.rows[0].title = "Library"
+            p.rows[1].title = "Updates"
+            p.rows[2].title = "History"
+            p.rows[3].title = "Browse"
+            p.rows[4].title = "More"
+            p.dark = dark
+            p.selected = 4
+            p.scale = if width == 320.0 { 2.4 } else { 1.0 }
+            let height = if width == 320.0 { 66.0 } else { 52.0 }
+            assert m.replace(move p)
+            let scene = ui.Scene.open<Message>(128, width, height)
+            scene.prefer(.Instant)
+            let sh = ui.Window.headless(if dark { .Dark } else { .Light })
+            let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+            let root = ui.key("root")
+            let panel = scene.rect_of(root) ?? ui.Rect.zero()
+            assert near(panel.w, width) && near(panel.h, height)
+            for i in 1..6u64 {
+                let tab = root.child("tab-${i}")
+                let hit = scene.rect_of(tab) ?? ui.Rect.zero()
+                let indicator = scene.rect_of(tab.child("indicator")) ?? ui.Rect.zero()
+                let icon = scene.rect_of(tab.child("icon")) ?? ui.Rect.zero()
+                let label = scene.rect_of(tab.child("label")) ?? ui.Rect.zero()
+                assert hit.h >= 44.0 && hit.w >= 44.0
+                assert near(hit.w, width / 5.0) && near(hit.h, height)
+                assert near(hit.x, (i - 1).to_f32() * width / 5.0)
+                assert near(indicator.w, 18.0) && near(indicator.h, 2.0)
+                assert near(hit.x + hit.w/2.0, indicator.x + indicator.w/2.0)
+                assert near(hit.x + hit.w/2.0, icon.x + icon.w/2.0)
+                assert icon.y >= bottom(indicator) && label.y >= bottom(icon) && bottom(label) <= bottom(hit) + 1.0
+                assert near((indicator.y + bottom(label))/2.0, hit.y + hit.h/2.0)
+            }
+            assert scene.a11y.speak(root.child("tab-4")) == "Browse, button, selected"
+            tap(mut m, mut scene, root.child("tab-4"))
+            assert m.take() == .Some(Action { kind: TAP, id: 4 })
+            assert m.take() is .None
+            let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+            tap(mut m, mut scene, root.child("tab-1"))
+            assert m.take() == .Some(Action { kind: TAP, id: 1 })
+            assert m.take() is .None
         }
     }
 }
@@ -208,4 +223,33 @@ test "last title can fully scroll above the physically reserved navigation viewp
     let title = scene.rect_of(card.child("name")) ?? ui.Rect.zero()
     let detail = scene.rect_of(card.child("sub")) ?? ui.Rect.zero()
     assert title.w > 100.0 && title.y >= viewport.y && bottom(detail) <= bottom(viewport) - 4.0
+}
+
+test "upper-left cover touch cannot be swallowed by top-right options overlay" {
+    let m = Model {}
+    let p = projection(20, true)
+    p.columns = 2
+    assert m.replace(move p)
+    let scene = ui.Scene.open<Message>(256, 393.0, 540.0)
+    scene.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    let card = ui.key("root").child("rows").child("line-0").child("row-1")
+    let .Some(cover) = scene.rect_of(card.child("hit").child("cover")) else { assert false; return }
+    let .Some(options) = scene.rect_of(card.child("tools").child("options")) else { assert false; return }
+    assert near(options.w, 44.0) && near(options.h, 44.0)
+    assert near(options.x + options.w, cover.x + cover.w)
+    let x = cover.x + 8.0; let y = cover.y + 8.0
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_DOWN, x, y, 10), draw, on)
+    ui.ios.route_with(mut scene, mut m, wire(ui.engine.EV_UP, x, y, 20), draw, on)
+    assert m.take() == .Some(Action { kind: TAP, id: 1 })
+    assert m.take() is .None
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    tap(mut m, mut scene, card.child("hit").child("cover"))
+    assert m.take() == .Some(Action { kind: TAP, id: 1 })
+    assert m.take() is .None
+    let _ = scene.step_with(m, mut sh, ui.OutlineText {}, draw)
+    tap(mut m, mut scene, card.child("tools").child("options"))
+    assert m.take() == .Some(Action { kind: OPTIONS, id: 1 })
+    assert m.take() is .None
 }

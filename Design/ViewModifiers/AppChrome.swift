@@ -4,7 +4,9 @@ import UIKit
 /// Scoped to ContentView, deliberately not the onboarding host or UIAppearance.
 enum ChromeAppearance {
     static let noLiquidGlassKey = "appearance.noLiquidGlass"
+    static let defaultNoLiquidGlass = true
     static let systemFormsKey = "appearance.systemForms"
+    static let defaultSystemForms = false
     static let bottomBarMargin: CGFloat = 8
 }
 
@@ -84,36 +86,33 @@ extension EnvironmentValues {
     }
 }
 
+/// Legacy chrome entry points now draw quiet, opaque semantic surfaces. They
+/// retain shape and tint inputs so callers don't have a second style system.
 struct FrostedBackdrop: View {
     var dense = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         Rectangle()
-            .fill(reduceTransparency ? AnyShapeStyle(AppTheme.surface) : AnyShapeStyle(dense ? Material.thin : Material.ultraThin))
+            .fill(dense ? AppTheme.panel : AppTheme.canvas)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
 
-/// Classic, non-refracting material. Decorations never intercept the control.
 struct FrostedSurface<S: Shape>: View {
     let shape: S
     var tint: Color? = nil
-    var dense = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         shape
-            .fill(reduceTransparency ? AnyShapeStyle(AppTheme.surface) : AnyShapeStyle(dense ? Material.thin : Material.ultraThin))
+            .fill(AppTheme.panel)
             .overlay { shape.fill(tint ?? .clear) }
             .overlay {
                 shape.strokeBorderFallback(
-                    AppTheme.hairline.opacity(contrast == .increased ? 1 : 0.65),
-                    lineWidth: contrast == .increased ? 1 : 0.5
+                    contrast == .increased ? AppTheme.foreground.opacity(0.5) : AppTheme.subtleBorder,
+                    lineWidth: 1
                 )
             }
-            .shadow(color: .black.opacity(dense ? 0.14 : 0.10), radius: dense ? 18 : 8, x: 0, y: 4)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -127,27 +126,9 @@ private extension Shape {
 
 // MARK: - Classic Elevation & Surface System
 
-/// Material ladder for the non-Liquid-Glass surfaces. On OLED black a drop
-/// shadow disappears, so depth is carried by material density and a crisp
-/// 0.5pt hairline instead.
+/// Hierarchy for opaque custom surfaces: nested cards, panels and popovers.
 enum ClassicElevation {
-    /// Scrolled nav bars, tab bar, bottom toolbars.
-    case chromeBar
-    /// Sheets and in-popups.
-    case sheet
-    /// Floating anchored popovers & context menus.
-    case popover
-    /// Flat nested card inside a sheet (avoids double-material muddiness).
-    case card
-
-    var material: Material {
-        switch self {
-        case .chromeBar: .thinMaterial
-        case .sheet: .thickMaterial
-        case .popover: .regularMaterial
-        case .card: .ultraThinMaterial
-        }
-    }
+    case chromeBar, sheet, popover, card
 }
 
 struct ClassicSurface<S: Shape>: View {
@@ -155,41 +136,26 @@ struct ClassicSurface<S: Shape>: View {
     var elevation: ClassicElevation = .card
     var tint: Color? = nil
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var isDark: Bool { colorScheme == .dark }
-
     var body: some View {
-        Group {
-            if elevation == .card {
-                shape.fill(isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.045))
-            } else if reduceTransparency {
-                shape.fill(AppTheme.surface)
-            } else {
-                shape.fill(elevation.material)
+        shape.fill(elevation == .card ? AppTheme.canvas : AppTheme.panel)
+            .overlay {
+                if let tint { shape.fill(tint) }
             }
-        }
-        .overlay {
-            if let tint { shape.fill(tint) }
-        }
-        .overlay {
-            shape.strokeBorderFallback(
-                (isDark ? Color.white : Color.black).opacity(
-                    contrast == .increased ? 0.35 : (elevation == .popover ? 0.14 : 0.09)
-                ),
-                lineWidth: contrast == .increased ? 1 : 0.5
+            .overlay {
+                shape.strokeBorderFallback(
+                    contrast == .increased ? AppTheme.foreground.opacity(0.5) : AppTheme.subtleBorder,
+                    lineWidth: 1
+                )
+            }
+            .shadow(
+                color: .black.opacity(elevation == .popover ? 0.14 : 0),
+                radius: elevation == .popover ? 12 : 0,
+                x: 0, y: elevation == .popover ? 4 : 0
             )
-        }
-        .shadow(
-            color: .black.opacity(elevation == .popover ? (isDark ? 0.32 : 0.12) : 0),
-            radius: elevation == .popover ? 18 : 0,
-            x: 0,
-            y: elevation == .popover ? 8 : 0
-        )
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -298,17 +264,17 @@ struct FrostedButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.horizontal, controlSize == .large ? 22 : 16)
-            .padding(.vertical, controlSize == .large ? 14 : 10)
+            .padding(.horizontal, controlSize == .large ? 20 : 16)
+            .padding(.vertical, controlSize == .large ? 12 : 8)
             .frame(minHeight: 44)
             .background {
                 if prominent {
-                    Capsule().fill(configuration.role == .destructive ? AppTheme.destructive : AppTheme.primaryFill)
+                    RoundedRectangle(cornerRadius: 8).fill(configuration.role == .destructive ? AppTheme.destructive : AppTheme.primaryFill)
                 } else {
-                    FrostedSurface(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    FrostedSurface(shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
-            .foregroundStyle(prominent ? (configuration.role == .destructive ? Color.white : AppTheme.onPrimaryFill) : (configuration.role == .destructive ? AppTheme.destructive : AppTheme.accent))
+            .foregroundStyle(prominent ? (configuration.role == .destructive ? Color.white : AppTheme.onPrimaryFill) : (configuration.role == .destructive ? AppTheme.destructive : AppTheme.foreground))
             .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.4)
             .appPressFeedback(configuration.isPressed, always: true)
     }

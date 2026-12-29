@@ -28,13 +28,17 @@ struct ChapterRow: View {
     var directory: ChapterDirectorySession? = nil
     private var isSelecting: Bool { selection?.isActive == true }
     private var isSelected: Bool { selection?.paths.contains(chapter.path) == true }
-    /// Whether the metadata line under the title has anything to show. Rows are
-    /// a fixed minimum height either way; this only decides whether to draw it.
-    private var hasMetadata: Bool {
-        if let scanlator = chapter.scanlator, !scanlator.isEmpty { return true }
-        if chapter.releaseDate != nil { return true }
-        if chapter.unread, let progress = chapter.progress, progress > 0, progress < 100 { return true }
-        return false
+    /// Keep the exact source release label (including distinct scanlators)
+    /// and its original date together. Text may wrap rather than disappearing
+    /// into a low-contrast tertiary slot.
+    private var metadata: String {
+        var pieces: [String] = []
+        if let scanlator = chapter.scanlator, !scanlator.isEmpty { pieces.append(scanlator) }
+        if let release = chapter.releaseTime { pieces.append(release) }
+        if chapter.unread, let progress = chapter.progress, progress > 0, progress < 100 {
+            pieces.append("\(progress)%")
+        }
+        return pieces.joined(separator: " · ")
     }
 
     private var selectionSpring: Animation {
@@ -109,7 +113,7 @@ struct ChapterRow: View {
             topTrailingRadius: joinsAbove ? 0 : 14,
             style: .continuous
         )
-        .fill(.tint.opacity(0.16))
+        .fill(AppTheme.selectionAccent.opacity(0.15))
         .padding(.horizontal, 6)
         .padding(.top, joinsAbove ? 0 : 3)
         .padding(.bottom, joinsBelow ? 0 : 3)
@@ -142,39 +146,28 @@ struct ChapterRow: View {
             HStack(spacing: 12) {
                 if showsNumber {
                     Text(String(chapter.position + 1))
-                        .font(Typography.small.monospacedDigit())
-                        .foregroundStyle(chapter.unread ? .secondary : .tertiary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(AppTheme.mutedForeground)
                         .frame(minWidth: 28, alignment: .leading)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(chapter.name)
-                        .font(Typography.body)
-                        .foregroundStyle(chapter.unread ? Color.primary : Color.secondary)
-                        .lineLimit(2)
-                        .animation(AppMotion.gentle(reduceMotion: reduceMotion), value: chapter.unread)
-
-                    if hasMetadata {
-                        HStack(spacing: 8) {
-                            if let scanlator = chapter.scanlator, !scanlator.isEmpty {
-                                Text(scanlator.prefix(1).uppercased() + scanlator.dropFirst())
-                                    .font(Typography.small)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
-
-                            if let releaseTime = chapter.releaseTime {
-                                Text(releaseTime)
-                                    .font(Typography.small)
-                                    .foregroundStyle(.tertiary)
-                            }
-
-                            if chapter.unread, let progress = chapter.progress, progress > 0, progress < 100 {
-                                Text("\(progress)%")
-                                    .font(Typography.small)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle()
+                            .fill(chapter.unread ? AppTheme.selectionAccent : .clear)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(chapter.name)
+                            .font(.subheadline.weight(chapter.unread ? .semibold : .regular))
+                            .foregroundStyle(chapter.unread ? AppTheme.foreground : AppTheme.mutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !metadata.isEmpty {
+                        Text(metadata)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.mutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 12)
                     }
                 }
 
@@ -710,6 +703,7 @@ private struct ChapterSelectionBar<MenuItems: View>: View {
     let onMarkUnread: () -> Void
     @ViewBuilder let moreMenu: () -> MenuItems
     @Namespace private var glass
+    @Environment(\.noLiquidGlass) private var neutralControls
 
     var body: some View {
         AppGlassEffectContainer(spacing: 8) {
@@ -728,7 +722,8 @@ private struct ChapterSelectionBar<MenuItems: View>: View {
         }
     }
 
-    /// Cancel: a red glass capsule the same height as the pair and the menu, so
+    /// Cancel: a neutral control (red only in system Glass mode), the same height
+    /// as the pair and the menu, so
     /// the three controls line up. The count rides along with the cross.
     private var cancelButton: some View {
         Button { selection.end() } label: {
@@ -739,13 +734,13 @@ private struct ChapterSelectionBar<MenuItems: View>: View {
                     .contentTransition(.numericText())
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(neutralControls ? AppTheme.foreground : Color.white)
             .frame(height: GlassMetrics.side)
             .padding(.horizontal, 16)
             .contentShape(.capsule)
         }
         .buttonStyle(AppPlainButtonStyle())
-        .appGlassEffect(.regular.tint(.red).interactive(), in: .capsule, frostTint: AppTheme.destructive.opacity(0.18))
+        .appGlassEffect(.regular.tint(.red).interactive(), in: .capsule)
         .accessibilityLabel("Cancel selection")
         .accessibilityValue("\(selection.paths.count) selected")
     }
@@ -794,19 +789,22 @@ final class DragAutoScroller {
     private var velocity: CGFloat = 0          // points per second (+down, -up)
     private var lastTimestamp: CFTimeInterval = 0
     private var onScrollTick: (() -> Void)?
+    private var isActive: (() -> Bool)?
 
     /// Call on every `.changed` event of the UIKit sweep recognizer.
     /// - Parameters:
     ///   - pointInWindow: `gesture.location(in: nil)`
     ///   - scrollView: The enclosing `UIScrollView` (found via `findScrollView(from:)`).
     ///   - onScrollTick: Re-evaluates the drag hit-test at the current finger position.
-    func update(pointInWindow: CGPoint, scrollView: UIScrollView?, onScrollTick: @escaping () -> Void) {
-        guard let scrollView, let window = scrollView.window else {
+    func update(pointInWindow: CGPoint, scrollView: UIScrollView?, isActive: @escaping () -> Bool,
+                onScrollTick: @escaping () -> Void) {
+        guard isActive(), let scrollView, let window = scrollView.window else {
             stop()
             return
         }
         self.scrollView = scrollView
         self.onScrollTick = onScrollTick
+        self.isActive = isActive
 
         // The scroll view's visible frame, in window coordinates.
         let visibleFrame = scrollView.convert(scrollView.bounds, to: window)
@@ -836,6 +834,7 @@ final class DragAutoScroller {
         velocity = 0
         lastTimestamp = 0
         onScrollTick = nil
+        isActive = nil
     }
 
     private func startIfNeeded() {
@@ -847,7 +846,10 @@ final class DragAutoScroller {
     }
 
     @objc private func step(_ link: CADisplayLink) {
-        guard let scrollView, velocity != 0 else { stop(); return }
+        guard isActive?() == true, let scrollView, scrollView.window != nil, velocity != 0 else {
+            stop()
+            return
+        }
         let dt = min(link.timestamp - lastTimestamp, 1.0 / 30.0)
         lastTimestamp = link.timestamp
 
@@ -951,6 +953,7 @@ private struct ChapterDragSelectBridge: UIViewRepresentable {
 
         func detach() {
             autoScroller.stop()
+            selection.endDrag()
             if let recognizer {
                 scrollView?.removeGestureRecognizer(recognizer)
             }
@@ -993,13 +996,21 @@ private struct ChapterDragSelectBridge: UIViewRepresentable {
                 selection.beginDrag(at: path, in: orderedPaths())
 
             case .changed:
+                guard selection.isDragSelecting else {
+                    autoScroller.stop()
+                    return
+                }
                 updateSelection(for: gesture)
 
                 // Keep sweeping as the list auto-scrolls under a finger held at
                 // an edge. The tick re-runs the same hit-test at the live touch.
                 autoScroller.update(
                     pointInWindow: gesture.location(in: nil),
-                    scrollView: scrollView
+                    scrollView: scrollView,
+                    isActive: { [weak self, weak gesture] in
+                        guard let self, let gesture else { return false }
+                        return self.selection.isDragSelecting && gesture.state == .changed
+                    }
                 ) { [weak self, weak gesture] in
                     guard let self, let gesture else { return }
                     self.updateSelection(for: gesture)

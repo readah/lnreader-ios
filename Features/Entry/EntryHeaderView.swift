@@ -33,25 +33,38 @@ struct EntryHeaderView<Actions: View>: View {
                     identity
                 }
             } else {
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
                     artwork
                     identity
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            HStack(spacing: 8) {
-                continueButton
-                libraryButton
+            VStack(alignment: .leading, spacing: 4) {
+                let actionLayout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+                actionLayout {
+                    continueButton
+                    libraryButton
+                }
+                if !isFinished, let chapter = continueChapterName, !chapter.isEmpty {
+                    Text(chapter)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.mutedForeground)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                        .accessibilityLabel(Text("Next chapter: " + chapter))
+                }
             }
             actions
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 12)
     }
 
     private var artwork: some View {
         EntryCoverView(url: cover, aspectRatio: 2 / 3, cornerRadius: 8)
-            .frame(width: 108, height: 162)
+            .frame(width: 96, height: 144)
             .background { BookHeroAnchor() }
             .accessibilityHidden(true)
     }
@@ -75,8 +88,8 @@ struct EntryHeaderView<Actions: View>: View {
     private var identity: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(name)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.primary)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(AppTheme.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .onLongPressGesture(minimumDuration: 0.5) { onCopyTitle?() }
@@ -85,13 +98,13 @@ struct EntryHeaderView<Actions: View>: View {
             if let byline {
                 Text(byline)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !statusLine.isEmpty {
                 Text(statusLine)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -105,25 +118,17 @@ struct EntryHeaderView<Actions: View>: View {
             }
             onContinueReading()
         } label: {
-            VStack(spacing: 2) {
-                AppLabel(
-                    isFinished ? "All caught up" : (hasStartedReading ? "Continue" : "Start reading"),
-                    systemName: isFinished ? "checkmark.circle.fill" : "book.fill",
-                    size: 16, relativeTo: .body
-                )
-                .font(.headline)
-                if !isFinished, let chapter = continueChapterName, !chapter.isEmpty {
-                    Text(chapter)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.onPrimaryFill.opacity(0.8))
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                }
-            }
+            AppLabel(
+                isFinished ? "All caught up" : (hasStartedReading ? "Continue" : "Start reading"),
+                systemName: isFinished ? "checkmark" : "book",
+                size: 16, relativeTo: .body
+            )
+            .font(.subheadline.weight(.semibold))
             .foregroundStyle(AppTheme.onPrimaryFill)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(AppTheme.primaryFill, in: .rect(cornerRadius: 10))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(AppTheme.selectionAccent, in: .rect(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -138,18 +143,28 @@ struct EntryHeaderView<Actions: View>: View {
                 onScrollToCurrent()
             }
         )
-        .accessibilityAction(named: Text("Scroll to current chapter")) { onScrollToCurrent?() }
+        .accessibilityValue(continueChapterName ?? "")
+        .accessibilityAction(named: Text("Scroll to current chapter")) {
+            if canStartReading { onScrollToCurrent?() }
+        }
         .bookTransitionSource("continue", in: transitionNamespace)
     }
 
     private var libraryButton: some View {
         Button(action: onToggleLibrary) {
-            Image(systemName: inLibrary ? "heart.fill" : "heart")
-                .font(.title3.weight(.medium))
-                .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(inLibrary ? AppTheme.onPrimaryFill : Color.primary)
-                .frame(width: 48, height: 48)
-                .background(inLibrary ? AppTheme.primaryFill : AppTheme.surface, in: .rect(cornerRadius: 10))
+            AppLabel(inLibrary ? "Saved" : "Library",
+                     systemName: inLibrary ? "heart.fill" : "heart",
+                     size: 16, relativeTo: .body)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppTheme.foreground)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .background {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(AppTheme.subtleBorder, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isAddingToLibrary)

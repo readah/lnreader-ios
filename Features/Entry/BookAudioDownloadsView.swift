@@ -664,7 +664,7 @@ struct BookAudioDownloadsView: View {
                         chapterRow(chapter, records: indexed[chapter.path] ?? [])
                         if idx < pagedChapters.count - 1 {
                             Divider()
-                                .overlay(.white.opacity(0.08))
+                                .overlay(AppTheme.subtleBorder)
                                 .padding(.leading, 62)
                         }
                     }
@@ -723,7 +723,7 @@ struct BookAudioDownloadsView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 ZStack {
-                    Circle().fill(.white.opacity(0.09))
+                    Circle().fill(AppTheme.selectionSurface)
                     Text("\(chapter.position + 1)")
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.primary)
@@ -878,14 +878,14 @@ struct BookAudioDownloadsView: View {
                         .padding(.top, 16)
                         .padding(.bottom, 14)
 
-                        Divider().overlay(.white.opacity(0.08))
+                        Divider().overlay(AppTheme.subtleBorder)
 
                         rangeStepperRow("From", value: fromChapterBinding)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
 
                         Divider()
-                            .overlay(.white.opacity(0.08))
+                            .overlay(AppTheme.subtleBorder)
                             .padding(.leading, 16)
 
                         rangeStepperRow("Through", value: throughChapterBinding)
@@ -1164,7 +1164,7 @@ private struct ChapterRangeSlider: View {
 
             ZStack(alignment: .topLeading) {
                 Capsule()
-                    .fill(.white.opacity(0.16))
+                    .fill(AppTheme.subtleBorder)
                     .frame(width: span, height: 6)
                     .position(x: width / 2, y: hitHeight / 2)
 
@@ -1199,8 +1199,8 @@ private struct ChapterRangeSlider: View {
     @ViewBuilder
     private func knobView(active: Bool) -> some View {
         let base = Circle()
-            .fill(.white.opacity(active ? 0.96 : 0.88))
-            .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+            .fill(AppTheme.foreground)
+            .overlay(Circle().strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
             .frame(width: knob, height: knob)
             .scaleEffect(active && !reduceMotion ? 1.14 : 1)
             .shadow(color: .black.opacity(0.28), radius: active ? 8 : 4, y: 2)
@@ -1352,12 +1352,12 @@ private struct AudioGlassCard: ViewModifier {
         Group {
             if #available(iOS 26.0, *), !classic {
                 content
-                    .background(shape.fill(.white.opacity(0.04)))
+                    .background(shape.fill(AppTheme.panel.opacity(0.4)))
                     .glassEffect(.regular, in: shape)
             } else {
                 content
-                    .background(shape.fill(.ultraThinMaterial))
-                    .overlay(shape.strokeBorder(.white.opacity(0.10), lineWidth: 0.75))
+                    .background(shape.fill(AppTheme.panel))
+                    .overlay(shape.strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
                     .clipShape(shape)
             }
         }
@@ -1374,8 +1374,8 @@ private struct AudioGlassCapsule: ViewModifier {
                 content.glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
             } else {
                 content
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
+                    .background(Capsule().fill(AppTheme.panel))
+                    .overlay(Capsule().strokeBorder(AppTheme.subtleBorder, lineWidth: 1))
             }
         }
     }

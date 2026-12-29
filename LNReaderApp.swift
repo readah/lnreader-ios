@@ -26,6 +26,7 @@ struct LNReaderApp: App {
     @State private var syncManager = SyncManager()
     @State private var sourceManager = SourceManager()
     @State private var trackingManager: TrackingManager
+    @AppStorage(AppColorScheme.key) private var appColorScheme = AppColorScheme.dark
     @AppStorage(RevealMotion.enabledKey) private var springUnblurMotion = false
 
     /// The app store.
@@ -64,7 +65,7 @@ struct LNReaderApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await trackingManager.flushPending() } }
                 }
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(appColorScheme.value)
         }
         .modelContainer(Self.modelContainer)
         #if os(macOS)

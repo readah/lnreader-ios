@@ -141,6 +141,29 @@ import Foundation
         pull.changed(distance: 120)
         pull.cancel()
         precondition(!pull.end(distance: 120, enabled: true) && pull.distance == 0, "Cancelled touches cannot refresh")
-        print("PASS: chapter pages, title gestures, tap suppression, minimal page swipes, sheet drags and pull-to-refresh lifecycle")
+        var chapterScroll = ChapterScrollState()
+        let firstIntent = chapterScroll.beginIntent()
+        let firstRequest = ChapterScrollRequest(id: "chapter-50?team=A", preserveAnchor: true)
+        chapterScroll.request(firstRequest, intent: firstIntent, waitingForRows: true)
+        precondition(chapterScroll.hasRequest && chapterScroll.active == nil)
+        chapterScroll.rowsReady()
+        precondition(chapterScroll.active == firstRequest)
+        precondition(chapterScroll.consume(token: UUID()) == nil && chapterScroll.active == firstRequest)
+        precondition(chapterScroll.consume(token: firstRequest.token) == firstRequest && !chapterScroll.hasRequest)
+        precondition(chapterScroll.consume(token: firstRequest.token) == nil, "Completed scroll cannot replay")
+
+        let cancelledIntent = chapterScroll.beginIntent()
+        chapterScroll.request(ChapterScrollRequest(id: "chapter-50?team=B"),
+                              intent: cancelledIntent, waitingForRows: true)
+        chapterScroll.cancel() // user drags to the title before remote result arrives
+        chapterScroll.rowsReady()
+        chapterScroll.request(firstRequest, intent: cancelledIntent, waitingForRows: false)
+        precondition(!chapterScroll.hasRequest, "Late page or row refresh cannot scroll after finger input")
+        let newIntent = chapterScroll.beginIntent()
+        let repeatRequest = ChapterScrollRequest(id: firstRequest.id)
+        chapterScroll.request(repeatRequest, intent: newIntent, waitingForRows: false)
+        precondition(chapterScroll.consume(token: firstRequest.token) == nil, "Old callback cannot consume repeated target")
+        precondition(chapterScroll.consume(token: repeatRequest.token) == repeatRequest)
+        print("PASS: chapter pages, title gestures, tap suppression, minimal page swipes, sheet drags, one-shot scroll intent and pull-to-refresh lifecycle")
     }
 }

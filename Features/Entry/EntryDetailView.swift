@@ -55,26 +55,16 @@ struct EntryDetailView: View {
         var readAfter = false
         var scrollAfter = false
         var anchorID: String? = nil
+        var scrollIntent: UUID? = nil
     }
     @State private var pageRequest: PageRequest?
     @State private var failedPageRequest: PageRequest?
     @State private var pageError: String?
     @State private var localFeed: ChapterFeedSpan?
     @State private var localFeedFilterKey: String?
-    // Scroll tracking is deliberately not observable: visibility callbacks
-    // should not invalidate the entire detail view during every swipe.
-    private final class VisibleRows {
-        var ids = Set<String>()
-
-        func setVisible(_ id: String, _ visible: Bool) {
-            if visible { ids.insert(id) } else { ids.remove(id) }
-        }
-    }
-    @State private var visibleRows = VisibleRows()
     @State private var chapterRefreshID = UUID()
     @State private var isRefreshingChapterRows = false
-    @State private var pendingChapterScroll: ChapterScrollRequest?
-    @State private var restoringFeedAnchor = false
+    @State private var chapterScroll = ChapterScrollState()
     @State private var fullDownloadUnread: Bool?
     @State private var retryFetchMode: FetchMode = .initial
     @State private var latestCheckedAt: Date?
@@ -123,8 +113,6 @@ struct EntryDetailView: View {
     @State private var coverWasPicked = false
     /// The lookup key already attempted, so a redraw does not repeat the request.
     @State private var coverLookupAttempted: String?
-    /// Asks the page to bring a chapter row into view.
-    @State private var scrollRequest: ChapterScrollRequest?
     /// The row briefly lit after a scroll lands on it.
     @State private var highlightedChapterID: String?
     @State private var showAudioDownloads = false
@@ -250,6 +238,7 @@ struct EntryDetailView: View {
             await loadChapterPage(request)
         }
         .onChange(of: chaptersAscending) { _, ascending in
+            chapterScroll.cancel()
             chapterSelection.end()
             localFeed = nil
             if let feed = remoteFeed, feed.total > 0 {
@@ -340,19 +329,25 @@ struct EntryDetailView: View {
                     strength: tintStrength
                 )
             } else {
-                OnboardingBackdrop().ignoresSafeArea()
+                AppTheme.canvas.ignoresSafeArea()
             }
         }
         // A screen-level overlay, so the confirmation is where the eye lands
         // after a hold, not inside the hero that scrolls it away.
         .overlay(alignment: .bottom) { copyToast }
         .task(id: titleCopied) { await retireCopyToast() }
-        .onDisappear { chapterSelection.end() }
-        .toolbar(removing: .title)
+        .onDisappear {
+            chapterSelection.end()
+            chapterScroll.cancel()
+        }
+        .appNavigationTitle("Details")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(AppTheme.canvas, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .appToolbar {
-            AppToolbarItem(placement: .topBarTrailing) { moreMenu }
-            if canRefetch {
-                AppToolbarItem(placement: .topBarTrailing) { refreshButton }
+            AppToolbarItemGroup(placement: .topBarTrailing, sharedBackground: .hidden) {
+                moreMenu
+                if canRefetch { refreshButton }
             }
         }
     }
@@ -360,8 +355,9 @@ struct EntryDetailView: View {
     private var entryScroll: some View {
         let window = chapterWindow
         return EntryDetailScrollView(
-            scrollRequest: scrollRequest,
+            scrollRequest: chapterScroll.active,
             onArrive: chapterScrollArrived,
+            onUserScroll: { chapterScroll.cancel() },
             content: entryContent(window: window)
         )
         .scrollDisabled(chapterSelection.isDragSelecting)
@@ -416,10 +412,7 @@ struct EntryDetailView: View {
                 }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            hideKeyboard()
-        }
+        .padding(.bottom, 12)
     }
 
     private var entryHeader: some View {
@@ -480,11 +473,10 @@ struct EntryDetailView: View {
             hasMoreBefore: chaptersAscending ? window.offset > 0 : window.end < window.total,
             hasMoreAfter: chaptersAscending ? window.end < window.total : window.offset > 0,
             isPaging: pageRequest != nil,
-            pageControlsDisabled: isRefetching || fetchRequest != nil || isRefreshingChapterRows || restoringFeedAnchor,
+            pageControlsDisabled: isRefetching || fetchRequest != nil || isRefreshingChapterRows || chapterScroll.hasRequest || chapterSelection.isDragSelecting,
             searchLimitedToLoaded: remoteFeed != nil,
             pageError: pageError,
             onLoadMore: extendChapterFeed,
-            onVisibleRow: visibleRows.setVisible,
             onRetryPage: retryChapterPage
         )
     }
@@ -551,7 +543,8 @@ struct EntryDetailView: View {
                 }
             }
         } label: {
-            AppLabel("More", systemName: "ellipsis.circle", size: 17, relativeTo: .body)
+            AppIcon(systemName: "ellipsis", size: 17, relativeTo: .body)
+                .accessibilityLabel("More actions")
         }
         .menuOrder(.fixed)
     }
@@ -593,6 +586,7 @@ struct EntryDetailView: View {
 
     private func requestRefresh(mode: FetchMode = .latest) {
         guard fetchRequest == nil else { return }
+        chapterScroll.cancel()
         pageRequest = nil
         failedPageRequest = nil
         pageError = nil
@@ -819,29 +813,16 @@ struct EntryDetailView: View {
 
     private func finishChapterRowRefresh() {
         isRefreshingChapterRows = false
-        if let pendingChapterScroll {
-            self.pendingChapterScroll = nil
-            scrollRequest = pendingChapterScroll
-        }
+        chapterScroll.rowsReady()
     }
 
-    private func requestChapterScroll(_ request: ChapterScrollRequest) {
-        restoringFeedAnchor = request.preserveAnchor
-        if isRefreshingChapterRows {
-            pendingChapterScroll = request
-        } else {
-            pendingChapterScroll = nil
-            scrollRequest = request
-        }
+    private func requestChapterScroll(_ request: ChapterScrollRequest, intent: UUID) {
+        chapterScroll.request(request, intent: intent, waitingForRows: isRefreshingChapterRows)
     }
 
-    private func chapterScrollArrived(_ id: String) {
-        guard scrollRequest?.id == id else { return }
-        if restoringFeedAnchor {
-            restoringFeedAnchor = false
-        } else if scrollRequest?.preserveAnchor != true {
-            flashChapter(id)
-        }
+    private func chapterScrollArrived(_ token: UUID) {
+        guard let request = chapterScroll.consume(token: token) else { return }
+        if !request.preserveAnchor { flashChapter(request.id) }
     }
 
     /// Newest first: the source's own order, reversed.
@@ -968,13 +949,15 @@ struct EntryDetailView: View {
 
     private func extendChapterFeed(_ before: Bool) {
         guard fetchRequest == nil, pageRequest == nil, pageError == nil,
-              !isRefreshingChapterRows, !restoringFeedAnchor else { return }
+              !isRefreshingChapterRows, !chapterScroll.hasRequest, !chapterSelection.isDragSelecting else { return }
         var span = feedSpan
         guard let position = before ? span.previousPosition(ascending: chaptersAscending)
                                     : span.nextPosition(ascending: chaptersAscending) else { return }
         let anchor = before ? pagedChapters.first?.id : nil
+        let intent = anchor == nil ? nil : chapterScroll.beginIntent()
         if remoteFeed != nil {
-            pageRequest = PageRequest(position: position, extensionMode: before ? .prepend : .append, anchorID: anchor)
+            pageRequest = PageRequest(position: position, extensionMode: before ? .prepend : .append,
+                                      anchorID: anchor, scrollIntent: intent)
         } else {
             let count = SourceChapterPage.maximumCount
             let range = position < span.range.lowerBound
@@ -983,18 +966,20 @@ struct EntryDetailView: View {
             guard span.include(range) else { return }
             localFeed = span
             localFeedFilterKey = feedFilterKey
-            if let anchor { requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true)) }
+            if let anchor, let intent {
+                requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true), intent: intent)
+            }
         }
     }
 
-    private func selectChapterPage(_ position: Int, readAfter: Bool = false, scrollAfter: Bool = false) {
+    private func selectChapterPage(_ position: Int, readAfter: Bool = false, scrollIntent: UUID? = nil) {
         guard fetchRequest?.force != true else { return }
         if !readAfter { chapterSelection.end() }
         pageError = nil
         failedPageRequest = nil
         if remoteFeed != nil {
             pageRequest = PageRequest(position: position, extensionMode: readAfter ? .reader : .reset,
-                                      readAfter: readAfter, scrollAfter: scrollAfter)
+                                      readAfter: readAfter, scrollAfter: scrollIntent != nil, scrollIntent: scrollIntent)
         } else if position >= 0 {
             let total = filteredChapters.count
             guard position < total else { return }
@@ -1009,9 +994,13 @@ struct EntryDetailView: View {
         guard let failed = failedPageRequest, pageRequest == nil, fetchRequest == nil else { return }
         pageError = nil
         failedPageRequest = nil
+        let intent = failed.scrollIntent == chapterScroll.intent ? failed.scrollIntent : nil
+        // A failed explicit jump loses its right to replace the visible feed
+        // if the user has since dragged away. They can request a new jump.
+        if failed.scrollAfter, intent == nil { return }
         pageRequest = PageRequest(position: failed.position, extensionMode: failed.extensionMode,
-                                  readAfter: failed.readAfter, scrollAfter: failed.scrollAfter,
-                                  anchorID: failed.anchorID)
+                                  readAfter: failed.readAfter, scrollAfter: failed.scrollAfter && intent != nil,
+                                  anchorID: intent == nil ? nil : failed.anchorID, scrollIntent: intent)
     }
 
     private func loadChapterPage(_ request: PageRequest) async {
@@ -1022,6 +1011,9 @@ struct EntryDetailView: View {
         do {
             let page = try await directory.page(containing: request.position)
             let metadata = await directory.detailSnapshot() ?? details ?? directory.entry
+            // A cancelled middle jump may still have populated the session's
+            // cache; don't replace the visible directory or move the viewport.
+            guard !request.scrollAfter || request.scrollIntent == chapterScroll.intent else { return }
             try await installDirectoryPage(page, metadata: metadata, session: directory, requestID: request.id,
                                            extensionMode: request.extensionMode)
             guard !Task.isCancelled, pageRequest == request else { return }
@@ -1030,12 +1022,15 @@ struct EntryDetailView: View {
                 let row = ChapterDisplay(sourceChapter: value, position: request.position,
                                          sourceKey: sourceKey, entryURL: bookPath, kind: contentKind)
                 if request.readAfter { openReader(row) }
-                if request.scrollAfter { requestChapterScroll(ChapterScrollRequest(id: row.id)) }
-            } else if let anchor = request.anchorID {
-                requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true))
+                if request.scrollAfter, let intent = request.scrollIntent {
+                    requestChapterScroll(ChapterScrollRequest(id: row.id), intent: intent)
+                }
+            } else if let anchor = request.anchorID, let intent = request.scrollIntent {
+                requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true), intent: intent)
             }
         } catch {
-            guard !Task.isCancelled, pageRequest == request else { return }
+            guard !Task.isCancelled, pageRequest == request,
+                  !request.scrollAfter || request.scrollIntent == chapterScroll.intent else { return }
             pageError = error.localizedDescription
             failedPageRequest = request
         }
@@ -1050,7 +1045,10 @@ struct EntryDetailView: View {
                                       extensionMode: FeedExtension = .reset) async throws {
         let complete = await session.completeSnapshot()
         let pages = await session.loadedPages()
-        guard requestIsCurrent(requestID, session: session) else { throw CancellationError() }
+        guard requestIsCurrent(requestID, session: session),
+              pageRequest?.scrollAfter != true || pageRequest?.scrollIntent == chapterScroll.intent else {
+            throw CancellationError()
+        }
         var span = remoteFeed ?? ChapterFeedSpan(page: page)
         switch extensionMode {
         case .reset: span = ChapterFeedSpan(page: page)
@@ -1068,7 +1066,10 @@ struct EntryDetailView: View {
                 try await merger.updatePage(id: localEntry.persistentModelID, details: metadata, page: page)
             }
         }
-        guard requestIsCurrent(requestID, session: session) else { throw CancellationError() }
+        guard requestIsCurrent(requestID, session: session),
+              pageRequest?.scrollAfter != true || pageRequest?.scrollIntent == chapterScroll.intent else {
+            throw CancellationError()
+        }
         details = metadata
         directoryPages = pages
         if let complete {
@@ -1389,11 +1390,6 @@ struct EntryDetailView: View {
             let previousSpan = remoteFeed == nil ? feedSpan : nil
             let previousFilter = feedFilterKey
             let previousAscending = chaptersAscending
-            let displayed = pagedChapters
-            // At the very top (or with the hero still visible), expose new
-            // arrivals naturally. Deeper in the feed, retain the visible row.
-            let firstVisible = displayed.first(where: { visibleRows.ids.contains($0.id) })?.id
-            let anchor = firstVisible == displayed.first?.id ? nil : firstVisible
             let merger = LibraryUpdateMerger(container: modelContext.container)
             let observed = try await merger.observeLatest(id: localEntry.persistentModelID,
                 details: latest.details, pages: observationPages, expectedLastUpdate: baseline)
@@ -1416,10 +1412,6 @@ struct EntryDetailView: View {
                 }
                 latestCheckedAt = .now
                 refreshChapters()
-                if case .appended = observed, presentationUnchanged, !chaptersAscending,
-                   let anchor, previousSpan != nil {
-                    requestChapterScroll(ChapterScrollRequest(id: anchor, preserveAnchor: true))
-                }
                 return
             case .partial:
                 break
@@ -1578,11 +1570,12 @@ struct EntryDetailView: View {
     /// would be no row to scroll to.
     private func scrollToCurrentChapter() {
         hideKeyboard()
+        let intent = chapterScroll.beginIntent()
         guard let resumeChapter else {
             if let resumePosition, remoteFeed != nil {
                 selectedFilter = .all
                 chapterSearch = ""
-                selectChapterPage(resumePosition, scrollAfter: true)
+                selectChapterPage(resumePosition, scrollIntent: intent)
             }
             return
         }
@@ -1594,10 +1587,10 @@ struct EntryDetailView: View {
             let oldest = ChapterOrder.oldestFirst(filteredChapters)
             if let index = oldest.firstIndex(where: { $0.id == resumeChapter.id }), !feedSpan.contains(index) { selectChapterPage(index) }
         } else if let page = remoteFeed, !page.contains(resumeChapter.position) {
-            selectChapterPage(resumeChapter.position, scrollAfter: true)
+            selectChapterPage(resumeChapter.position, scrollIntent: intent)
             return
         }
-        requestChapterScroll(ChapterScrollRequest(id: resumeChapter.id))
+        requestChapterScroll(ChapterScrollRequest(id: resumeChapter.id), intent: intent)
     }
 
     /// Light the row the scroll landed on, then let it fade, so the eye finds it.
@@ -1620,20 +1613,13 @@ enum ChapterFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// One request to scroll the detail page to a chapter row. The token makes a
-/// repeat request for the same chapter count as a new one.
-struct ChapterScrollRequest: Equatable {
-    let id: String
-    let token = UUID()
-    var preserveAnchor = false
-}
-
 /// A performance-optimized ScrollView wrapper that isolates scroll offset tracking
 struct EntryDetailScrollView<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var scrollRequest: ChapterScrollRequest? = nil
     /// Called once the page has settled on the requested row.
-    var onArrive: (String) -> Void = { _ in }
+    var onArrive: (UUID) -> Void = { _ in }
+    var onUserScroll: () -> Void = {}
     let content: Content
 
     var body: some View {
@@ -1641,11 +1627,13 @@ struct EntryDetailScrollView<Content: View>: View {
             ScrollView {
                 content
             }
-            // Keep the first swipe's offset as the entry finishes laying out.
-            .transaction { transaction in
-                transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            // Respect native navigation safe area and native offset adjustment
+            // when metadata, rows or safe insets change. A user's scroll must
+            // always win over a late chapter-page fetch.
+            .scrollDismissesKeyboard(.interactively)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { onUserScroll() }
             }
-            .scrollDismissesKeyboard(.immediately)
             .task(id: scrollRequest?.token) {
                 guard let request = scrollRequest else { return }
                 // The rows have been installed before scrolling; let SwiftUI
@@ -1662,10 +1650,9 @@ struct EntryDetailScrollView<Content: View>: View {
                     try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 350))
                 }
                 guard !Task.isCancelled else { return }
-                onArrive(request.id)
+                onArrive(request.token)
             }
         }
-        .ignoresSafeArea(edges: .top)
     }
 }
 

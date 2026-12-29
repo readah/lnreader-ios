@@ -44,7 +44,7 @@ struct BloodRowsView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if rendererFailed {
                         Text("Blood renderer unavailable. Showing native rows.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(AppTheme.mutedForeground)
                     }
                     ForEach(rows) { row in
                         HStack {
@@ -60,8 +60,10 @@ struct BloodRowsView: View {
                                             .accessibilityHidden(true)
                                     }
                                     VStack(alignment: .leading) {
-                                        Text(row.title).font(.headline)
-                                        if !row.subtitle.isEmpty { Text(row.subtitle).font(.caption) }
+                                        Text(row.title).font(.headline).foregroundStyle(AppTheme.foreground)
+                                        if !row.subtitle.isEmpty {
+                                            Text(row.subtitle).font(.caption).foregroundStyle(AppTheme.mutedForeground)
+                                        }
                                     }
                                     Spacer()
                                 }
@@ -82,6 +84,7 @@ struct BloodRowsView: View {
                 }
                 .padding(.horizontal, 12)
             }
+            .background(AppTheme.canvas)
         } else {
             BloodProductRepresentable(rows: rows, layout: layout, status: status ?? "", hasMore: hasMore,
                                       tabs: false, selected: 0, onTap: onTap, onOptions: onOptions,
@@ -101,30 +104,36 @@ struct BloodTabBar: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     private let tabs = AppTab.allCases
-    private var height: CGFloat { dynamicType.isAccessibilitySize ? 66 : 58 }
+    private var height: CGFloat { dynamicType.isAccessibilitySize ? 66 : 52 }
 
     var body: some View {
         Group {
             if failed || voiceOverEnabled || dynamicType.isAccessibilitySize {
-                // Native accessibility/failure recovery uses the same live route
-                // and a compact icon/label panel rather than the old overlay.
-                HStack(spacing: 2) {
+                // Same routes and visual hierarchy with native accessibility.
+                // Reserve space for larger type instead of clipping the labels.
+                HStack(spacing: 0) {
                     ForEach(tabs) { tab in
                         Button {
                             choose(tab)
                         } label: {
                             VStack(spacing: 2) {
+                                Capsule()
+                                    .fill(tab == selected ? AppTheme.selectionAccent : .clear)
+                                    .frame(width: 18, height: 2)
+                                    .accessibilityHidden(true)
                                 Image(systemName: tab.icon)
-                                    .font(.system(size: 18, weight: .medium))
-                                    .frame(width: 42, height: 27)
-                                    .background(tab == selected ? Color.accentColor.opacity(0.16) : .clear, in: .capsule)
+                                    .font(.system(size: 21, weight: tab == selected ? .semibold : .medium))
+                                    .frame(width: 24, height: 21)
+                                    .accessibilityHidden(true)
                                 Text(tab.title)
                                     .font(.caption2.weight(tab == selected ? .semibold : .medium))
-                                    .lineLimit(1)
+                                    .lineLimit(dynamicType.isAccessibilitySize ? 2 : 1)
                                     .minimumScaleFactor(0.75)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .foregroundStyle(tab == selected ? Color.primary : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(tab == selected ? AppTheme.selectionAccent : AppTheme.mutedForeground)
+                            .frame(maxWidth: .infinity, minHeight: height)
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -132,8 +141,7 @@ struct BloodTabBar: View {
                         .accessibilityAddTraits(tab == selected ? .isSelected : [])
                     }
                 }
-                .padding(4)
-                .background(Color(uiColor: .secondarySystemBackground))
+                .background(AppTheme.panel)
             } else {
                 BloodProductRepresentable(
                     rows: tabs.enumerated().map { index, tab in
@@ -145,12 +153,9 @@ struct BloodTabBar: View {
                         choose(tabs[Int(id - 1)])
                     }, onOptions: nil, onNearEnd: {}, onFailure: { failed = true }
                 )
+                .frame(height: height)
             }
         }
-        .frame(height: height)
-        // UIKit's Metal layer still fills a rectangular drawable; clip at the
-        // SwiftUI boundary so no pixels escape the Blood panel's rounded shell.
-        .clipShape(.rect(cornerRadius: 20))
     }
 
     private func choose(_ tab: AppTab) {
