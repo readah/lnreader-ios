@@ -30,6 +30,9 @@ elif name == "xcrun":
 elif name == "blood":
     receipt = Path(os.environ["TEST_RECEIPT"])
     lock = Path("package.lock")
+    assert os.environ["BLOOD_PKG_OFFICIAL_REPO"] == os.environ["BLOOD_SOURCE"]
+    assert os.environ["BLOOD_PKG_ALLOW_LOCAL"] == "0"
+    assert os.environ["BLOOD_PKG_CACHE"] == os.environ["TEST_EXPECT_CACHE"]
     with open(os.environ["TEST_CALLS"], "a") as log:
         log.write(json.dumps(args) + "\\n")
     if args == ["pkg", "fetch"]:
@@ -39,7 +42,7 @@ elif name == "blood":
         receipt.touch()
     else:
         assert receipt.is_file()
-        assert "--frozen" in args and "build" in args
+        assert "--frozen" in args and "build" in args and "--offline" in args
         assert args[args.index("--target") + 1] == "ios-arm64"
         print("Reached frozen device build (test double)", file=sys.stderr)
         sys.exit(71)
@@ -58,7 +61,7 @@ class BootstrapTests(unittest.TestCase):
         self.lock = self.preview.parent / "package.lock"
         shutil.copy2(HERE.parent / "package.lock", self.lock)
         self.original = self.lock.read_bytes()
-        source = self.workspace / "pinned renderer"
+        source = self.workspace / "pinned-renderer"
         for file in ("ios/BloodViewController.m", "mac/metal_mac.m"):
             path = source / "pkg/ui" / file
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,8 +75,13 @@ class BootstrapTests(unittest.TestCase):
             (bin_dir / name).symlink_to(mock)
         self.receipt = self.workspace / "receipt"
         self.calls = self.workspace / "calls"
+        home = self.workspace / "home"
+        default_cache = home / "Library/Caches/org.readah.lnreader.bloodpreview/v0.0.26/pkgs"
         self.env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-                        BLOOD=str(bin_dir / "blood"), BLOOD_SOURCE=str(source),
+                        HOME=str(home), BLOOD=str(bin_dir / "blood"), BLOOD_SOURCE=str(source),
+                        BLOOD_PKG_OFFICIAL_REPO="https://must-not-be-used.invalid",
+                        BLOOD_PKG_ALLOW_LOCAL="1", BLOOD_PKG_CACHE="",
+                        TEST_EXPECT_CACHE=str(default_cache),
                         TEST_RECEIPT=str(self.receipt), TEST_CALLS=str(self.calls))
 
     def invoke(self, **extra_env):
@@ -94,6 +102,20 @@ class BootstrapTests(unittest.TestCase):
             self.assertIn("--frozen", calls[1])
             self.assertTrue(self.receipt.is_file())
             self.assertEqual(self.lock.read_bytes(), self.original)
+
+    def test_explicit_cache_is_respected(self):
+        cache = str(self.workspace / "custom-cache")
+        result, calls = self.invoke(BLOOD_PKG_CACHE=cache, TEST_EXPECT_CACHE=cache)
+        self.assertEqual(result.returncode, 71, result.stderr)
+        self.assertEqual(calls[0], ["pkg", "fetch"])
+
+    def test_checkout_path_with_spaces_is_rejected_before_fetch(self):
+        link = self.workspace / "pinned renderer"
+        link.symlink_to(self.env["BLOOD_SOURCE"])
+        result, calls = self.invoke(BLOOD_SOURCE=str(link))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("whitespace-free checkout path", result.stderr)
+        self.assertEqual(calls, [])
 
     def test_changed_lock_fails_before_build(self):
         result, calls = self.invoke(TEST_MUTATE_LOCK="1")

@@ -51,12 +51,19 @@ Apple development account in Xcode. Your existing ignored `Config/Local.xcconfig
 may supply `DEVELOPMENT_TEAM` (or pass it in the environment). No new app capability
 or distribution certificate is needed. If multiple devices are paired, the picker
 asks; `--device "iPhone name"` chooses one and `--no-launch` skips opening it.
-The script fetches the existing locked packages before the frozen build, verifies
-that `package.lock` is unchanged, and retains its isolated build directories for
-incremental builds. Set `BLOOD=/absolute/path/to/compiler` if Blood is not on PATH.
-For a missing or invalid package provenance receipt (e.g. on a first install),
-run `(cd experimental/blood/ui && blood pkg fetch)` from the repository root,
-using the same compiler, then retry. Do not regenerate or update the lockfile.
+The script fetches the existing locked packages directly from the verified
+`BLOOD_SOURCE` checkout using Blood's official-repository override, so dependency
+bootstrap requires no GitHub connection after the initial clone. It verifies
+`package.lock` is unchanged before the frozen, offline build and retains isolated
+build directories for incremental builds. It keeps the local endpoint scoped to
+the compiler subprocess, and uses a separate package cache under
+`~/Library/Caches/org.readah.lnreader.bloodpreview/v0.0.26/pkgs` (override with an
+absolute `BLOOD_PKG_CACHE`) so endpoint-bound provenance receipts do not conflict
+with normal Blood projects. Set `BLOOD=/absolute/path/to/compiler` if Blood is
+not on PATH. Blood 0.0.26 requires a whitespace-free checkout path; a symlink
+with no whitespace to the exact checkout is also accepted. For an incomplete,
+filtered checkout, obtain the full shallow tag as shown above. Do not regenerate
+or update the lockfile, or enable unverified local dependencies.
 
 #### Unsigned IPA (AltStore / SideStore)
 
@@ -87,7 +94,7 @@ physical-device packaging tests can run independently with
 synthetic Mach-O headers, deterministic ZIP output, and rejection of simulator or
 signed/provisioned inputs. The installer-entrypoint regression tests
 (`python3 preview/install_fast_test.py`) use test doubles to check first-use and
-repeat bootstrap, frozen build admission, and the lockfile guard. These tests do
+repeat bootstrap, isolated local-mirror admission, frozen offline build, and the lockfile guard. These tests do
 not create runnable iPhone binaries.
 
 The Objective-C Apple link, on-device signing and install, actual iPhone rendering,

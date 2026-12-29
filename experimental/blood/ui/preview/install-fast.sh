@@ -35,6 +35,9 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH='' cd -- "$here/../../../.." && pwd)
 : "${BLOOD_SOURCE:?Set BLOOD_SOURCE to a clean checkout of Blood v0.0.26. See ../README.md.}"
 src=$(CDPATH='' cd -- "$BLOOD_SOURCE" && pwd)
+# Blood 0.0.26 rejects whitespace/control bytes in Git source URLs, including
+# encoded file URLs. A whitespace-free symlink to the exact checkout also works.
+case "$src" in *[[:space:]]*|*[[:cntrl:]]*) die 'BLOOD_SOURCE must be a whitespace-free checkout path (or symlink to it)' ;; esac
 pinned=5e39bf1df33b6f948a10ad29dc8060682bf0233d
 [ "$(git -C "$src" rev-parse HEAD)" = "$pinned" ] || die 'unexpected Blood source revision'
 [ -z "$(git -C "$src" status --porcelain --untracked-files=all -- pkg/ui)" ] || die 'the pinned UI sources have local modifications'
@@ -96,13 +99,18 @@ fi
 echo '==> Building Blood arm64 iPhone static library'
 (
     cd "$here/.."
-    # Fetch the locked packages first: frozen mode deliberately cannot create
-    # missing package provenance receipts on a fresh computer.
+    # Blood's supported official repository override keeps the canonical URL,
+    # commit and content hash in the lock, but reads Git objects locally. Keep
+    # this endpoint for both fetch and build: provenance receipts are bound to it.
+    export BLOOD_PKG_OFFICIAL_REPO="$src"
+    export BLOOD_PKG_ALLOW_LOCAL=0
+    # Isolate local-mirror receipts from those used by normal Blood workspaces.
+    export BLOOD_PKG_CACHE="${BLOOD_PKG_CACHE:-$HOME/Library/Caches/org.readah.lnreader.bloodpreview/v0.0.26/pkgs}"
     [ -s package.lock ] || die 'missing checked-in Blood UI package.lock'
     locked=$(shasum -a 256 package.lock)
     "$compiler" pkg fetch
     [ "$(shasum -a 256 package.lock)" = "$locked" ] || die 'Blood package fetch changed package.lock; refusing to build'
-    BLOOD_IOS_SDK="$sdk" "$compiler" --frozen --db "$stage/blood-db" build lnreader.preview \
+    BLOOD_IOS_SDK="$sdk" "$compiler" --frozen --db "$stage/blood-db" build lnreader.preview --offline \
         --emit staticlib --target ios-arm64 --emit-header "$stage/BloodApp.h" -o "$stage/Preview.a"
 )
 [ -s "$stage/Preview.a" ] && [ -s "$stage/BloodApp.h" ] || die 'missing Blood static library or generated header'
