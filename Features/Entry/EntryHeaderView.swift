@@ -3,7 +3,7 @@
 import SwiftUI
 
 struct EntryHeaderView<Actions: View>: View {
-    @Environment(.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var suppressTap = false
 
     var transitionNamespace: Namespace.ID? = nil
