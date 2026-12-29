@@ -96,7 +96,12 @@ fi
 echo '==> Building Blood arm64 iPhone static library'
 (
     cd "$here/.."
-    "$compiler" --frozen pkg fetch
+    # Fetch the locked packages first: frozen mode deliberately cannot create
+    # missing package provenance receipts on a fresh computer.
+    [ -s package.lock ] || die 'missing checked-in Blood UI package.lock'
+    locked=$(shasum -a 256 package.lock)
+    "$compiler" pkg fetch
+    [ "$(shasum -a 256 package.lock)" = "$locked" ] || die 'Blood package fetch changed package.lock; refusing to build'
     BLOOD_IOS_SDK="$sdk" "$compiler" --frozen --db "$stage/blood-db" build lnreader.preview \
         --emit staticlib --target ios-arm64 --emit-header "$stage/BloodApp.h" -o "$stage/Preview.a"
 )

@@ -51,8 +51,12 @@ Apple development account in Xcode. Your existing ignored `Config/Local.xcconfig
 may supply `DEVELOPMENT_TEAM` (or pass it in the environment). No new app capability
 or distribution certificate is needed. If multiple devices are paired, the picker
 asks; `--device "iPhone name"` chooses one and `--no-launch` skips opening it.
-The script fetches locked packages and retains its isolated build directories for
+The script fetches the existing locked packages before the frozen build, verifies
+that `package.lock` is unchanged, and retains its isolated build directories for
 incremental builds. Set `BLOOD=/absolute/path/to/compiler` if Blood is not on PATH.
+For a missing or invalid package provenance receipt (e.g. on a first install),
+run `(cd experimental/blood/ui && blood pkg fetch)` from the repository root,
+using the same compiler, then retry. Do not regenerate or update the lockfile.
 
 #### Unsigned IPA (AltStore / SideStore)
 
@@ -81,7 +85,10 @@ The Blood callback library and C client were built and executed on Linux. The
 physical-device packaging tests can run independently with
 `python3 preview/pack_device_test.py` from this UI directory: they exercise metadata,
 synthetic Mach-O headers, deterministic ZIP output, and rejection of simulator or
-signed/provisioned inputs. These tests do not create runnable iPhone binaries.
+signed/provisioned inputs. The installer-entrypoint regression tests
+(`python3 preview/install_fast_test.py`) use test doubles to check first-use and
+repeat bootstrap, frozen build admission, and the lockfile guard. These tests do
+not create runnable iPhone binaries.
 
 The Objective-C Apple link, on-device signing and install, actual iPhone rendering,
 Dynamic Type, VoiceOver rotor/navigation, touch inertia, long-text layout, memory
