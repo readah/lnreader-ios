@@ -17,11 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a6ee4f74021fff7228b30afd2deeec64082dc72f
+          ref: e2f48267113eba13e7f48c1385e9628ce1a02e50
           persist-credentials: false
       - name: Verify build source and SDK
         run: |
-          test "$(git rev-parse HEAD)" = a6ee4f74021fff7228b30afd2deeec64082dc72f
+          test "$(git rev-parse HEAD)" = e2f48267113eba13e7f48c1385e9628ce1a02e50
           uname -m
           xcodebuild -version
       - name: Build Blood device IPA
@@ -34,7 +34,7 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: LNReaderBlood-a6ee4f74-unsigned
+          name: LNReaderBlood-e2f48267-unsigned
           path: LNReaderBlood-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
