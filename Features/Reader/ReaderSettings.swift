@@ -279,7 +279,7 @@ struct ReaderSettings: View {
         }
     }
 
-    private var nativeRecovery: some View {
+    @ViewBuilder private var nativeRecovery: some View {
         if isEmbedded {
             mainContent
                 .onDisappear {
