@@ -6,7 +6,7 @@
 #import "ui_abi.h"
 #import <QuartzCore/CAMetalLayer.h>
 
-enum { Tick = 1, Resize, Move, Down, Up, Scroll };
+enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { WantsFrame = 1, Dragging = 16 };
 
 @interface LNRBloodProductSurface ()
@@ -45,7 +45,7 @@ enum { WantsFrame = 1, Dragging = 16 };
     LNRBloodProductSurface *s = self.accessibilityContainer;
     if (s.elements[@(_node)] != self) return;
     if ([s send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_FOCUS a:(int32_t)_node b:(int32_t)(_node >> 32)]) {
-        [s send:UI_EV_KEY mods:0 a:key b:0];
+        [s send:Key mods:0 a:key b:0];
     }
 }
 - (void)accessibilityIncrement { [self adjust:UI_KEY_RIGHT]; }
