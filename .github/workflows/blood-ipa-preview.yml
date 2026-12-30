@@ -1,0 +1,41 @@
+name: Blood IPA (isolated build)
+on:
+  push:
+    branches:
+      - build/blood-ipa-bc7a876b
+    paths:
+      - .github/workflows/blood-ipa-preview.yml
+permissions:
+  contents: read
+concurrency:
+  group: blood-ipa-bc7a876b
+  cancel-in-progress: false
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bc7a876b293e8a1863389135d5c3deb0a4873752
+          persist-credentials: false
+      - name: Verify build source and SDK
+        run: |
+          test "$(git rev-parse HEAD)" = bc7a876b293e8a1863389135d5c3deb0a4873752
+          uname -m
+          xcodebuild -version
+      - name: Build Blood device IPA
+        run: ./scripts/install-blood.sh --ipa
+      - name: Verify packaged archive
+        run: |
+          test -s LNReaderBlood-unsigned.ipa
+          unzip -t LNReaderBlood-unsigned.ipa
+          shasum -a 256 LNReaderBlood-unsigned.ipa
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LNReaderBlood-bc7a876b-unsigned
+          path: LNReaderBlood-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
