@@ -449,7 +449,7 @@ final class BloodLibraryBridge {
             expiringNoticeID = nil
             return
         }
-        let failures = run.receipt?.failures.map { failure in
+        let failures: [FailureData] = run.receipt?.failures.map { failure in
             let book = (context.model(for: failure.id) as? Entry).flatMap { $0.isDeleted ? nil : bookID($0) } ?? 0
             return FailureData(book: book, title: failure.title, source: failure.source, detail: failure.message)
         } ?? []

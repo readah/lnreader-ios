@@ -683,7 +683,7 @@ final class BloodEntryBridge {
         case "entry.download-selected": ChapterDownloadManager.shared.enqueue(chapters.filter{!$0.isDownloaded})
         case "entry.delete-selected": for i in chapters.compactMap(\.downloadItem){ChapterDownloadManager.shared.remove(i)}
         default:
-            let read=action!="entry.mark-unread",twins=ChapterTwins.hasTwins(entry)
+            let read = action != "entry.mark-unread", twins = ChapterTwins.hasTwins(entry)
             for c in chapters {
                 c.read=read;c.progress=read ? 100:0;c.paragraphIndex=read ? 0:nil;c.lastPageRead=0;c.pagesLeft=0
                 if twins{ChapterTwins.fanOut(from:c,read:read,entryHasTwins:true)}
